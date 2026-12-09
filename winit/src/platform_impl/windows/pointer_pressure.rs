@@ -16,7 +16,11 @@
 /// `entries * pointers` records, indexed the same way only when a single pointer made the frame;
 /// and a call that came back with a different number of entries (input arrived between the two
 /// calls) can't be matched entry for entry.
-pub(crate) fn usable_history(pressures: Vec<u32>, entries: usize, pointers: usize) -> Option<Vec<u32>> {
+pub(crate) fn usable_history(
+    pressures: Vec<u32>,
+    entries: usize,
+    pointers: usize,
+) -> Option<Vec<u32>> {
     (pointers == 1 && entries > 0 && pressures.len() == entries).then_some(pressures)
 }
 
@@ -42,7 +46,11 @@ mod tests {
     fn a_history_that_does_not_line_up_is_not_used() {
         assert_eq!(usable_history(vec![1, 2], 3, 1), None, "input arrived between the calls");
         assert_eq!(usable_history(vec![1, 2, 3, 4], 2, 1), None);
-        assert_eq!(usable_history(vec![1, 2, 3, 4], 2, 2), None, "a multi-pointer frame is not indexed by entry");
+        assert_eq!(
+            usable_history(vec![1, 2, 3, 4], 2, 2),
+            None,
+            "a multi-pointer frame is not indexed by entry"
+        );
         assert_eq!(usable_history(Vec::new(), 0, 1), None);
     }
 

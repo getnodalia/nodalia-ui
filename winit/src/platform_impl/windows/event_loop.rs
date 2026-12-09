@@ -91,9 +91,8 @@ use crate::window::{
 };
 use runner::{EventLoopRunner, EventLoopRunnerShared};
 
-use super::pointer_pressure;
 use super::window::set_skip_taskbar;
-use super::SelectedCursor;
+use super::{pointer_pressure, SelectedCursor};
 
 /// some backends like macos uses an uninhabited `Never` type,
 /// on windows, `UserEvent`s are also dispatched through the

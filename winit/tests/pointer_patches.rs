@@ -74,7 +74,11 @@ fn windows_pointer_history_entries_keep_their_own_pressure() {
     // moved in steps, once per message. The entries take theirs from the `...InfoHistory` calls
     // (storytold/photocraft#2046).
     let event_loop = source("windows/event_loop.rs");
-    let handler = section(&event_loop, "WM_POINTERDOWN | WM_POINTERUPDATE | WM_POINTERUP =>", "WM_NCACTIVATE =>");
+    let handler = section(
+        &event_loop,
+        "WM_POINTERDOWN | WM_POINTERUPDATE | WM_POINTERUP =>",
+        "WM_NCACTIVATE =>",
+    );
     assert!(
         handler.contains("pointer_pressure::entry_pressure(pressure_history.as_deref(), entry)"),
         "history entries don't take their own pressure"
