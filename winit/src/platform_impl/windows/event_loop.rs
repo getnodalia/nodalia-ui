@@ -35,7 +35,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
 };
 use windows_sys::Win32::UI::Input::Pointer::{
-    POINTER_FLAG_DOWN, POINTER_FLAG_UP, POINTER_FLAG_UPDATE,
+    POINTER_FLAG_DOWN, POINTER_FLAG_UP, POINTER_FLAG_UPDATE, POINTER_PEN_INFO, POINTER_TOUCH_INFO,
 };
 use windows_sys::Win32::UI::Input::Touch::{
     CloseTouchInputHandle, GetTouchInputInfo, TOUCHEVENTF_DOWN, TOUCHEVENTF_MOVE, TOUCHEVENTF_UP,
@@ -91,6 +91,7 @@ use crate::window::{
 };
 use runner::{EventLoopRunner, EventLoopRunnerShared};
 
+use super::pointer_pressure;
 use super::window::set_skip_taskbar;
 use super::SelectedCursor;
 
@@ -1030,6 +1031,50 @@ fn normalize_pointer_pressure(pressure: u32) -> Option<Force> {
         1..=1024 => Some(Force::Normalized(pressure as f64 / 1024.0)),
         _ => None,
     }
+}
+
+/// The pressure of every entry of a pen or touch pointer's frame history (newest first, like
+/// `GetPointerFrameInfoHistory`), for a frame of `entries` entries made by `pointers` pointers.
+///
+/// `GetPointerPenInfo` and `GetPointerTouchInfo` return the pointer's latest sample, so asking
+/// them for each coalesced entry gave a whole message's moves the newest pressure. `None` when
+/// the history can't be read or doesn't line up with the frame; the caller then asks for the
+/// latest sample as before. See `pointer_pressure`.
+fn pointer_pressure_history(
+    pointer_id: u32,
+    pointer_type: i32,
+    entries: usize,
+    pointers: usize,
+) -> Option<Vec<u32>> {
+    if pointers != 1 || entries == 0 {
+        return None;
+    }
+    let mut count = u32::try_from(entries).ok()?;
+    let pressures: Vec<u32> = match pointer_type {
+        PT_PEN => {
+            let get = (*util::GET_POINTER_PEN_INFO_HISTORY)?;
+            let mut infos: Vec<POINTER_PEN_INFO> = Vec::with_capacity(entries);
+            // SAFETY: `infos` has room for `count` records; Windows writes at most that many
+            // and sets `count` to how many it wrote, and only those are read.
+            if unsafe { get(pointer_id, &mut count, infos.as_mut_ptr()) } == 0 {
+                return None;
+            }
+            unsafe { infos.set_len((count as usize).min(entries)) };
+            infos.iter().map(|info| info.pressure).collect()
+        },
+        PT_TOUCH => {
+            let get = (*util::GET_POINTER_TOUCH_INFO_HISTORY)?;
+            let mut infos: Vec<POINTER_TOUCH_INFO> = Vec::with_capacity(entries);
+            // SAFETY: as for the pen history above.
+            if unsafe { get(pointer_id, &mut count, infos.as_mut_ptr()) } == 0 {
+                return None;
+            }
+            unsafe { infos.set_len((count as usize).min(entries)) };
+            infos.iter().map(|info| info.pressure).collect()
+        },
+        _ => return None,
+    };
+    pointer_pressure::usable_history(pressures, entries, pointers)
 }
 
 /// Emit a `ModifiersChanged` event whenever modifiers have changed.
@@ -2126,10 +2171,20 @@ unsafe fn public_window_callback_inner(
                 }
                 unsafe { pointer_infos.set_len(pointer_info_count) };
 
+                // The pressure of each entry, not of the pointer's latest sample.
+                let pressure_history = pointer_infos.first().and_then(|first| {
+                    pointer_pressure_history(
+                        pointer_id,
+                        first.pointerType,
+                        entries_count as usize,
+                        pointers_count as usize,
+                    )
+                });
+
                 // https://docs.microsoft.com/en-us/windows/desktop/api/winuser/nf-winuser-getpointerframeinfohistory
                 // The information retrieved appears in reverse chronological order, with the most
                 // recent entry in the first row of the returned array
-                for pointer_info in pointer_infos.iter().rev() {
+                for (entry, pointer_info) in pointer_infos.iter().enumerate().rev() {
                     let mut device_rect = mem::MaybeUninit::uninit();
                     let mut display_rect = mem::MaybeUninit::uninit();
 
@@ -2169,7 +2224,13 @@ unsafe fn public_window_callback_inner(
                         continue;
                     }
 
+                    let history_pressure =
+                        pointer_pressure::entry_pressure(pressure_history.as_deref(), entry);
                     let force = match pointer_info.pointerType {
+                        // The history only exists for pen and touch pointers.
+                        _ if history_pressure.is_some() => {
+                            history_pressure.and_then(normalize_pointer_pressure)
+                        },
                         PT_TOUCH => {
                             let mut touch_info = mem::MaybeUninit::uninit();
                             util::GET_POINTER_TOUCH_INFO.and_then(|GetPointerTouchInfo| {

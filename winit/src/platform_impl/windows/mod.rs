@@ -193,6 +193,7 @@ mod ime_caret;
 mod keyboard;
 mod keyboard_layout;
 mod monitor;
+mod pointer_pressure;
 mod raw_input;
 mod window;
 mod window_state;

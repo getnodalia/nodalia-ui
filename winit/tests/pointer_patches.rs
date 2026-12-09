@@ -61,3 +61,27 @@ fn wayland_pixel_wheels_report_moved() {
         "axis events don't take their phase from the scroll source"
     );
 }
+
+// The Windows pressure-history policy is plain Rust, so its tests run here.
+#[allow(dead_code)]
+#[path = "../src/platform_impl/windows/pointer_pressure.rs"]
+mod pointer_pressure;
+
+#[test]
+fn windows_pointer_history_entries_keep_their_own_pressure() {
+    // `GetPointerPenInfo` and `GetPointerTouchInfo` answer for the pointer's latest sample, so
+    // each coalesced entry of a `WM_POINTERUPDATE` took the newest pressure and a pen's pressure
+    // moved in steps, once per message. The entries take theirs from the `...InfoHistory` calls
+    // (storytold/photocraft#2046).
+    let event_loop = source("windows/event_loop.rs");
+    let handler = section(&event_loop, "WM_POINTERDOWN | WM_POINTERUPDATE | WM_POINTERUP =>", "WM_NCACTIVATE =>");
+    assert!(
+        handler.contains("pointer_pressure::entry_pressure(pressure_history.as_deref(), entry)"),
+        "history entries don't take their own pressure"
+    );
+    let util = source("windows/util.rs");
+    assert!(
+        util.contains("GetPointerPenInfoHistory") && util.contains("GetPointerTouchInfoHistory"),
+        "the pressure history calls aren't loaded"
+    );
+}
