@@ -1,38 +1,40 @@
 # Nodalia UI
 
-Nodalia UI is the immediate-mode UI engine that every Nodalia Rust app is built on.
-
-It is the `egui` 0.37.0 code base (MIT OR Apache-2.0, Emil Ernerfeldt, Rerun and the egui
-contributors; see `LICENSE-MIT`, `LICENSE-APACHE` and the upstream `README.md`), maintained by
-Nodalia with its own patches. `PATCHES.md` lists every change relative to upstream 0.37.0, including
-the subtler scroll rubber band.
+Nodalia UI is the immediate-mode UI engine behind Nodalia's Rust apps, maintained by Nodalia. It is
+based on `egui` 0.37.0. `PATCHES.md` lists every change relative to upstream and who wrote it;
+`NOTICE` credits the authors.
 
 ## How apps use it
 
-For now the crates keep their upstream names (`egui`, `eframe`, `egui-winit`, `egui-wgpu`,
-`egui_glow`, `egui_extras`, ...), so the engine is a drop-in `[patch.crates-io]` that also covers
-third-party crates that depend on `egui`:
+The crates keep their upstream names (`egui`, `eframe`, `egui-winit`, `egui-wgpu`, `egui_glow`,
+`egui_extras`...), so the engine is a drop-in `[patch.crates-io]` that also covers third-party crates
+that depend on `egui`:
 
 ```toml
 [patch.crates-io]
-egui = { git = "https://github.com/getnodalia/nodalia-ui", rev = "<tag commit>" }
-# ... one line per egui-family crate the app uses, all with the same rev
+egui = { git = "https://github.com/getnodalia/nodalia-ui", rev = "<commit of a release tag>" }
+# one line per egui-family crate the app uses, all with the same rev
+winit = { git = "https://github.com/getnodalia/foundation", rev = "<the rev in this repository's Cargo.toml>" }
 ```
 
-Always pin a full commit of a release tag (`nodalia-ui-0.37.N`); never a branch. Every app uses the
-same rev of the same tag.
+Pin the full commit of a release tag, never a branch, and use one release across all the apps.
 
-`winit` is patched in the workspace to Nodalia's winit in `getnodalia/foundation` (`vendor/winit/*`).
+## Versions
+
+`VERSION` is Nodalia UI's own version, separate from the crates' (they stay on upstream's, `0.37.0`, so
+that `egui = "0.37"` resolves to them).
 
 ## Upstream
 
-Upstream changes and security advisories are tracked by hand per release: rebase `PATCHES.md`
-entries onto each new egui minor, drop a patch when upstream contains it. This repository starts
-from the 0.37.0 tree plus the full patch family; the earlier history lives in
-`getnodalia/foundation` (`vendor/egui/*`).
+Upstream fixes and security advisories are followed by hand. To move to a new egui release, start
+from its tag and carry over the patches of `PATCHES.md`, dropping those upstream now contains.
 
-## Snapshot images
+## Reference images
 
-Upstream keeps its `kittest` snapshot PNGs and demo media in Git LFS. Nodalia UI does not use LFS
-(free CI), so those LFS pointers were removed: the engine's snapshot tests regenerate their images
-(`UPDATE_SNAPSHOTS=1`) once Nodalia stores them as plain files.
+The snapshot tests compare against upstream's own images. Upstream keeps them in Git LFS; here
+`scripts/fetch_snapshots.py` downloads them from the upstream release and checks their SHA-256. An image
+that Nodalia changes on purpose is committed instead.
+
+Fifteen of them are committed: upstream's were drawn on a Mac's GPU, and CI here draws with Mesa's
+software driver (Ubuntu 24.04), which differs by a few pixels. Unpatched egui 0.37.0 and this engine
+draw all fifteen identically with that driver (checked 2026-12-21), so they still show upstream's look.

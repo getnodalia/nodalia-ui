@@ -1,0 +1,39 @@
+name: CI
+
+# The engine's quality gate, on every pull request and every push to main. Standard free Linux
+# runners only; the snapshot tests draw with Mesa's software Vulkan driver.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  gate:
+    uses: getnodalia/foundation/.github/workflows/rust-gate.yml@a2e2354927431e62db7d67984d61c3987b257a8d # foundation main
+    with:
+      command: >-
+        cargo fmt --all -- --check
+        && cargo clippy --locked --workspace --all-features --all-targets -- -D warnings
+        && cargo clippy --locked -p egui_demo_app --lib --target wasm32-unknown-unknown -- -D warnings
+        && scripts/fetch_snapshots.py
+        && cargo test --locked --workspace --all-features --no-fail-fast
+      tools: ""
+      timeout-minutes: 90
+      packages: >-
+        pkg-config libxkbcommon-dev libwayland-dev libx11-dev libxcb1-dev libxcb-render0-dev
+        libxcb-shape0-dev libxcb-xfixes0-dev libxcursor-dev libxrandr-dev libxi-dev libssl-dev
+        libgtk-3-dev mesa-vulkan-drivers
+
+  git-sources:
+    uses: getnodalia/foundation/.github/workflows/git-sources.yml@a2e2354927431e62db7d67984d61c3987b257a8d # foundation main
+
+  agents:
+    uses: getnodalia/foundation/.github/workflows/agents-check.yml@a2e2354927431e62db7d67984d61c3987b257a8d # foundation main

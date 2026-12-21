@@ -1,0 +1,23 @@
+Nodalia UI
+Licensed under MIT OR Apache-2.0 (LICENSE-MIT, LICENSE-APACHE).
+
+Nodalia UI is based on egui 0.37.0 (https://github.com/emilk/egui), copyright (c) 2018-2021 Emil
+Ernerfeldt and the egui contributors, MIT OR Apache-2.0. The licence files are upstream's, unchanged.
+
+The changes on top of egui, listed one by one in PATCHES.md, were written by:
+
+  aiongg                bidi text, right-to-left layout, grapheme editing, font fallback, line
+                        breaking, language and accessibility, keyboard layouts, IME input,
+                        wgpu surface limits
+  skylartaylor          viewport hooks, the move to egui 0.37, Wayland clipboard transfers, IME
+                        surrounding text and reset, held keys, scroll offsets, cursor affinity
+  Carmine Paolino       Wayland clipboard, bidi review fixes
+  Aleksander Helgaker   resize corners, JavaScript highlighting
+  jcl-bit, aAffliu      wgpu surface limits and setup errors
+  Abdu Benayad          right-to-left text shaping
+  odessadraekavik       word-motion underflow
+  Nodalia               scroll rubber band and what follows
+
+They published their changes under the licence of egui. This repository starts from one snapshot
+commit, which does not carry those authors in its history; the full history, commit by commit, is in
+https://github.com/getnodalia/foundation, branches vendor/egui/*.
