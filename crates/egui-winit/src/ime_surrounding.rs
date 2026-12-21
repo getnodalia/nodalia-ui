@@ -48,8 +48,8 @@
 //! followed by `set_ime_allowed(true)`: those commits re-enable a window that the integration,
 //! the focus latch or an external `ViewportCommand::IMEAllowed(false)` deliberately disabled.
 //!
-//! The workspace pins the reviewed getnodalia/foundation `vendor/winit` revision
-//! `ae48c756a3b81125eb796c0cc6dccf60990d1181`, which provides this API. `Cargo.lock` records
+//! The workspace pins getnodalia/foundation `vendor/winit` revision
+//! `a517b3846ee8457d84ee4975110bfda6797c44dc`, which provides this API. `Cargo.lock` records
 //! that same immutable canonical Git source. A local path override is not required by this
 //! consumer; the source capability is checked by compiling the calls below. `xdg_toplevel()`
 //! identifies a Wayland window and does not by itself prove compositor text-input support.
