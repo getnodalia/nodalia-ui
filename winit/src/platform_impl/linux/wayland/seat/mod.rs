@@ -27,6 +27,7 @@ use crate::platform_impl::wayland::WindowId;
 mod dnd;
 mod keyboard;
 mod pointer;
+mod tablet;
 mod text_input;
 mod touch;
 
@@ -34,6 +35,7 @@ mod touch;
 pub use pointer::pointer_gesture::PointerGesturesState;
 pub use pointer::relative_pointer::RelativePointerState;
 pub use pointer::{PointerConstraintsState, WinitPointerData, WinitPointerDataExt};
+pub use tablet::{TabletSeat, TabletState, TabletToolExt, ToolCursor};
 pub use text_input::{
     context_reset_needed, surrounding_text_excerpt, OutgoingCommit, OutgoingImeState,
     TextInputState, ZwpTextInputV3Ext,
@@ -51,6 +53,9 @@ pub struct WinitSeatState {
 
     /// The pinch gesture object tracking the pointer of the seat.
     pinch_gesture: Option<ZwpPointerGesturePinchV1>,
+
+    /// The drawing tablets of the seat.
+    tablet: Option<TabletSeat>,
 
     /// The touch bound on the seat.
     touch: Option<WlTouch>,
@@ -81,8 +86,8 @@ pub struct WinitSeatState {
 }
 
 impl WinitSeatState {
-    pub fn new(data_device: Option<DataDevice>) -> Self {
-        Self { data_device, ..Default::default() }
+    pub fn new(data_device: Option<DataDevice>, tablet: Option<TabletSeat>) -> Self {
+        Self { data_device, tablet, ..Default::default() }
     }
 }
 
@@ -246,7 +251,9 @@ impl SeatHandler for WinitState {
             data_device.as_ref().map(|device| device.inner().clone()),
             queue_handle,
         );
-        self.seats.insert(seat.id(), WinitSeatState::new(data_device));
+        let tablet =
+            self.tablets.as_ref().map(|tablets| tablets.get_tablet_seat(&seat, queue_handle));
+        self.seats.insert(seat.id(), WinitSeatState::new(data_device, tablet));
     }
 
     fn remove_seat(

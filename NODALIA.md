@@ -22,6 +22,32 @@ repository (`winit/`, a workspace of its own, Apache-2.0; `winit/PATCHES.md`), s
 
 Pin the full commit of a release tag, never a branch, and use one release across all the apps.
 
+## Pens and drawing tablets
+
+A pen drives the pointer like a mouse, so buttons and menus need nothing. To draw with it, read every
+point of the frame, with its pressure, instead of the last position:
+
+```rust
+for point in ui.input(|i| i.pointer_path()) {
+    let width = brush_size * point.pressure().unwrap_or(1.0); // a mouse has no pressure
+    let erase = point.is_eraser();
+    // extend the stroke to `point.pos`; `point.pen` has the tilt and the rotation
+}
+```
+
+A widget that senses clicks and drags learns that a press is a drag some points later: start its stroke
+with `InputState::pointer_press_path`, which has every point since the press.
+
+`InputState::pen` is the pen as it is now, for a cursor that shows the size of the brush while
+hovering. The Painting demo is a complete example. A pen reports 130 to 300 points a second: add them
+to the stroke as they come and smooth it afterwards, never skip them.
+
+What each system tells: Windows (pointer messages, not Wintab), macOS, X11 (XInput 2), Wayland
+(tablet-v2) and browsers give pressure and the eraser end; tilt and rotation where the pen has them.
+The barrel buttons press the secondary or middle button everywhere; `Pen::barrel` is not known on macOS
+and X11, where the driver decides what they do. iOS and Android report pens as touches, whose force
+`PointerPathPoint::pressure` returns.
+
 ## Versions
 
 `VERSION` is Nodalia UI's own version, separate from the crates' (they stay on upstream's, `0.37.0`, so

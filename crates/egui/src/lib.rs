@@ -499,8 +499,9 @@ pub use self::{
         input::{
             DroppedFile, DroppedFileHandle, Event, EventFilter, HoveredFile, ImeEvent,
             KeyboardShortcut, ModifierNames, Modifiers, MouseWheelSource, MouseWheelUnit,
-            NUM_POINTER_BUTTONS, PointerButton, RawInput, SafeAreaInsets, TouchDeviceId, TouchId,
-            TouchPhase, ViewportEvent, ViewportInfo,
+            NUM_POINTER_BUTTONS, Pen, PenTool, PointerButton, PointerPathKind, PointerPathPoint,
+            RawInput, SafeAreaInsets, TouchDeviceId, TouchId, TouchPhase, ViewportEvent,
+            ViewportInfo,
         },
         output::{
             self, CursorIcon, CustomCursorImage, FullOutput, ImeChangeCause, LogicOutput, OpenUrl,

@@ -35,7 +35,8 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
 };
 use windows_sys::Win32::UI::Input::Pointer::{
-    POINTER_FLAG_DOWN, POINTER_FLAG_UP, POINTER_FLAG_UPDATE,
+    POINTER_FLAG_DOWN, POINTER_FLAG_INCONTACT, POINTER_FLAG_UP, POINTER_FLAG_UPDATE,
+    POINTER_PEN_INFO, POINTER_TOUCH_INFO,
 };
 use windows_sys::Win32::UI::Input::Touch::{
     CloseTouchInputHandle, GetTouchInputInfo, TOUCHEVENTF_DOWN, TOUCHEVENTF_MOVE, TOUCHEVENTF_UP,
@@ -56,11 +57,12 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WM_IME_SETCONTEXT, WM_IME_STARTCOMPOSITION, WM_INPUT, WM_INPUT_DEVICE_CHANGE, WM_KEYDOWN,
     WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP,
     WM_MENUCHAR, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCACTIVATE, WM_NCCALCSIZE,
-    WM_NCCREATE, WM_NCDESTROY, WM_NCLBUTTONDOWN, WM_PAINT, WM_POINTERDOWN, WM_POINTERUP,
-    WM_POINTERUPDATE, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETFOCUS, WM_SETTINGCHANGE,
-    WM_SIZE, WM_SIZING, WM_SYSCOMMAND, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TOUCH, WM_WINDOWPOSCHANGED,
-    WM_WINDOWPOSCHANGING, WM_XBUTTONDOWN, WM_XBUTTONUP, WNDCLASSEXW, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_OVERLAPPED, WS_POPUP, WS_VISIBLE,
+    WM_NCCREATE, WM_NCDESTROY, WM_NCLBUTTONDOWN, WM_PAINT, WM_POINTERCAPTURECHANGED,
+    WM_POINTERDOWN, WM_POINTERLEAVE, WM_POINTERUP, WM_POINTERUPDATE, WM_RBUTTONDOWN, WM_RBUTTONUP,
+    WM_SETCURSOR, WM_SETFOCUS, WM_SETTINGCHANGE, WM_SIZE, WM_SIZING, WM_SYSCOMMAND, WM_SYSKEYDOWN,
+    WM_SYSKEYUP, WM_TOUCH, WM_WINDOWPOSCHANGED, WM_WINDOWPOSCHANGING, WM_XBUTTONDOWN, WM_XBUTTONUP,
+    WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
+    WS_OVERLAPPED, WS_POPUP, WS_VISIBLE,
 };
 
 use crate::dpi::{PhysicalPosition, PhysicalSize};
@@ -91,8 +93,9 @@ use crate::window::{
 };
 use runner::{EventLoopRunner, EventLoopRunnerShared};
 
+use super::pointer_pen::{PenState, RawPen};
 use super::window::set_skip_taskbar;
-use super::SelectedCursor;
+use super::{pointer_pressure, SelectedCursor};
 
 /// some backends like macos uses an uninhabited `Never` type,
 /// on windows, `UserEvent`s are also dispatched through the
@@ -122,6 +125,7 @@ pub(crate) struct WindowData {
     pub _file_drop_handler: Option<FileDropHandler>,
     pub userdata_removed: Cell<bool>,
     pub recurse_depth: Cell<u32>,
+    pub pen: Cell<PenState>,
     pub ime_reset_alive: Arc<AtomicBool>,
 }
 
@@ -1029,6 +1033,98 @@ fn normalize_pointer_pressure(pressure: u32) -> Option<Force> {
     match pressure {
         1..=1024 => Some(Force::Normalized(pressure as f64 / 1024.0)),
         _ => None,
+    }
+}
+
+/// The samples of every entry of a pen's frame history (newest first, like
+/// `GetPointerFrameInfoHistory`), for a frame of `entries` entries made by `pointers` pointers.
+///
+/// `GetPointerPenInfo` returns the pointer's latest sample, so asking it for each coalesced entry
+/// gave a whole message's moves the newest pressure. `None` when the history can't be read or
+/// doesn't line up with the frame; the caller then asks for the latest sample. See
+/// `pointer_pressure`.
+fn pen_history(pointer_id: u32, entries: usize, pointers: usize) -> Option<Vec<POINTER_PEN_INFO>> {
+    let get = (*util::GET_POINTER_PEN_INFO_HISTORY)?;
+    let mut count = u32::try_from(entries).ok()?;
+    let mut infos: Vec<POINTER_PEN_INFO> = Vec::with_capacity(entries);
+    // SAFETY: `infos` has room for `count` records; Windows writes at most that many
+    // and sets `count` to how many it wrote, and only those are read.
+    if unsafe { get(pointer_id, &mut count, infos.as_mut_ptr()) } == 0 {
+        return None;
+    }
+    unsafe { infos.set_len((count as usize).min(entries)) };
+    pointer_pressure::usable_history(infos, entries, pointers)
+}
+
+/// The pressure of every entry of a touch pointer's frame history, like [`pen_history`].
+fn touch_pressure_history(pointer_id: u32, entries: usize, pointers: usize) -> Option<Vec<u32>> {
+    let get = (*util::GET_POINTER_TOUCH_INFO_HISTORY)?;
+    let mut count = u32::try_from(entries).ok()?;
+    let mut infos: Vec<POINTER_TOUCH_INFO> = Vec::with_capacity(entries);
+    // SAFETY: as for the pen history above.
+    if unsafe { get(pointer_id, &mut count, infos.as_mut_ptr()) } == 0 {
+        return None;
+    }
+    unsafe { infos.set_len((count as usize).min(entries)) };
+    let pressures = infos.iter().map(|info| info.pressure).collect();
+    pointer_pressure::usable_history(pressures, entries, pointers)
+}
+
+/// A pen's latest sample.
+fn latest_pen(pointer_id: u32) -> Option<POINTER_PEN_INFO> {
+    let get = (*util::GET_POINTER_PEN_INFO)?;
+    let mut info = mem::MaybeUninit::uninit();
+    // SAFETY: Windows fills `info` when the call succeeds, and it is only read then.
+    unsafe { (get(pointer_id, info.as_mut_ptr()) != 0).then(|| info.assume_init()) }
+}
+
+/// A finger's latest pressure.
+fn latest_touch_pressure(pointer_id: u32) -> Option<u32> {
+    let get = (*util::GET_POINTER_TOUCH_INFO)?;
+    let mut info: mem::MaybeUninit<POINTER_TOUCH_INFO> = mem::MaybeUninit::uninit();
+    // SAFETY: as for the pen above.
+    unsafe { (get(pointer_id, info.as_mut_ptr()) != 0).then(|| info.assume_init().pressure) }
+}
+
+/// Send one entry of a pen's frame history as pointer events.
+fn send_pen(
+    window: HWND,
+    userdata: &WindowData,
+    pointer_id: u32,
+    in_contact: bool,
+    info: &POINTER_PEN_INFO,
+    position: PhysicalPosition<f64>,
+) {
+    use crate::event::ElementState::{Pressed, Released};
+
+    let raw = RawPen {
+        in_contact,
+        flags: info.penFlags,
+        mask: info.penMask,
+        pressure: info.pressure,
+        rotation: info.rotation,
+        tilt_x: info.tiltX,
+        tilt_y: info.tiltY,
+    };
+    let mut state = userdata.pen.get();
+    let update = state.update(pointer_id, raw, position.into());
+    userdata.pen.set(state);
+    let Some(update) = update else { return };
+
+    let send = |event| {
+        userdata.send_event(Event::WindowEvent { window_id: RootWindowId(WindowId(window)), event })
+    };
+    update_modifiers(window, userdata);
+    if update.entered {
+        send(WindowEvent::CursorEntered { device_id: DEVICE_ID });
+    }
+    send(WindowEvent::Pen { device_id: DEVICE_ID, pen: Some(update.pen) });
+    send(WindowEvent::CursorMoved { device_id: DEVICE_ID, position });
+    if let Some(button) = update.released {
+        send(WindowEvent::MouseInput { device_id: DEVICE_ID, state: Released, button });
+    }
+    if let Some(button) = update.pressed {
+        send(WindowEvent::MouseInput { device_id: DEVICE_ID, state: Pressed, button });
     }
 }
 
@@ -2126,10 +2222,20 @@ unsafe fn public_window_callback_inner(
                 }
                 unsafe { pointer_infos.set_len(pointer_info_count) };
 
+                // The samples of each entry, not of the pointer's latest one.
+                let (entries, pointers) = (entries_count as usize, pointers_count as usize);
+                let pointer_type = pointer_infos.first().map(|first| first.pointerType);
+                let pen_history = (pointer_type == Some(PT_PEN))
+                    .then(|| pen_history(pointer_id, entries, pointers))
+                    .flatten();
+                let pressure_history = (pointer_type == Some(PT_TOUCH))
+                    .then(|| touch_pressure_history(pointer_id, entries, pointers))
+                    .flatten();
+
                 // https://docs.microsoft.com/en-us/windows/desktop/api/winuser/nf-winuser-getpointerframeinfohistory
                 // The information retrieved appears in reverse chronological order, with the most
                 // recent entry in the first row of the returned array
-                for pointer_info in pointer_infos.iter().rev() {
+                for (entry, pointer_info) in pointer_infos.iter().enumerate().rev() {
                     let mut device_rect = mem::MaybeUninit::uninit();
                     let mut display_rect = mem::MaybeUninit::uninit();
 
@@ -2169,42 +2275,29 @@ unsafe fn public_window_callback_inner(
                         continue;
                     }
 
-                    let force = match pointer_info.pointerType {
-                        PT_TOUCH => {
-                            let mut touch_info = mem::MaybeUninit::uninit();
-                            util::GET_POINTER_TOUCH_INFO.and_then(|GetPointerTouchInfo| {
-                                match unsafe {
-                                    GetPointerTouchInfo(
-                                        pointer_info.pointerId,
-                                        touch_info.as_mut_ptr(),
-                                    )
-                                } {
-                                    0 => None,
-                                    _ => normalize_pointer_pressure(unsafe {
-                                        touch_info.assume_init().pressure
-                                    }),
-                                }
-                            })
-                        },
-                        PT_PEN => {
-                            let mut pen_info = mem::MaybeUninit::uninit();
-                            util::GET_POINTER_PEN_INFO.and_then(|GetPointerPenInfo| {
-                                match unsafe {
-                                    GetPointerPenInfo(pointer_info.pointerId, pen_info.as_mut_ptr())
-                                } {
-                                    0 => None,
-                                    _ => normalize_pointer_pressure(unsafe {
-                                        pen_info.assume_init().pressure
-                                    }),
-                                }
-                            })
-                        },
-                        _ => None,
-                    };
-
                     let x = location.x as f64 + x.fract();
                     let y = location.y as f64 + y.fract();
                     let location = PhysicalPosition::new(x, y);
+
+                    if pointer_info.pointerType == PT_PEN {
+                        let pen = pointer_pressure::entry(pen_history.as_deref(), entry)
+                            .or_else(|| latest_pen(pointer_info.pointerId));
+                        if let Some(pen) = pen {
+                            let in_contact =
+                                util::has_flag(pointer_info.pointerFlags, POINTER_FLAG_INCONTACT);
+                            let id = pointer_info.pointerId;
+                            send_pen(window, userdata, id, in_contact, &pen, location);
+                        }
+                        continue;
+                    }
+
+                    let force = match pointer_info.pointerType {
+                        PT_TOUCH => pointer_pressure::entry(pressure_history.as_deref(), entry)
+                            .or_else(|| latest_touch_pressure(pointer_info.pointerId))
+                            .and_then(normalize_pointer_pressure),
+                        _ => None,
+                    };
+
                     userdata.send_event(Event::WindowEvent {
                         window_id: RootWindowId(WindowId(window)),
                         event: WindowEvent::Touch(Touch {
@@ -2229,6 +2322,29 @@ unsafe fn public_window_callback_inner(
                 unsafe { SkipPointerFrameMessages(pointer_id) };
             }
             result = ProcResult::Value(0);
+        },
+
+        // The pen left the window or the detection range, or another window took it.
+        WM_POINTERLEAVE | WM_POINTERCAPTURECHANGED => {
+            use crate::event::ElementState::Released;
+
+            let mut state = userdata.pen.get();
+            let left = state.leave(super::loword(wparam as u32) as u32);
+            userdata.pen.set(state);
+            if let Some(held) = left {
+                let send = |event| {
+                    userdata.send_event(Event::WindowEvent {
+                        window_id: RootWindowId(WindowId(window)),
+                        event,
+                    })
+                };
+                if let Some(button) = held {
+                    send(WindowEvent::MouseInput { device_id: DEVICE_ID, state: Released, button });
+                }
+                send(WindowEvent::Pen { device_id: DEVICE_ID, pen: None });
+                send(WindowEvent::CursorLeft { device_id: DEVICE_ID });
+            }
+            result = ProcResult::DefWindowProc(wparam);
         },
 
         WM_NCACTIVATE => {

@@ -124,6 +124,16 @@ pub enum Event {
     /// On touch-up first send `PointerButton{pressed: false, …}` followed by `PointerLeft`.
     PointerGone,
 
+    /// The state of the pen of a drawing tablet or a pen display, or `None` when the pointer is
+    /// no longer a pen.
+    ///
+    /// A pen drives the pointer, so it also sends [`Self::PointerMoved`] and
+    /// [`Self::PointerButton`]. This comes just before the event it belongs to, one per sample of
+    /// the tablet, and alone when only the pressure or the tilt changed.
+    ///
+    /// [`crate::InputState::pointer_path`] puts them together.
+    Pen(Option<crate::Pen>),
+
     /// Zoom scale factor this frame (e.g. from a pinch gesture).
     ///
     /// * `zoom = 1`: no change.

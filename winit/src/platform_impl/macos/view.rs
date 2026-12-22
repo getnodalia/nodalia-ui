@@ -831,6 +831,19 @@ declare_class!(
             self.mouse_motion(event);
         }
 
+        // A pen that reports a new pressure or pose without moving.
+        #[method(tabletPoint:)]
+        fn tablet_point(&self, event: &NSEvent) {
+            self.pen_sample(event);
+        }
+
+        // `app.rs` keeps which end came near, whichever view gets the event.
+        #[method(tabletProximity:)]
+        fn tablet_proximity(&self, event: &NSEvent) {
+            trace_scope!("tabletProximity:");
+            self.pen_sample(event);
+        }
+
         #[method(mouseEntered:)]
         fn mouse_entered(&self, _event: &NSEvent) {
             trace_scope!("mouseEntered:");
@@ -1414,6 +1427,14 @@ impl WinitView {
         });
     }
 
+    /// Report the pen the event comes from, or that it no longer is one. Goes before the event's
+    /// own `CursorMoved`.
+    fn pen_sample(&self, event: &NSEvent) {
+        if let Some(pen) = super::app::pen_of_event(event) {
+            self.queue_event(WindowEvent::Pen { device_id: DEVICE_ID, pen });
+        }
+    }
+
     fn mouse_motion(&self, event: &NSEvent) {
         let window_point = unsafe { event.locationInWindow() };
         let view_point = self.convertPoint_fromView(window_point, None);
@@ -1434,6 +1455,7 @@ impl WinitView {
         let view_point = LogicalPosition::new(view_point.x, view_point.y);
 
         self.update_modifiers(event, false);
+        self.pen_sample(event);
 
         self.queue_event(WindowEvent::CursorMoved {
             device_id: DEVICE_ID,

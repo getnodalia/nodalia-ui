@@ -92,6 +92,12 @@ atom_manager! {
     TextUriList: b"text/uri-list",
     None: b"None",
 
+    // The labels of a pen's valuators.
+    PenPressure: b"Abs Pressure",
+    PenTiltX: b"Abs Tilt X",
+    PenTiltY: b"Abs Tilt Y",
+    PenRotation: b"Abs Rotary Z",
+
     // Miscellaneous Atoms
     _GTK_THEME_VARIANT,
     _MOTIF_WM_HINTS,

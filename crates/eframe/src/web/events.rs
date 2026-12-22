@@ -2,6 +2,7 @@ use crate::web::string_from_js_value;
 
 use super::{
     AppRunner, Closure, DEBUG_RESIZE, JsCast as _, JsValue, WebRunner, button_from_mouse_event,
+    input::{coalesced_events, is_palm, is_pen_touch, pen_gone, push_pen},
     location_hash, modifiers_from_kb_event, modifiers_from_mouse_event, modifiers_from_wheel_event,
     native_pixels_per_point, pos_from_mouse_event, prefers_color_scheme, primary_touch_pos,
     push_touches, text_from_keyboard_event,
@@ -90,6 +91,9 @@ pub(crate) fn install_event_handlers(runner_ref: &WebRunner) -> Result<(), JsVal
     // Use `document` here to notice if the user releases a drag outside of the canvas:
     // See https://github.com/emilk/egui/issues/3157
     install_mousemove(runner_ref, &document)?;
+    install_pointermove(runner_ref, &document)?;
+    install_pointerleave(runner_ref, &canvas)?;
+    install_pointercancel(runner_ref, &document)?;
     install_pointerup(runner_ref, &document)?;
     install_pointerdown(runner_ref, &canvas)?;
     install_mouseleave(runner_ref, &canvas)?;
@@ -548,10 +552,16 @@ fn install_pointerdown(runner_ref: &WebRunner, target: &EventTarget) -> Result<(
         target,
         "pointerdown",
         |event: web_sys::PointerEvent, runner: &mut AppRunner| {
+            if is_palm(runner, &event) {
+                event.stop_propagation();
+                return;
+            }
+
             let modifiers = modifiers_from_mouse_event(&event);
             runner.input.set_modifiers(modifiers);
             let mut should_stop_propagation = true;
             if let Some(button) = button_from_mouse_event(&event) {
+                push_pen(runner, &event);
                 let pos = pos_from_mouse_event(runner.canvas(), &event, runner.egui_ctx());
                 let modifiers = runner.input.modifiers;
                 let egui_event = egui::Event::PointerButton {
@@ -585,6 +595,11 @@ fn install_pointerup(runner_ref: &WebRunner, target: &EventTarget) -> Result<(),
         target,
         "pointerup",
         |event: web_sys::PointerEvent, runner| {
+            if is_palm(runner, &event) {
+                event.stop_propagation();
+                return;
+            }
+
             let modifiers = modifiers_from_mouse_event(&event);
             runner.input.set_modifiers(modifiers);
 
@@ -595,6 +610,7 @@ fn install_pointerup(runner_ref: &WebRunner, target: &EventTarget) -> Result<(),
                 egui::pos2(event.client_x() as f32, event.client_y() as f32),
             ) && let Some(button) = button_from_mouse_event(&event)
             {
+                push_pen(runner, &event);
                 let modifiers = runner.input.modifiers;
                 let egui_event = egui::Event::PointerButton {
                     pos,
@@ -658,8 +674,95 @@ fn is_interested_in_pointer_event(runner: &AppRunner, pos: egui::Pos2) -> bool {
     is_hovering_canvas || is_pointer_down
 }
 
+/// Pens. A mouse comes through `mousemove`, and here it only takes over from the pen.
+fn install_pointermove(runner_ref: &WebRunner, target: &EventTarget) -> Result<(), JsValue> {
+    runner_ref.add_event_listener(
+        target,
+        "pointermove",
+        |event: web_sys::PointerEvent, runner| {
+            match event.pointer_type().as_str() {
+                "pen" => {}
+                "mouse" => {
+                    push_pen(runner, &event);
+                    return;
+                }
+                _ => return,
+            }
+
+            let modifiers = modifiers_from_mouse_event(&event);
+            runner.input.set_modifiers(modifiers);
+
+            if is_interested_in_pointer_event(
+                runner,
+                egui::pos2(event.client_x() as f32, event.client_y() as f32),
+            ) {
+                // The browser sends one event per frame; the tablet has reported several.
+                for sample in coalesced_events(&event) {
+                    push_pen(runner, &sample);
+                    let pos = pos_from_mouse_event(runner.canvas(), &sample, runner.egui_ctx());
+                    runner.input.raw.events.push(egui::Event::PointerMoved(pos));
+                }
+                runner.needs_repaint.repaint();
+
+                let pos = pos_from_mouse_event(runner.canvas(), &event, runner.egui_ctx());
+                let egui_event = egui::Event::PointerMoved(pos);
+                if (runner.web_options.should_stop_propagation)(&egui_event) {
+                    event.stop_propagation();
+                }
+                if (runner.web_options.should_prevent_default)(&egui_event) {
+                    event.prevent_default();
+                }
+            } else {
+                pen_gone(runner, &event);
+            }
+        },
+    )
+}
+
+/// The browser took the pen away in the middle of a stroke: no `pointerup` will come.
+fn install_pointercancel(runner_ref: &WebRunner, target: &EventTarget) -> Result<(), JsValue> {
+    runner_ref.add_event_listener(
+        target,
+        "pointercancel",
+        |event: web_sys::PointerEvent, runner| {
+            if runner.input.pen == Some(event.pointer_id())
+                // The event itself has no position.
+                && let Some(pos) = runner.egui_ctx().input(|i| i.pointer.latest_pos())
+            {
+                let modifiers = runner.input.modifiers;
+                runner.input.raw.events.push(egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers,
+                });
+            }
+            pen_gone(runner, &event);
+        },
+    )
+}
+
+/// The pen went out of the canvas or out of the tablet's range.
+fn install_pointerleave(runner_ref: &WebRunner, target: &EventTarget) -> Result<(), JsValue> {
+    runner_ref.add_event_listener(
+        target,
+        "pointerleave",
+        |event: web_sys::PointerEvent, runner| {
+            // A stroke goes on outside of the canvas.
+            if event.buttons() == 0 {
+                pen_gone(runner, &event);
+            }
+        },
+    )
+}
+
 fn install_mousemove(runner_ref: &WebRunner, target: &EventTarget) -> Result<(), JsValue> {
     runner_ref.add_event_listener(target, "mousemove", |event: web_sys::MouseEvent, runner| {
+        if runner.input.pen.is_some() {
+            // The browser repeats a pen's motion as a mouse's.
+            return;
+        }
+
         let modifiers = modifiers_from_mouse_event(&event);
         runner.input.set_modifiers(modifiers);
 
@@ -692,6 +795,10 @@ fn install_mouseleave(runner_ref: &WebRunner, target: &EventTarget) -> Result<()
         target,
         "mouseleave",
         |event: web_sys::MouseEvent, runner| {
+            if runner.input.pen.is_some() {
+                return;
+            }
+
             runner.input.raw.events.push(egui::Event::PointerGone);
             runner.needs_repaint.repaint_asap();
 
@@ -712,6 +819,12 @@ fn install_touchstart(runner_ref: &WebRunner, target: &EventTarget) -> Result<()
         target,
         "touchstart",
         |event: web_sys::TouchEvent, runner| {
+            if is_pen_touch(runner, &event) {
+                event.stop_propagation();
+                event.prevent_default();
+                return;
+            }
+
             let mut should_stop_propagation = true;
             let mut should_prevent_default = true;
             if let Some((pos, _)) = primary_touch_pos(runner, &event) {
@@ -743,6 +856,12 @@ fn install_touchstart(runner_ref: &WebRunner, target: &EventTarget) -> Result<()
 
 fn install_touchmove(runner_ref: &WebRunner, target: &EventTarget) -> Result<(), JsValue> {
     runner_ref.add_event_listener(target, "touchmove", |event: web_sys::TouchEvent, runner| {
+        if is_pen_touch(runner, &event) {
+            event.stop_propagation();
+            event.prevent_default();
+            return;
+        }
+
         if let Some((pos, touch)) = primary_touch_pos(runner, &event)
             && is_interested_in_pointer_event(
                 runner,
@@ -771,6 +890,12 @@ fn install_touchmove(runner_ref: &WebRunner, target: &EventTarget) -> Result<(),
 
 fn install_touchend(runner_ref: &WebRunner, target: &EventTarget) -> Result<(), JsValue> {
     runner_ref.add_event_listener(target, "touchend", |event: web_sys::TouchEvent, runner| {
+        if is_pen_touch(runner, &event) {
+            event.stop_propagation();
+            event.prevent_default();
+            return;
+        }
+
         if let Some((pos, touch)) = primary_touch_pos(runner, &event)
             && is_interested_in_pointer_event(
                 runner,
@@ -824,6 +949,12 @@ fn install_touchcancel(runner_ref: &WebRunner, target: &EventTarget) -> Result<(
         target,
         "touchcancel",
         |event: web_sys::TouchEvent, runner| {
+            if is_pen_touch(runner, &event) {
+                event.stop_propagation();
+                event.prevent_default();
+                return;
+            }
+
             push_touches(runner, egui::TouchPhase::Cancel, &event);
             event.stop_propagation();
             event.prevent_default();

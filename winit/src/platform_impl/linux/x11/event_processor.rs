@@ -22,7 +22,7 @@ use xkbcommon_dl::xkb_mod_mask_t;
 
 use crate::dpi::{PhysicalPosition, PhysicalSize};
 use crate::event::{
-    DeviceEvent, ElementState, Event, Ime, InnerSizeWriter, MouseButton, MouseScrollDelta,
+    DeviceEvent, ElementState, Event, Ime, InnerSizeWriter, MouseButton, MouseScrollDelta, Pen,
     RawKeyEvent, Touch, TouchPhase, WindowEvent,
 };
 use crate::event_loop::ActiveEventLoop as RootAEL;
@@ -51,6 +51,8 @@ pub struct EventProcessor {
     pub ime_event_receiver: ImeEventReceiver,
     pub randr_event_offset: u8,
     pub devices: RefCell<HashMap<DeviceId, Device>>,
+    /// The last pointer event came from a pen.
+    pub pen_active: Cell<bool>,
     pub xi2ext: ExtensionInformation,
     pub xkbext: ExtensionInformation,
     pub target: RootAEL,
@@ -424,7 +426,8 @@ impl EventProcessor {
         let mut devices = self.devices.borrow_mut();
         if let Some(info) = DeviceInfo::get(&window_target.xconn, device as _) {
             for info in info.iter() {
-                devices.insert(DeviceId(info.deviceid as _), Device::new(info));
+                let device = Device::new(info, window_target.xconn.atoms());
+                devices.insert(DeviceId(info.deviceid as _), device);
             }
         }
     }
@@ -1111,6 +1114,26 @@ impl EventProcessor {
         callback(&self.target, event);
     }
 
+    /// The pen state an event of a physical pointer brings, `Some(None)` when another pointer took
+    /// over from the pen.
+    fn pen_sample(&self, event: &XIDeviceEvent) -> Option<Option<Pen>> {
+        let mut devices = self.devices.borrow_mut();
+        let device = devices.get_mut(&DeviceId(event.sourceid as xinput::DeviceId))?;
+        let Some(pen) = device.pen.as_mut() else {
+            return self.pen_active.replace(false).then_some(None);
+        };
+
+        let mask = unsafe {
+            slice::from_raw_parts(event.valuators.mask, event.valuators.mask_len as usize)
+        };
+        let set = (0..event.valuators.mask_len * 8).filter(|i| xinput2::XIMaskIsSet(mask, *i));
+        // SAFETY: there is a value for each bit set in the mask, in order.
+        let changed: Vec<_> =
+            set.enumerate().map(|(n, i)| (i, unsafe { *event.valuators.values.add(n) })).collect();
+        self.pen_active.set(true);
+        Some(Some(pen.update(&changed)))
+    }
+
     fn xinput2_button_input<T: 'static, F>(
         &self,
         event: &XIDeviceEvent,
@@ -1129,6 +1152,12 @@ impl EventProcessor {
         // Deliver multi-touch events instead of emulated mouse events.
         if (event.flags & xinput2::XIPointerEmulated) != 0 {
             return;
+        }
+
+        if let Some(pen) = self.pen_sample(event) {
+            let event =
+                Event::WindowEvent { window_id, event: WindowEvent::Pen { device_id, pen } };
+            callback(&self.target, event);
         }
 
         let event = match event.detail as u32 {
@@ -1186,6 +1215,14 @@ impl EventProcessor {
             let mut shared_state_lock = window.shared_state_lock();
             util::maybe_change(&mut shared_state_lock.cursor_pos, new_cursor_pos)
         });
+
+        if cursor_moved.is_some() {
+            if let Some(pen) = self.pen_sample(event) {
+                let event =
+                    Event::WindowEvent { window_id, event: WindowEvent::Pen { device_id, pen } };
+                callback(&self.target, event);
+            }
+        }
 
         if cursor_moved == Some(true) {
             let position = PhysicalPosition::new(event.event_x, event.event_y);

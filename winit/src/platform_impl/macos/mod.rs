@@ -14,6 +14,7 @@ mod ime_startup;
 mod menu;
 mod monitor;
 mod observer;
+mod pen;
 mod view;
 mod window;
 mod window_delegate;

@@ -11,6 +11,10 @@ use windows_sys::Win32::Foundation::{BOOL, HANDLE, HMODULE, HWND, POINT, RECT};
 use windows_sys::Win32::Graphics::Gdi::{ClientToScreen, HMONITOR};
 use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryA};
 use windows_sys::Win32::System::SystemServices::IMAGE_DOS_HEADER;
+use windows_sys::Win32::UI::Controls::{
+    FEEDBACK_PEN_BARRELVISUALIZATION, FEEDBACK_PEN_DOUBLETAP, FEEDBACK_PEN_PRESSANDHOLD,
+    FEEDBACK_PEN_RIGHTTAP, FEEDBACK_PEN_TAP,
+};
 use windows_sys::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT, MONITOR_DPI_TYPE, PROCESS_DPI_AWARENESS,
 };
@@ -254,6 +258,54 @@ pub type GetPointerTouchInfo =
 pub type GetPointerPenInfo =
     unsafe extern "system" fn(point_id: u32, pen_info: *mut POINTER_PEN_INFO) -> BOOL;
 
+pub type GetPointerTouchInfoHistory = unsafe extern "system" fn(
+    pointer_id: u32,
+    entries_count: *mut u32,
+    touch_info: *mut POINTER_TOUCH_INFO,
+) -> BOOL;
+
+pub type GetPointerPenInfoHistory = unsafe extern "system" fn(
+    pointer_id: u32,
+    entries_count: *mut u32,
+    pen_info: *mut POINTER_PEN_INFO,
+) -> BOOL;
+
+pub type SetWindowFeedbackSetting = unsafe extern "system" fn(
+    window: HWND,
+    feedback: i32,
+    flags: u32,
+    size: u32,
+    configuration: *const c_void,
+) -> BOOL;
+
+static SET_WINDOW_FEEDBACK_SETTING: Lazy<Option<SetWindowFeedbackSetting>> =
+    Lazy::new(|| get_function!("user32.dll", SetWindowFeedbackSetting));
+
+/// Turn off the rings and ripples Windows draws around a pen's tip on taps, on the barrel button
+/// and while it is held still: the window reads the pen itself, and they cover what is drawn.
+pub(crate) fn disable_pen_feedback(window: HWND) {
+    let Some(set) = *SET_WINDOW_FEEDBACK_SETTING else { return };
+    let disabled: BOOL = 0;
+    for feedback in [
+        FEEDBACK_PEN_BARRELVISUALIZATION,
+        FEEDBACK_PEN_TAP,
+        FEEDBACK_PEN_DOUBLETAP,
+        FEEDBACK_PEN_PRESSANDHOLD,
+        FEEDBACK_PEN_RIGHTTAP,
+    ] {
+        // SAFETY: `configuration` points at a `BOOL`, of the size given, for the whole call.
+        unsafe {
+            set(
+                window,
+                feedback,
+                0,
+                mem::size_of::<BOOL>() as u32,
+                ptr::from_ref(&disabled).cast::<c_void>(),
+            )
+        };
+    }
+}
+
 pub(crate) static GET_DPI_FOR_WINDOW: Lazy<Option<GetDpiForWindow>> =
     Lazy::new(|| get_function!("user32.dll", GetDpiForWindow));
 pub(crate) static ADJUST_WINDOW_RECT_EX_FOR_DPI: Lazy<Option<AdjustWindowRectExForDpi>> =
@@ -278,3 +330,7 @@ pub(crate) static GET_POINTER_TOUCH_INFO: Lazy<Option<GetPointerTouchInfo>> =
     Lazy::new(|| get_function!("user32.dll", GetPointerTouchInfo));
 pub(crate) static GET_POINTER_PEN_INFO: Lazy<Option<GetPointerPenInfo>> =
     Lazy::new(|| get_function!("user32.dll", GetPointerPenInfo));
+pub(crate) static GET_POINTER_TOUCH_INFO_HISTORY: Lazy<Option<GetPointerTouchInfoHistory>> =
+    Lazy::new(|| get_function!("user32.dll", GetPointerTouchInfoHistory));
+pub(crate) static GET_POINTER_PEN_INFO_HISTORY: Lazy<Option<GetPointerPenInfoHistory>> =
+    Lazy::new(|| get_function!("user32.dll", GetPointerPenInfoHistory));

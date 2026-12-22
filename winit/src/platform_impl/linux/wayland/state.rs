@@ -31,8 +31,8 @@ use crate::platform_impl::wayland::clipboard::ClipboardState;
 use crate::platform_impl::wayland::event_loop::sink::EventSink;
 use crate::platform_impl::wayland::output::MonitorHandle;
 use crate::platform_impl::wayland::seat::{
-    PointerConstraintsState, PointerGesturesState, RelativePointerState, TextInputState,
-    WinitPointerData, WinitPointerDataExt, WinitSeatState,
+    PointerConstraintsState, PointerGesturesState, RelativePointerState, TabletState,
+    TextInputState, WinitPointerData, WinitPointerDataExt, WinitSeatState,
 };
 use crate::platform_impl::wayland::types::kwin_blur::KWinBlurManager;
 use crate::platform_impl::wayland::types::wp_fractional_scaling::FractionalScalingManager;
@@ -114,6 +114,12 @@ pub struct WinitState {
 
     /// Touchpad pinch and rotation gestures.
     pub pointer_gestures: Option<PointerGesturesState>,
+
+    /// Drawing tablets.
+    pub tablets: Option<TabletState>,
+
+    /// The window a pen is over, while it is the pointer.
+    pub pen_window: Option<WindowId>,
 
     /// Relative pointer.
     pub relative_pointer: Option<RelativePointerState>,
@@ -210,6 +216,8 @@ impl WinitState {
             primary_selection_manager_state,
         );
 
+        let tablets = TabletState::new(globals, queue_handle).ok();
+
         let mut seats = AHashMap::default();
         for seat in seat_state.seats() {
             let data_device = data_device_manager_state
@@ -220,7 +228,9 @@ impl WinitState {
                 data_device.as_ref().map(|device| device.inner().clone()),
                 queue_handle,
             );
-            seats.insert(seat.id(), WinitSeatState::new(data_device));
+            let tablet =
+                tablets.as_ref().map(|tablets| tablets.get_tablet_seat(&seat, queue_handle));
+            seats.insert(seat.id(), WinitSeatState::new(data_device, tablet));
         }
 
         let (viewporter_state, fractional_scaling_manager) =
@@ -249,6 +259,9 @@ impl WinitState {
 
             // Bind zwp_pointer_gestures_v1 when the compositor has it.
             pointer_gestures: PointerGesturesState::new(globals, queue_handle).ok(),
+
+            tablets,
+            pen_window: None,
 
             windows: Default::default(),
             window_requests: Default::default(),

@@ -10,6 +10,7 @@ mod modifier_names;
 mod modifiers;
 mod mouse_wheel_source;
 mod mouse_wheel_unit;
+mod pen;
 mod pointer_button;
 mod raw_input;
 mod safe_area_insets;
@@ -27,6 +28,7 @@ pub use self::{
     modifiers::Modifiers,
     mouse_wheel_source::MouseWheelSource,
     mouse_wheel_unit::MouseWheelUnit,
+    pen::{Pen, PenTool, PointerPathKind, PointerPathPoint},
     pointer_button::{NUM_POINTER_BUTTONS, PointerButton},
     raw_input::RawInput,
     safe_area_insets::SafeAreaInsets,

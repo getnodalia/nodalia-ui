@@ -376,6 +376,31 @@ pub enum WindowEvent {
     /// [`transform`]: https://developer.mozilla.org/en-US/docs/Web/CSS/transform
     Touch(Touch),
 
+    /// The state of the pen of a drawing tablet or a pen display, or `None` when the pointer is
+    /// no longer a pen: it left the detection range, or a mouse moved.
+    ///
+    /// A pen drives the pointer, so it also sends [`CursorMoved`], [`MouseInput`],
+    /// [`CursorEntered`] and [`CursorLeft`]. This event comes just before the event it belongs
+    /// to, one per sample the tablet reports, so each point of a stroke has its own pressure. It
+    /// comes alone when only the pressure, the tilt or the rotation changed.
+    ///
+    /// The tip and the eraser end press [`MouseButton::Left`]; a barrel button makes it
+    /// [`MouseButton::Right`].
+    ///
+    /// ## Platform-specific
+    ///
+    /// - **Windows:** a pen no longer sends [`Touch`] events. The barrel button counts from the
+    ///   moment the tip touches, as in Windows' own apps.
+    /// - **macOS, X11:** which button a barrel button presses is up to the tablet's driver.
+    /// - **iOS, Android, Web, Orbital:** Unsupported.
+    ///
+    /// [`CursorMoved`]: Self::CursorMoved
+    /// [`CursorEntered`]: Self::CursorEntered
+    /// [`CursorLeft`]: Self::CursorLeft
+    /// [`MouseInput`]: Self::MouseInput
+    /// [`Touch`]: Self::Touch
+    Pen { device_id: DeviceId, pen: Option<Pen> },
+
     /// The window's scale factor has changed.
     ///
     /// The following user actions can cause DPI changes:
@@ -868,6 +893,39 @@ pub struct Touch {
     pub id: u64,
 }
 
+/// Which end of a pen is near the tablet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub enum PenTool {
+    /// The drawing tip.
+    #[default]
+    Tip,
+    /// The eraser end, or the tip with the eraser button held.
+    Eraser,
+}
+
+/// A sample of a pen; see [`WindowEvent::Pen`].
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct Pen {
+    /// The end of the pen near the tablet.
+    pub tool: PenTool,
+    /// Whether the pen touches the tablet; it hovers over it otherwise.
+    pub in_contact: bool,
+    /// How hard the pen presses, `0.0..=1.0`, or `None` for a pen without pressure.
+    pub pressure: Option<f64>,
+    /// How far the pen leans from the vertical along x and y, in degrees (`-90.0..=90.0`).
+    /// Positive to the right and toward the bottom of the screen. `None` for a pen that does not
+    /// report it.
+    pub tilt: Option<(f64, f64)>,
+    /// The rotation of the barrel around its own axis, in degrees clockwise (`0.0..360.0`), or
+    /// `None` for a pen that does not report it.
+    pub rotation: Option<f64>,
+    /// Whether a barrel button is held. Not reported on macOS and X11, where the driver turns it
+    /// into a mouse button.
+    pub barrel: bool,
+}
+
 /// Describes the force of a touch event
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Force {
@@ -1098,6 +1156,7 @@ mod tests {
                     id: 0,
                     force: Some(event::Force::Normalized(0.0)),
                 }));
+                with_window_event(Pen { device_id: did, pen: Some(event::Pen::default()) });
                 with_window_event(ThemeChanged(crate::window::Theme::Light));
                 with_window_event(Occluded(true));
             }

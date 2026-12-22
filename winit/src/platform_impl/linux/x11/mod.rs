@@ -43,6 +43,7 @@ mod event_processor;
 pub mod ffi;
 mod ime;
 mod monitor;
+mod pen;
 mod util;
 mod window;
 mod xdisplay;
@@ -55,6 +56,7 @@ use dnd::{Dnd, DndState};
 use event_processor::{EventProcessor, MAX_MOD_REPLAY_LEN};
 use ime::{Ime, ImeCreationError, ImeReceiver, ImeRequest, ImeSender};
 pub(crate) use monitor::{MonitorHandle, VideoModeHandle};
+use pen::{PenAxis, PenDevice, Valuator};
 use window::UnownedWindow;
 pub(crate) use xdisplay::{XConnection, XError, XNotSupported};
 
@@ -315,6 +317,7 @@ impl<T: 'static> EventLoop<T> {
             target: root_window_target,
             dnd,
             devices: Default::default(),
+            pen_active: Default::default(),
             randr_event_offset,
             ime_receiver,
             ime_event_receiver,
@@ -991,6 +994,8 @@ pub struct Device {
     // For master devices, this is the paired device (pointer <-> keyboard).
     // For slave devices, this is the master.
     attachment: c_int,
+    /// The end of a pen, for a device that is one.
+    pen: Option<PenDevice>,
 }
 
 #[derive(Debug, Copy, Clone)]
@@ -1007,9 +1012,11 @@ enum ScrollOrientation {
 }
 
 impl Device {
-    fn new(info: &ffi::XIDeviceInfo) -> Self {
+    fn new(info: &ffi::XIDeviceInfo, atoms: &Atoms) -> Self {
         let name = unsafe { CStr::from_ptr(info.name).to_string_lossy() };
         let mut scroll_axes = Vec::new();
+        let mut touch = false;
+        let mut pen_valuators = Vec::new();
 
         if Device::physical_device(info) {
             // Identify scroll axes
@@ -1017,21 +1024,43 @@ impl Device {
                 let ty = unsafe { (*class_ptr)._type };
                 if ty == ffi::XIScrollClass {
                     let info = unsafe { &*(class_ptr as *const ffi::XIScrollClassInfo) };
-                    scroll_axes.push((info.number, ScrollAxis {
-                        increment: info.increment,
-                        orientation: match info.scroll_type {
-                            ffi::XIScrollTypeHorizontal => ScrollOrientation::Horizontal,
-                            ffi::XIScrollTypeVertical => ScrollOrientation::Vertical,
-                            _ => unreachable!(),
+                    scroll_axes.push((
+                        info.number,
+                        ScrollAxis {
+                            increment: info.increment,
+                            orientation: match info.scroll_type {
+                                ffi::XIScrollTypeHorizontal => ScrollOrientation::Horizontal,
+                                ffi::XIScrollTypeVertical => ScrollOrientation::Vertical,
+                                _ => unreachable!(),
+                            },
+                            position: 0.0,
                         },
-                        position: 0.0,
-                    }));
+                    ));
+                } else if ty == ffi::XITouchClass {
+                    touch = true;
+                } else if ty == ffi::XIValuatorClass {
+                    let info = unsafe { &*(class_ptr as *const ffi::XIValuatorClassInfo) };
+                    let axis = match info.label as xproto::Atom {
+                        label if label == atoms[PenPressure] => PenAxis::Pressure,
+                        label if label == atoms[PenTiltX] => PenAxis::TiltX,
+                        label if label == atoms[PenTiltY] => PenAxis::TiltY,
+                        label if label == atoms[PenRotation] => PenAxis::Rotation,
+                        _ => continue,
+                    };
+                    pen_valuators.push(Valuator {
+                        axis,
+                        number: info.number,
+                        min: info.min,
+                        max: info.max,
+                        value: info.value,
+                    });
                 }
             }
         }
 
+        let pen = PenDevice::new(&name, touch, pen_valuators);
         let mut device =
-            Device { _name: name.into_owned(), scroll_axes, attachment: info.attachment };
+            Device { _name: name.into_owned(), scroll_axes, attachment: info.attachment, pen };
         device.reset_scroll_position(info);
         device
     }

@@ -16,6 +16,7 @@ use sctk::reexports::csd_frame::{
     DecorationsFrame, FrameAction, FrameClick, ResizeEdge, WindowState as XdgWindowState,
 };
 use sctk::reexports::protocols::wp::fractional_scale::v1::client::wp_fractional_scale_v1::WpFractionalScaleV1;
+use sctk::reexports::protocols::wp::tablet::zv2::client::zwp_tablet_tool_v2::ZwpTabletToolV2;
 use sctk::reexports::protocols::wp::text_input::zv3::client::zwp_text_input_v3::ZwpTextInputV3;
 use sctk::reexports::protocols::wp::viewporter::client::wp_viewport::WpViewport;
 use sctk::reexports::protocols::xdg::shell::client::xdg_toplevel::ResizeEdge as XdgResizeEdge;
@@ -42,8 +43,8 @@ use crate::window::{CursorGrabMode, CursorIcon, ImePurpose, ResizeDirection, The
 use crate::platform::wayland::{ImeDeleteSurrounding, ImeTextChangeCause};
 use crate::platform_impl::wayland::seat::{
     context_reset_needed, reset_ime_with_fence, surrounding_text_excerpt, OutgoingCommit,
-    OutgoingImeState, PointerConstraintsState, TextInputData, WinitPointerData,
-    WinitPointerDataExt, ZwpTextInputV3Ext,
+    OutgoingImeState, PointerConstraintsState, TabletToolExt, TextInputData, ToolCursor,
+    WinitPointerData, WinitPointerDataExt, ZwpTextInputV3Ext,
 };
 use crate::platform_impl::wayland::state::{WindowCompositorUpdate, WinitState};
 
@@ -172,6 +173,9 @@ pub struct WindowState {
 
     /// The pointers observed on the window.
     pub pointers: Vec<Weak<ThemedPointer<WinitPointerData>>>,
+
+    /// The tablet tools over the window.
+    tablet_tools: Vec<ZwpTabletToolV2>,
 
     selected_cursor: SelectedCursor,
 
@@ -329,6 +333,7 @@ impl WindowState {
             resize_increments: None,
             pointer_constraints,
             pointers: Default::default(),
+            tablet_tools: Vec::new(),
             queue_handle: queue_handle.clone(),
             resizable: true,
             scale_factor: 1.,
@@ -562,6 +567,9 @@ impl WindowState {
             let seat = data.seat();
             xdg_toplevel.resize(seat, serial, direction.into());
         });
+        for (seat, serial) in self.tablet_clicks() {
+            xdg_toplevel.resize(&seat, serial, direction.into());
+        }
 
         Ok(())
     }
@@ -575,6 +583,9 @@ impl WindowState {
             let seat = data.seat();
             xdg_toplevel._move(seat, serial);
         });
+        for (seat, serial) in self.tablet_clicks() {
+            xdg_toplevel._move(&seat, serial);
+        }
 
         Ok(())
     }
@@ -755,6 +766,32 @@ impl WindowState {
         self.pointers = new_pointers;
     }
 
+    /// A tablet tool came over the top-level.
+    pub fn tablet_tool_entered(&mut self, tool: ZwpTabletToolV2) {
+        self.tablet_tools.push(tool);
+        self.reload_cursor_style();
+    }
+
+    /// A tablet tool left the top-level.
+    pub fn tablet_tool_left(&mut self, tool: &ZwpTabletToolV2) {
+        self.tablet_tools.retain(|other| other != tool);
+    }
+
+    /// Whether a tablet tool is over the top-level.
+    pub fn has_tablet_tool(&self) -> bool {
+        !self.tablet_tools.is_empty()
+    }
+
+    /// The last press of each tablet tool over the top-level.
+    fn tablet_clicks(&self) -> impl Iterator<Item = (WlSeat, u32)> + '_ {
+        self.tablet_tools.iter().filter_map(|tool| tool.seat_and_click_serial())
+    }
+
+    /// The shared memory cursors are loaded into.
+    pub fn shm(&self) -> &WlShm {
+        &self.shm
+    }
+
     /// Refresh the decorations frame if it's present returning whether the client should redraw.
     pub fn refresh_frame(&mut self) -> bool {
         if let Some(frame) = self.frame.as_mut() {
@@ -861,7 +898,13 @@ impl WindowState {
             if pointer.set_cursor(&self.connection, cursor_icon).is_err() {
                 warn!("Failed to set cursor to {:?}", cursor_icon);
             }
-        })
+        });
+        let scale = self.scale_factor();
+        for tool in &self.tablet_tools {
+            tool.with_cursor(|tool, cursor, serial| {
+                cursor.set_icon(&self.connection, &self.shm, tool, serial, cursor_icon, scale);
+            });
+        }
     }
 
     /// Set the custom cursor icon.
@@ -933,6 +976,12 @@ impl WindowState {
                 PhysicalPosition::new(cursor.hotspot_x, cursor.hotspot_y).to_logical(scale);
             pointer.pointer().set_cursor(serial, Some(surface), hotspot.x, hotspot.y);
         });
+        let scale = self.scale_factor();
+        for tool in &self.tablet_tools {
+            tool.with_cursor(|tool, tool_cursor, serial| {
+                tool_cursor.set_custom(tool, serial, cursor, scale);
+            });
+        }
     }
 
     /// Set maximum inner window size.
@@ -1062,6 +1111,9 @@ impl WindowState {
             let seat = data.seat();
             self.window.show_window_menu(seat, serial, position.into());
         });
+        for (seat, serial) in self.tablet_clicks() {
+            self.window.show_window_menu(&seat, serial, position.into());
+        }
     }
 
     /// Set the position of the cursor.
@@ -1098,6 +1150,9 @@ impl WindowState {
                 let latest_enter_serial = pointer.pointer().winit_data().latest_enter_serial();
 
                 pointer.pointer().set_cursor(latest_enter_serial, None, 0, 0);
+            }
+            for tool in &self.tablet_tools {
+                tool.with_cursor(|tool, _, serial| ToolCursor::hide(tool, serial));
             }
         }
     }

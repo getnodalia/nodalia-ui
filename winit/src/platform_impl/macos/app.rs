@@ -7,11 +7,12 @@ use std::mem;
 
 use objc2::runtime::{Imp, Sel};
 use objc2::sel;
-use objc2_app_kit::{NSApplication, NSEvent, NSEventModifierFlags, NSEventType};
+use objc2_app_kit::{NSApplication, NSEvent, NSEventModifierFlags, NSEventSubtype, NSEventType};
 use objc2_foundation::MainThreadMarker;
 
 use super::app_state::ApplicationDelegate;
-use crate::event::{DeviceEvent, ElementState};
+use super::pen::{PenState, RawPoint};
+use crate::event::{DeviceEvent, ElementState, Pen};
 
 type SendEvent = extern "C" fn(&NSApplication, Sel, &NSEvent);
 
@@ -44,6 +45,8 @@ extern "C" fn send_event(app: &NSApplication, sel: Sel, event: &NSEvent) {
     // to get device events is to listen for them on NSApplication.
     let delegate = ApplicationDelegate::get(mtm);
     maybe_dispatch_device_event(&delegate, event);
+
+    note_pen_proximity(event);
 
     let _ = mtm;
     let original = unsafe { ORIGINAL.get().expect("no existing sendEvent: handler set") };
@@ -98,6 +101,79 @@ pub(crate) fn override_send_event(global_app: &NSApplication) {
     // It is only usable from the main thread, however, so we're good!
     let _ = mtm;
     unsafe { ORIGINAL.set(Some(original)) };
+}
+
+thread_local! {
+    /// The pen of the tablet. One for the app: a proximity event goes to one window, and the pen
+    /// can move on to another without a new one.
+    static PEN: Cell<PenState> = const { Cell::new(PenState::new()) };
+}
+
+/// What a tablet event says.
+enum TabletEvent {
+    Proximity,
+    Point,
+    Mouse,
+}
+
+fn tablet_event(event: &NSEvent) -> Option<TabletEvent> {
+    // `subtype` may only be asked of some events; the mouse's are among them.
+    #[allow(non_upper_case_globals)]
+    match unsafe { event.r#type() } {
+        NSEventType::TabletProximity => Some(TabletEvent::Proximity),
+        NSEventType::TabletPoint => Some(TabletEvent::Point),
+        NSEventType::LeftMouseDown
+        | NSEventType::LeftMouseUp
+        | NSEventType::LeftMouseDragged
+        | NSEventType::RightMouseDown
+        | NSEventType::RightMouseUp
+        | NSEventType::RightMouseDragged
+        | NSEventType::OtherMouseDown
+        | NSEventType::OtherMouseUp
+        | NSEventType::OtherMouseDragged
+        | NSEventType::MouseMoved => Some(match unsafe { event.subtype() } {
+            NSEventSubtype::TabletPoint => TabletEvent::Point,
+            NSEventSubtype::TabletProximity => TabletEvent::Proximity,
+            _ => TabletEvent::Mouse,
+        }),
+        _ => None,
+    }
+}
+
+fn note_pen_proximity(event: &NSEvent) {
+    if !matches!(tablet_event(event), Some(TabletEvent::Proximity)) {
+        return;
+    }
+    let entering = unsafe { event.isEnteringProximity() };
+    let mut pen = PEN.get();
+    pen.proximity(entering, unsafe { event.pointingDeviceType() }.0);
+    PEN.set(pen);
+    // AppKit merges the drags that wait in the queue into one, which loses points of a fast
+    // stroke. Mice keep it.
+    unsafe { NSEvent::setMouseCoalescingEnabled(!entering) };
+}
+
+/// The sample of the pen that made `event`, `Some(None)` when the pointer stopped being a pen,
+/// or `None` when there is nothing to say.
+pub(super) fn pen_of_event(event: &NSEvent) -> Option<Option<Pen>> {
+    let kind = tablet_event(event)?;
+    let mut pen = PEN.get();
+    let sample = match kind {
+        TabletEvent::Point => {
+            let tilt = unsafe { event.tilt() };
+            pen.point(RawPoint {
+                pressure: unsafe { event.pressure() }.into(),
+                tilt: (tilt.x, tilt.y),
+                rotation: unsafe { event.rotation() }.into(),
+                buttons: unsafe { event.buttonMask() }.0,
+            })
+        },
+        // Coming near is followed by a point.
+        TabletEvent::Proximity if unsafe { event.isEnteringProximity() } => None,
+        TabletEvent::Proximity | TabletEvent::Mouse => pen.mouse(),
+    };
+    PEN.set(pen);
+    sample
 }
 
 fn maybe_dispatch_device_event(delegate: &ApplicationDelegate, event: &NSEvent) {
