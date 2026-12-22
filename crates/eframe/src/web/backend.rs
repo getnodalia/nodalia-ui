@@ -14,6 +14,17 @@ pub(crate) struct WebInput {
     /// Required because we don't get a position on touchend
     pub primary_touch: Option<egui::TouchId>,
 
+    /// The pen that is the pointer, by its `pointerId`.
+    pub pen: Option<i32>,
+
+    /// The browser reports the pen as a touch too. Those touches are left out, and with them the
+    /// palm that rests on the screen.
+    pub pen_touches: bool,
+
+    /// The fingers that touched while a pen was the pointer, by their `pointerId`: the hand that
+    /// holds the pen. They do nothing.
+    pub palms: Vec<i32>,
+
     /// Helps to track the delta scale from gesture events
     pub accumulated_scale: f32,
 
@@ -71,6 +82,8 @@ impl WebInput {
         self.raw.focused = focused;
         self.raw.events.push(egui::Event::WindowFocused(focused));
         self.primary_touch = None;
+        self.pen_touches = false;
+        self.palms.clear();
     }
 
     /// Update the modifier state, emitting [`egui::Event::ModifiersChanged`] if it changed.

@@ -23,13 +23,118 @@ pub fn pos_from_mouse_event(
 
 pub fn button_from_mouse_event(event: &web_sys::MouseEvent) -> Option<egui::PointerButton> {
     match event.button() {
-        0 => Some(egui::PointerButton::Primary),
+        // 5 is the eraser end of a pen.
+        0 | 5 => Some(egui::PointerButton::Primary),
         1 => Some(egui::PointerButton::Middle),
         2 => Some(egui::PointerButton::Secondary),
         3 => Some(egui::PointerButton::Extra1),
         4 => Some(egui::PointerButton::Extra2),
         _ => None,
     }
+}
+
+/// The state of the pen that sent `event`, or `None` if another pointer did.
+pub fn pen_from_pointer_event(event: &web_sys::PointerEvent) -> Option<egui::Pen> {
+    /// The eraser end or button, in `buttons` and in `button`.
+    const ERASER_BUTTONS: u16 = 32;
+    const ERASER_BUTTON: i16 = 5;
+
+    if event.pointer_type() != "pen" {
+        return None;
+    }
+    let buttons = event.buttons();
+    let eraser = buttons & ERASER_BUTTONS != 0 || event.button() == ERASER_BUTTON;
+    Some(egui::Pen {
+        tool: if eraser {
+            egui::PenTool::Eraser
+        } else {
+            egui::PenTool::Tip
+        },
+        in_contact: buttons != 0,
+        pressure: Some(event.pressure()),
+        tilt: Some(egui::vec2(event.tilt_x() as f32, event.tilt_y() as f32)),
+        rotation: Some(event.twist() as f32),
+        barrel: buttons & 2 != 0,
+    })
+}
+
+/// The pointer that sent `event` took over: say what it is before what it did.
+pub fn push_pen(runner: &mut AppRunner, event: &web_sys::PointerEvent) {
+    let pen = pen_from_pointer_event(event);
+    if pen.is_some() {
+        runner.input.pen = Some(event.pointer_id());
+    } else if runner.input.pen.take().is_none() {
+        return;
+    }
+    runner.input.raw.events.push(egui::Event::Pen(pen));
+}
+
+/// The pen went out of range, or away from the canvas.
+pub fn pen_gone(runner: &mut AppRunner, event: &web_sys::PointerEvent) {
+    if runner.input.pen == Some(event.pointer_id()) {
+        runner.input.pen = None;
+        let events = &mut runner.input.raw.events;
+        events.push(egui::Event::Pen(None));
+        events.push(egui::Event::PointerGone);
+        runner.needs_repaint.repaint_asap();
+    }
+}
+
+/// Whether to leave out what a finger does because it belongs to the hand that holds the pen.
+pub fn is_palm(runner: &mut AppRunner, event: &web_sys::PointerEvent) -> bool {
+    let id = event.pointer_id();
+    let palms = &mut runner.input.palms;
+    if event.type_() != "pointerdown" {
+        let known = palms.len();
+        palms.retain(|palm| *palm != id);
+        return palms.len() < known;
+    }
+    if runner.input.pen.is_none() {
+        // The end of a touch may never come here.
+        palms.clear();
+        return false;
+    }
+    let palm = event.pointer_type() == "touch";
+    if palm {
+        palms.push(id);
+    }
+    palm
+}
+
+/// The reports the browser joined into `event`, or `event` itself where it doesn't tell them.
+pub fn coalesced_events(event: &web_sys::PointerEvent) -> Vec<web_sys::PointerEvent> {
+    // Safari got this method in 18.2, and only for pages served over HTTPS.
+    let known = Reflect::get(event, &JsValue::from_str("getCoalescedEvents"))
+        .is_ok_and(|method| method.is_function());
+    let events: Vec<_> = if known {
+        event
+            .get_coalesced_events()
+            .iter()
+            .filter_map(|event| event.dyn_into().ok())
+            .collect()
+    } else {
+        Vec::new()
+    };
+    if events.is_empty() {
+        vec![event.clone()]
+    } else {
+        events
+    }
+}
+
+/// Whether to leave out a touch event because a pen is the pointer.
+///
+/// Keep calling `preventDefault` on it: that is what stops the page from scrolling, which would
+/// cancel the stroke.
+pub fn is_pen_touch(runner: &mut AppRunner, event: &web_sys::TouchEvent) -> bool {
+    if event.type_() == "touchstart" && runner.input.pen.is_some() {
+        runner.input.pen_touches = true;
+    }
+    let pen_touches = runner.input.pen_touches;
+    if event.touches().length() == 0 {
+        runner.input.pen_touches = false;
+    }
+    pen_touches
 }
 
 /// A single touch is translated to a pointer movement. When a second touch is added, the pointer

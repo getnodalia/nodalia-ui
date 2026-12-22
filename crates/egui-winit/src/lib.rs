@@ -131,7 +131,7 @@ pub struct State {
     held_keys: held_keys::HeldKeys,
 
     pointer_pos_in_points: Option<egui::Pos2>,
-    any_pointer_button_down: bool,
+    pointer_buttons_down: Vec<winit::event::MouseButton>,
     current_cursor_icon: Option<egui::CursorIcon>,
 
     /// Cached `CustomCursor` for the last RGBA bitmap pushed through
@@ -568,7 +568,7 @@ impl State {
             modifiers: egui::Modifiers::default(),
             held_keys: held_keys::HeldKeys::default(),
             pointer_pos_in_points: None,
-            any_pointer_button_down: false,
+            pointer_buttons_down: Vec::new(),
             current_cursor_icon: None,
             current_custom_cursor: None,
 
@@ -2198,6 +2198,19 @@ impl State {
                     consumed: false,
                 }
             }
+            WindowEvent::Pen { pen, .. } => {
+                let button_down = self.is_any_pointer_button_down();
+                let pen = pen.as_ref().map(to_egui_pen);
+                push_motion(
+                    &mut self.egui_input.events,
+                    egui::Event::Pen(pen),
+                    button_down,
+                );
+                EventResponse {
+                    repaint: true,
+                    consumed: self.egui_ctx.egui_is_using_pointer(),
+                }
+            }
             // WindowEvent::TouchpadPressure {device_id, pressure, stage, ..  } => {} // TODO(emilk)
             WindowEvent::Touch(touch) => {
                 self.on_touch(window, touch);
@@ -2281,6 +2294,10 @@ impl State {
                 }
             }
             WindowEvent::Focused(focused) => {
+                if !*focused {
+                    // A release that goes to another window never comes here.
+                    self.pointer_buttons_down.clear();
+                }
                 let focused = if cfg!(target_os = "macos") {
                     // TODO(emilk): remove this work-around once we update winit
                     // https://github.com/rust-windowing/winit/issues/4371
@@ -2834,7 +2851,7 @@ impl State {
     ///
     /// Returns `true` if the event was sent to egui.
     pub fn on_mouse_motion(&mut self, delta: (f64, f64)) -> bool {
-        if !self.is_pointer_in_window() && !self.any_pointer_button_down {
+        if !self.is_pointer_in_window() && !self.is_any_pointer_button_down() {
             return false;
         }
 
@@ -2842,11 +2859,8 @@ impl State {
             x: delta.0 as f32,
             y: delta.1 as f32,
         });
-        push_motion(
-            &mut self.egui_input.events,
-            event,
-            self.any_pointer_button_down,
-        );
+        let button_down = self.is_any_pointer_button_down();
+        push_motion(&mut self.egui_input.events, event, button_down);
         true
     }
 
@@ -2857,7 +2871,7 @@ impl State {
 
     /// Returns `true` if any pointer button is currently held down.
     pub fn is_any_pointer_button_down(&self) -> bool {
-        self.any_pointer_button_down
+        !self.pointer_buttons_down.is_empty()
     }
 
     /// Call this when there is a new [`accesskit::ActionRequest`].
@@ -2875,6 +2889,14 @@ impl State {
         state: winit::event::ElementState,
         button: winit::event::MouseButton,
     ) {
+        if state == winit::event::ElementState::Pressed {
+            if !self.pointer_buttons_down.contains(&button) {
+                self.pointer_buttons_down.push(button);
+            }
+        } else {
+            self.pointer_buttons_down.retain(|held| *held != button);
+        }
+
         if let Some(pos) = self.pointer_pos_in_points
             && let Some(button) = translate_mouse_button(button)
         {
@@ -2895,8 +2917,6 @@ impl State {
 
             if self.simulate_touch_screen {
                 if pressed {
-                    self.any_pointer_button_down = true;
-
                     self.egui_input.events.push(egui::Event::Touch {
                         device_id: egui::TouchDeviceId(0),
                         id: egui::TouchId(0),
@@ -2905,8 +2925,6 @@ impl State {
                         force: None,
                     });
                 } else {
-                    self.any_pointer_button_down = false;
-
                     self.egui_input.events.push(egui::Event::PointerGone);
 
                     self.egui_input.events.push(egui::Event::Touch {
@@ -2935,7 +2953,7 @@ impl State {
         self.pointer_pos_in_points = Some(pos_in_points);
 
         if self.simulate_touch_screen {
-            if self.any_pointer_button_down {
+            if self.is_any_pointer_button_down() {
                 self.egui_input
                     .events
                     .push(egui::Event::PointerMoved(pos_in_points));
@@ -2949,10 +2967,11 @@ impl State {
                 });
             }
         } else {
+            let button_down = self.is_any_pointer_button_down();
             push_motion(
                 &mut self.egui_input.events,
                 egui::Event::PointerMoved(pos_in_points),
-                self.any_pointer_button_down,
+                button_down,
             );
         }
     }
@@ -3780,17 +3799,20 @@ fn is_paste_command(modifiers: egui::Modifiers, keycode: egui::Key) -> bool {
 
 /// Queue pointer motion for the next frame. While no button is held, motion joins the motion of
 /// the same kind in the run of motion events at the end of the queue: a `PointerMoved` takes the
-/// later position, a `MouseMoved` adds the deltas (platforms report the two interleaved). An app
+/// later position, a `MouseMoved` adds the deltas (platforms report the two interleaved), and a
+/// `Pen` takes the later state. An app
 /// that skips the frames pointer motion asks for (`RawInput::repaint_on_pointer_move`) then holds
 /// at most one of each between two other events, not one per platform report. Every other event
 /// keeps its place between the motions; with a button held every report is kept, so a drag sees
 /// the whole path.
 fn push_motion(events: &mut Vec<egui::Event>, event: egui::Event, button_down: bool) {
     if !button_down {
-        let run = events
-            .iter_mut()
-            .rev()
-            .take_while(|e| matches!(e, egui::Event::PointerMoved(_) | egui::Event::MouseMoved(_)));
+        let run = events.iter_mut().rev().take_while(|e| {
+            matches!(
+                e,
+                egui::Event::PointerMoved(_) | egui::Event::MouseMoved(_) | egui::Event::Pen(_)
+            )
+        });
         for queued in run {
             match (queued, &event) {
                 (egui::Event::PointerMoved(last), egui::Event::PointerMoved(pos)) => {
@@ -3801,11 +3823,29 @@ fn push_motion(events: &mut Vec<egui::Event>, event: egui::Event, button_down: b
                     *last += *delta;
                     return;
                 }
+                (egui::Event::Pen(last), egui::Event::Pen(pen)) => {
+                    *last = *pen;
+                    return;
+                }
                 _ => {}
             }
         }
     }
     events.push(event);
+}
+
+fn to_egui_pen(pen: &winit::event::Pen) -> egui::Pen {
+    egui::Pen {
+        tool: match pen.tool {
+            winit::event::PenTool::Tip => egui::PenTool::Tip,
+            winit::event::PenTool::Eraser => egui::PenTool::Eraser,
+        },
+        in_contact: pen.in_contact,
+        pressure: pen.pressure.map(|pressure| pressure as f32),
+        tilt: pen.tilt.map(|(x, y)| egui::vec2(x as f32, y as f32)),
+        rotation: pen.rotation.map(|rotation| rotation as f32),
+        barrel: pen.barrel,
+    }
 }
 
 fn translate_mouse_button(button: winit::event::MouseButton) -> Option<egui::PointerButton> {
@@ -5164,6 +5204,7 @@ pub fn short_window_event_description(event: &winit::event::WindowEvent) -> &'st
         WindowEvent::TouchpadPressure { .. } => "WindowEvent::TouchpadPressure",
         WindowEvent::AxisMotion { .. } => "WindowEvent::AxisMotion",
         WindowEvent::Touch { .. } => "WindowEvent::Touch",
+        WindowEvent::Pen { .. } => "WindowEvent::Pen",
         WindowEvent::ScaleFactorChanged { .. } => "WindowEvent::ScaleFactorChanged",
         WindowEvent::ThemeChanged { .. } => "WindowEvent::ThemeChanged",
         WindowEvent::Occluded { .. } => "WindowEvent::Occluded",
@@ -5462,5 +5503,53 @@ mod tests {
             8,
             "a held button keeps the whole path: {events:?}"
         );
+    }
+
+    /// A pen's samples join while it hovers and all stay while it draws.
+    #[test]
+    fn a_drawing_pen_keeps_every_sample() {
+        let pen = |pressure| {
+            Event::Pen(Some(egui::Pen {
+                pressure: Some(pressure),
+                ..Default::default()
+            }))
+        };
+        let mut events = Vec::new();
+        for i in 0..100 {
+            push_motion(&mut events, pen(0.0), false);
+            push_motion(&mut events, Event::PointerMoved(pos2(i as f32, 1.0)), false);
+        }
+        assert_eq!(events, [pen(0.0), Event::PointerMoved(pos2(99.0, 1.0))]);
+        events.clear();
+        for i in 0..100 {
+            push_motion(&mut events, pen(i as f32 / 100.0), true);
+            push_motion(&mut events, Event::PointerMoved(pos2(i as f32, 1.0)), true);
+        }
+        assert_eq!(events.len(), 200);
+    }
+
+    /// The state behind `push_motion`'s `button_down`: it was only kept while simulating a touch
+    /// screen, so a real drag lost its points.
+    #[test]
+    fn a_real_button_counts_as_down_until_it_is_released() {
+        use winit::event::{ElementState::*, MouseButton};
+        struct NoDisplay;
+        impl HasDisplayHandle for NoDisplay {
+            fn display_handle(
+                &self,
+            ) -> Result<raw_window_handle::DisplayHandle<'_>, raw_window_handle::HandleError>
+            {
+                Err(raw_window_handle::HandleError::Unavailable)
+            }
+        }
+        let ctx = egui::Context::default();
+        let mut state = State::new(ctx, ViewportId::ROOT, &NoDisplay, None, None, None);
+        assert!(!state.is_any_pointer_button_down());
+        state.on_mouse_button_input(Pressed, MouseButton::Left);
+        state.on_mouse_button_input(Pressed, MouseButton::Right);
+        state.on_mouse_button_input(Released, MouseButton::Left);
+        assert!(state.is_any_pointer_button_down());
+        state.on_mouse_button_input(Released, MouseButton::Right);
+        assert!(!state.is_any_pointer_button_down());
     }
 }

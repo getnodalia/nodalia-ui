@@ -93,6 +93,7 @@ impl crate::View for InputEventHistory {
                         event,
                         egui::Event::PointerMoved { .. }
                             | egui::Event::MouseMoved { .. }
+                            | egui::Event::Pen(_)
                             | egui::Event::Touch { .. }
                     )
                 {
@@ -126,6 +127,7 @@ fn event_summary(event: &egui::Event) -> String {
     match event {
         egui::Event::PointerMoved { .. } => "PointerMoved { .. }".to_owned(),
         egui::Event::MouseMoved { .. } => "MouseMoved { .. }".to_owned(),
+        egui::Event::Pen(Some(_)) => "Pen(Some(..))".to_owned(),
         egui::Event::Zoom { .. } => "Zoom { .. }".to_owned(),
         egui::Event::Touch { phase, .. } => format!("Touch {{ phase: {phase:?}, .. }}"),
         egui::Event::MouseWheel { unit, .. } => format!("MouseWheel {{ unit: {unit:?}, .. }}"),

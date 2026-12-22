@@ -1,8 +1,9 @@
+mod pointer_path;
 mod touch_state;
 mod wheel_state;
 
 use crate::{
-    MouseWheelSource, SafeAreaInsets,
+    MouseWheelSource, Pen, PointerPathPoint, SafeAreaInsets,
     emath::{NumExt as _, Pos2, Rect, Vec2, vec2},
     util::History,
 };
@@ -18,6 +19,7 @@ use core::time::Duration;
 use std::collections::HashSet;
 
 pub use crate::Key;
+use pointer_path::{PointerPathState, PressPath};
 pub use touch_state::MultiTouchInfo;
 use touch_state::TouchState;
 
@@ -222,6 +224,14 @@ pub struct InputState {
     /// (We keep a separate [`TouchState`] for each encountered touch device.)
     touch_states: BTreeMap<TouchDeviceId, TouchState>,
 
+    /// The pointer when this pass started, and now.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pointer_path_start: PointerPathState,
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pointer_path_end: PointerPathState,
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pointer_press_path: PressPath,
+
     // ----------------------------------------------
     // Scrolling:
     #[cfg_attr(feature = "serde", serde(skip))]
@@ -338,6 +348,9 @@ impl Default for InputState {
             raw: Default::default(),
             pointer: Default::default(),
             touch_states: Default::default(),
+            pointer_path_start: Default::default(),
+            pointer_path_end: Default::default(),
+            pointer_press_path: Default::default(),
 
             wheel: Default::default(),
             smooth_scroll_delta: Vec2::ZERO,
@@ -390,6 +403,10 @@ impl InputState {
             touch_state.begin_pass(time, &new, self.pointer.interact_pos);
         }
         let pointer = self.pointer.begin_pass(time, &new, options);
+        let pointer_path_start = self.pointer_path_end;
+        let press_path = &mut self.pointer_press_path;
+        self.pointer_path_end
+            .follow(&new.events, |point| press_path.add(point));
 
         let mut keys_down = self.keys_down;
         let mut modifiers = self.modifiers;
@@ -473,6 +490,9 @@ impl InputState {
         Self {
             pointer,
             touch_states: self.touch_states,
+            pointer_path_start,
+            pointer_path_end: self.pointer_path_end,
+            pointer_press_path: self.pointer_press_path,
 
             wheel: self.wheel,
             smooth_scroll_delta,
@@ -880,6 +900,45 @@ impl InputState {
     pub fn multi_touch(&self) -> Option<MultiTouchInfo> {
         // In case of multiple touch devices simply pick the touch_state of the first active device
         self.touch_states.values().find_map(|t| t.info())
+    }
+
+    /// The pen that is the pointer now, if it is one: its pressure, its tilt, and which end of it
+    /// is near the tablet.
+    pub fn pen(&self) -> Option<Pen> {
+        self.pointer_path_end.pen
+    }
+
+    /// Every report of the pointer since the last pass, in order, each with the state the pen had
+    /// at that moment.
+    ///
+    /// Use this to draw. [`PointerState::latest_pos`] is only the last of these: a tablet reports
+    /// 130 to 300 times a second, so a stroke made of one point per frame has corners, and its
+    /// pressure moves in steps.
+    ///
+    /// ```
+    /// # egui::__run_test_ui(|ui| {
+    /// for point in ui.input(|i| i.pointer_path()) {
+    ///     let width = 10.0 * point.pressure().unwrap_or(1.0);
+    ///     // Continue the stroke to `point.pos`.
+    /// }
+    /// # });
+    /// ```
+    pub fn pointer_path(&self) -> Vec<PointerPathPoint> {
+        let mut path = Vec::new();
+        let mut state = self.pointer_path_start;
+        state.follow(&self.events, |point| path.push(point));
+        path
+    }
+
+    /// The reports of the pointer from the last press of the primary button on, this pass included,
+    /// up to its release or to a few seconds of drawing.
+    ///
+    /// A widget that senses clicks and drags only knows that a press is a drag once the pointer has
+    /// moved some points away. Start the stroke with these then, and go on with
+    /// [`Self::pointer_path`]: the beginning of the stroke keeps its shape and its pressure.
+    /// For a click, they tell how hard the pen touched.
+    pub fn pointer_press_path(&self) -> &[PointerPathPoint] {
+        self.pointer_press_path.points()
     }
 
     /// True if there currently are any fingers touching egui.
@@ -1654,6 +1713,9 @@ impl InputState {
             raw,
             pointer,
             touch_states,
+            pointer_path_start: _,
+            pointer_path_end: _,
+            pointer_press_path: _,
             wheel,
             smooth_scroll_delta,
             rotation_radians,
