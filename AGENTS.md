@@ -19,6 +19,8 @@ icons) is not here: it is `nodalia-theme`, in getnodalia/nodalia-design, on top 
 `egui` (the library) → `egui-winit`, `egui-wgpu`, `egui_glow` (integrations) → `eframe` (the app
 framework). `egui_extras` and `egui_kittest` sit beside them.
 
+`winit/` is Nodalia's winit, a Cargo workspace of its own; its changes go in `winit/PATCHES.md`.
+
 ## Build and test
 
 ```bash
@@ -27,6 +29,7 @@ cargo fmt --all -- --check
 cargo clippy --locked --workspace --all-features --all-targets -- -D warnings
 cargo clippy --locked -p egui_demo_app --lib --target wasm32-unknown-unknown -- -D warnings
 cargo test --locked --workspace --all-features --no-fail-fast
+cargo test --locked --manifest-path winit/Cargo.toml --lib --tests
 ```
 
 The snapshot tests need a Vulkan driver; on Linux without a GPU, `mesa-vulkan-drivers`.

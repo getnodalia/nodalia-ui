@@ -178,6 +178,7 @@ def main():
             "target",
             "target_ra",  # legacy Rust Analyzer target dir
             "target_wasm",
+            "winit",  # upstream's own style
         }
         for root, dirs, files in os.walk(".", topdown=True):
             dirs[:] = [d for d in dirs if d not in exclude]

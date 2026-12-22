@@ -20,6 +20,11 @@ The changes on top of egui, listed one by one in PATCHES.md, were written by:
                         without repaint (MIT OR Apache-2.0)
   Nodalia               scroll rubber band and what follows
 
+winit/ is winit 0.30.13 (https://github.com/rust-windowing/winit), copyright the winit contributors, under
+the Apache License 2.0 (winit/LICENSE). It is modified; winit/PATCHES.md lists the changes. They were
+written by cyfung1031, aiongg, skylartaylor, Carmine Paolino, gyuriX, tisca26, tomasmark79, the
+SolidCraft contributors and Nodalia, and its history is in the same place, branches vendor/winit/*.
+
 They published their changes under the licence of egui. This repository starts from one snapshot
 commit, which does not carry those authors in its history; the full history, commit by commit, is in
 https://github.com/getnodalia/foundation, branches vendor/egui/*.

@@ -6,8 +6,7 @@ from a snapshot): they are in [getnodalia/foundation](https://github.com/getnoda
 branches `vendor/egui/*`. `NOTICE` credits every author.
 
 Apps patch every egui-family crate they use to one commit of this repository, so only one egui
-resolves. The workspace patches `winit` to `a517b3846ee8457d84ee4975110bfda6797c44dc` of
-getnodalia/foundation (`vendor/winit/*`). Drop a patch when an egui release in use contains it.
+resolves. The window layer, `winit`, is in this repository too: `winit/PATCHES.md`. Drop a patch when an egui release in use contains it.
 
 E1 to E23 were written for an earlier family of apps, before Nodalia maintained this engine. Test
 runs named below (`scroll-review-03`, `audit34`...) are the original authors' records: Nodalia has not
