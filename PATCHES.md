@@ -13,6 +13,9 @@ E1 to E23 were written for an earlier family of apps, before Nodalia maintained 
 runs named below (`scroll-review-03`, `audit34`...) are the original authors' records: Nodalia has not
 repeated them unless `NODALIA.md` says so.
 
+E25 to E34 come from the copy of egui that Torno kept in its own repository. They were written for the
+CAD app Torno's code began as (SolidCraft), over the same egui 0.37.0.
+
 | # | Commit | Crate | Change | Upstream | Why | Author |
 |---|---|---|---|---|---|---|
 | E1 | `8f3abf06` | eframe | `NativeOptions::viewport_hooks` (`ViewportHooks`): each viewport's native window on create/remove, and every viewport's raw input before egui (immediate viewports included); honoured by `run_native` and `create_native` | not proposed upstream yet | native Wayland pen input | skylartaylor |
@@ -38,6 +41,16 @@ repeated them unless `NODALIA.md` says so.
 | E22 | `0afe145e` | egui_extras | fallback highlighter: JavaScript without TypeScript's keywords (`type`, `readonly`, `namespace`, `keyof`, `declare`, `abstract`); TypeScript unchanged | emilk/egui#8851 (draft) | a PDF editor's JavaScript editors | Aleksander Helgaker |
 | E23 | `7f849e50` | egui | dragging a `Resize` corner keeps a direction that isn't resizable, with the corner on either side (on E9) | emilk/egui#8852 (draft); same bug as emilk/egui#7047 | a PDF editor's script box | Aleksander Helgaker |
 | E24 | `64cb31c0`, `d737b0f9` | egui | a subtler rubber band on scroll areas: the stretch is cut to 7% of the viewport for a trackpad and 15% for touch, with a gentler follow slope | fork-only (upstream keeps these as constants) | Nodalia's scroll feel | Nodalia |
+| E25 | (this repository) | egui | `KineticScrollStyle::large_stretch` (off by default) gives upstream's rubber band back, for an app that offers the choice | fork-only | a CAD app's scrolling preference | SolidCraft contributors |
+| E26 | (this repository) | egui, eframe | `RawInput::repaint_on_pointer_move` (default true), `App::repaint_on_window_event`, `App::repaint_on_device_event` (root viewport only): a native app can take an event without painting | emilk/egui#8768 (open), backported | a 3D view that skips frames for pointer motion that changes nothing | emilk/egui#8768, backported by SolidCraft contributors |
+| E27 | (this repository) | egui | `Context::widget_hits_at(pos)`, the hit test the next pass would start with; `WidgetHits` is exported | not proposed | goes with E26 | SolidCraft contributors |
+| E28 | (this repository) | egui-winit | with no button held, queued pointer motion joins the motion at the end of the queue | not proposed | goes with E26: skipped frames don't pile up events | SolidCraft contributors |
+| E29 | (this repository) | egui-wgpu | a surface configure the device refuses is retried with a growing delay (16 ms to 1 s) and the surface recreated every 3 refusals. For the main window's first configure the error still goes to eframe (E3), so the app can fall back. `WgpuError::ConfigureSurface` now carries a `ConfigureError` | not proposed | D3D12 "Failed to wait for GPU to come idle" closed the app | SolidCraft contributors |
+| E30 | (this repository) | egui-wgpu | a lost device is found by a probe before each frame's uploads (`DeviceLost`, `RenderState::device_lost`); the painter then draws nothing instead of panicking, and an acquired frame always gives its image back (`AcquiredFrame`) | not proposed | driver resets closed the app | SolidCraft contributors |
+| E31 | (this repository) | egui-wgpu | the drawable is acquired before paint callbacks are prepared | not proposed | a skipped frame left cached GPU resources uninitialised | SolidCraft contributors |
+| E32 | (this repository) | egui-wgpu | MSAA is limited to what the device supports, and is 1x on OpenGL (`RenderState::msaa_samples`, `msaa_supported`); the default device asks for the adapter's format features and largest 2D texture | not proposed | a saved 8x closed the app at start; black frames on Mesa | SolidCraft contributors |
+| E33 | (this repository) | egui-wgpu | a window other than the main one presents without waiting for vsync where it can | not proposed | two waits per frame halved the frame rate | SolidCraft contributors |
+| E34 | (this repository) | egui-wgpu | `set_startup_hook` reports each step of bringing the GPU up; a frame compositor hook on the renderer; a refused staging buffer skips the frame; an adapter selector may defer to the normal request | not proposed | crash reports that say which driver step failed | SolidCraft contributors |
 
 E1 changes from `e7e37ad`: the hooks are installed in `init_native`, so `create_native` uses them too, and a
 unit test covers installing and replacing them. E2+E3 is the same change as `b02321d` with a `surface_fit`

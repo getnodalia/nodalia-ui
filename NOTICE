@@ -16,6 +16,8 @@ The changes on top of egui, listed one by one in PATCHES.md, were written by:
   jcl-bit, aAffliu      wgpu surface limits and setup errors
   Abdu Benayad          right-to-left text shaping
   odessadraekavik       word-motion underflow
+  SolidCraft contributors  GPU device loss, surface retries, MSAA limits, pointer motion
+                        without repaint (MIT OR Apache-2.0)
   Nodalia               scroll rubber band and what follows
 
 They published their changes under the licence of egui. This repository starts from one snapshot
