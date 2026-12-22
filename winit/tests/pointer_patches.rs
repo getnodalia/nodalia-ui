@@ -80,7 +80,8 @@ fn windows_pointer_history_entries_keep_their_own_pressure() {
         "WM_NCACTIVATE =>",
     );
     assert!(
-        handler.contains("pointer_pressure::entry_pressure(pressure_history.as_deref(), entry)"),
+        handler.contains("pointer_pressure::entry(pressure_history.as_deref(), entry)")
+            && handler.contains("pointer_pressure::entry(pen_history.as_deref(), entry)"),
         "history entries don't take their own pressure"
     );
     let util = source("windows/util.rs");

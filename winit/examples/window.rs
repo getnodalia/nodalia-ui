@@ -441,6 +441,9 @@ impl ApplicationHandler<UserEvent> for Application {
                 },
                 Ime::Disabled => info!("IME disabled for Window={window_id:?}"),
             },
+            WindowEvent::Pen { pen, .. } => {
+                info!("Pen: {pen:?}");
+            },
             WindowEvent::PinchGesture { delta, .. } => {
                 window.zoom += delta;
                 let zoom = window.zoom;

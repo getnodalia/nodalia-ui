@@ -128,6 +128,8 @@ impl PointerHandler for WinitState {
                 },
                 // Regular events on the main surface.
                 PointerEventKind::Enter { .. } => {
+                    // A pen over the window is the pointer until the mouse moves.
+                    let pen = window.has_tablet_tool();
                     self.events_sink
                         .push_window_event(WindowEvent::CursorEntered { device_id }, window_id);
 
@@ -136,10 +138,12 @@ impl PointerHandler for WinitState {
                     // Set the currently focused surface.
                     pointer.winit_data().inner.lock().unwrap().surface = Some(window_id);
 
-                    self.events_sink.push_window_event(
-                        WindowEvent::CursorMoved { device_id, position },
-                        window_id,
-                    );
+                    if !pen {
+                        self.events_sink.push_window_event(
+                            WindowEvent::CursorMoved { device_id, position },
+                            window_id,
+                        );
+                    }
                 },
                 PointerEventKind::Leave { .. } => {
                     window.pointer_left(Arc::downgrade(themed_pointer));
@@ -147,10 +151,22 @@ impl PointerHandler for WinitState {
                     // Remove the active surface.
                     pointer.winit_data().inner.lock().unwrap().surface = None;
 
-                    self.events_sink
-                        .push_window_event(WindowEvent::CursorLeft { device_id }, window_id);
+                    // Compositors take the pointer away when a pen comes: it is still over the
+                    // window.
+                    if !window.has_tablet_tool() {
+                        self.events_sink
+                            .push_window_event(WindowEvent::CursorLeft { device_id }, window_id);
+                    }
                 },
                 PointerEventKind::Motion { .. } => {
+                    // The mouse took over from a pen.
+                    if self.pen_window == Some(window_id) {
+                        self.pen_window = None;
+                        self.events_sink.push_window_event(
+                            WindowEvent::Pen { device_id, pen: None },
+                            window_id,
+                        );
+                    }
                     self.events_sink.push_window_event(
                         WindowEvent::CursorMoved { device_id, position },
                         window_id,
@@ -158,6 +174,14 @@ impl PointerHandler for WinitState {
                 },
                 ref kind @ PointerEventKind::Press { button, serial, .. }
                 | ref kind @ PointerEventKind::Release { button, serial, .. } => {
+                    // The mouse took over from a pen.
+                    if self.pen_window == Some(window_id) {
+                        self.pen_window = None;
+                        self.events_sink.push_window_event(
+                            WindowEvent::Pen { device_id, pen: None },
+                            window_id,
+                        );
+                    }
                     // Update the last button serial.
                     pointer.winit_data().inner.lock().unwrap().latest_button_serial = serial;
                     self.clipboard.pointer_input(

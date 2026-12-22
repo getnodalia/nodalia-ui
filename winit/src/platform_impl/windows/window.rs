@@ -1172,6 +1172,8 @@ impl InitData<'_> {
             }
         }
 
+        util::disable_pen_feedback(window);
+
         let dpi = unsafe { hwnd_dpi(window) };
         let scale_factor = dpi_to_scale_factor(dpi);
 
@@ -1247,6 +1249,7 @@ impl InitData<'_> {
             _file_drop_handler: file_drop_handler,
             userdata_removed: Cell::new(false),
             recurse_depth: Cell::new(0),
+            pen: Cell::default(),
             ime_reset_alive: Arc::clone(&win.ime_reset_alive),
         }
     }
