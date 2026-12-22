@@ -25,6 +25,7 @@ jobs:
         && cargo clippy --locked -p egui_demo_app --lib --target wasm32-unknown-unknown -- -D warnings
         && scripts/fetch_snapshots.py
         && cargo test --locked --workspace --all-features --no-fail-fast
+        && cargo test --locked --manifest-path winit/Cargo.toml --lib --tests
       tools: ""
       timeout-minutes: 90
       packages: >-

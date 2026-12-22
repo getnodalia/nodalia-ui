@@ -21,6 +21,8 @@ members = [
 
   "xtask",
 ]
+# A workspace of its own: `winit/PATCHES.md`.
+exclude = ["winit"]
 
 [workspace.package]
 edition = "2024"
@@ -173,10 +175,10 @@ wgpu = { version = "30.0", default-features = false, features = ["std"] }
 windows-sys = "0.61.2"
 winit = { version = "0.30.13", default-features = false }
 
-# Nodalia's reviewed immutable winit fork (getnodalia/foundation, `vendor/winit/*`), including native
-# lifecycle, clipboard, IME and Latin-letter shortcut support.
+# Nodalia's winit, in this repository: lifecycle, clipboard, IME, Latin-letter shortcut, gesture and
+# mouse changes (`winit/PATCHES.md`).
 [patch.crates-io]
-winit = { git = "https://github.com/getnodalia/foundation", rev = "a517b3846ee8457d84ee4975110bfda6797c44dc" }
+winit = { path = "winit" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

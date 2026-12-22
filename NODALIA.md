@@ -14,8 +14,11 @@ that depend on `egui`:
 [patch.crates-io]
 egui = { git = "https://github.com/getnodalia/nodalia-ui", rev = "<commit of a release tag>" }
 # one line per egui-family crate the app uses, all with the same rev
-winit = { git = "https://github.com/getnodalia/foundation", rev = "<the rev in this repository's Cargo.toml>" }
+winit = { git = "https://github.com/getnodalia/nodalia-ui", rev = "<the same commit>" }
 ```
+
+The `winit` line is required: `egui-winit` uses what Nodalia added to winit. Since 0.2.0 winit is in this
+repository (`winit/`, a workspace of its own, Apache-2.0; `winit/PATCHES.md`), so one commit pins both.
 
 Pin the full commit of a release tag, never a branch, and use one release across all the apps.
 
