@@ -49,7 +49,7 @@ CAD app Torno's code began as (SolidCraft), over the same egui 0.37.0.
 | E31 | (this repository) | egui-wgpu | the drawable is acquired before paint callbacks are prepared | not proposed | a skipped frame left cached GPU resources uninitialised | SolidCraft contributors |
 | E32 | (this repository) | egui-wgpu | MSAA is limited to what the device supports, and is 1x on OpenGL (`RenderState::msaa_samples`, `msaa_supported`); the default device asks for the adapter's format features and largest 2D texture | not proposed | a saved 8x closed the app at start; black frames on Mesa | SolidCraft contributors |
 | E33 | (this repository) | egui-wgpu | a window other than the main one presents without waiting for vsync where it can | not proposed | two waits per frame halved the frame rate | SolidCraft contributors |
-| E34 | (this repository) | egui-wgpu | `set_startup_hook` reports each step of bringing the GPU up; a frame compositor hook on the renderer; a refused staging buffer skips the frame; an adapter selector may defer to the normal request | not proposed | crash reports that say which driver step failed | SolidCraft contributors |
+| E34 | (this repository) | egui-wgpu | `set_startup_hook` reports each step of bringing the GPU up; a frame compositor hook on the renderer; a refused staging buffer skips the frame; an adapter selector may defer to the normal request by returning `Err(USE_DEFAULT_ADAPTER)`, so its type stays upstream's | not proposed | crash reports that say which driver step failed | SolidCraft contributors |
 
 E1 changes from `e7e37ad`: the hooks are installed in `init_native`, so `create_native` uses them too, and a
 unit test covers installing and replacing them. E2+E3 is the same change as `b02321d` with a `surface_fit`

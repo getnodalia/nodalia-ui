@@ -96,7 +96,6 @@ impl Default for WrappedTextureManager {
 
 // ----------------------------------------------------------------------------
 
-/// Repaint-logic
 /// The hit test of a pass whose pointer is at `pos`, against the widgets of the pass before it.
 // shared by `begin_pass` and `Context::widget_hits_at`.
 fn prev_pass_hits(memory: &Memory, widgets: &crate::WidgetRects, pos: Pos2) -> WidgetHits {
@@ -110,6 +109,7 @@ fn prev_pass_hits(memory: &Memory, widgets: &crate::WidgetRects, pos: Pos2) -> W
     crate::hit_test::hit_test(widgets, &layers, &memory.to_global, pos, interact_radius)
 }
 
+/// Repaint-logic
 impl ContextImpl {
     /// This is where we update the repaint logic.
     fn begin_pass_repaint_logic(&mut self, viewport_id: ViewportId) {

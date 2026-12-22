@@ -25,8 +25,8 @@ mod setup;
 
 pub use renderer::*;
 pub use setup::{
-    EguiDisplayHandle, NativeAdapterSelectorMethod, WgpuSetup, WgpuSetupCreateNew,
-    WgpuSetupExisting,
+    EguiDisplayHandle, NativeAdapterSelectorMethod, USE_DEFAULT_ADAPTER, WgpuSetup,
+    WgpuSetupCreateNew, WgpuSetupExisting,
 };
 
 /// Helpers for capturing screenshots of the UI.
@@ -441,11 +441,15 @@ impl RenderState {
                     }
                     #[cfg(not(target_arch = "wasm32"))]
                     {
-                        let selected = _native_adapter_selector
+                        let selected = match _native_adapter_selector
                             .map(|select| select(&available_adapters, compatible_surface))
-                            .transpose()
-                            .map_err(WgpuError::CustomNativeAdapterSelectionError)?
-                            .flatten();
+                        {
+                            Some(Ok(adapter)) => Some(adapter),
+                            Some(Err(err)) if err != USE_DEFAULT_ADAPTER => {
+                                return Err(WgpuError::CustomNativeAdapterSelectionError(err));
+                            }
+                            Some(Err(_)) | None => None,
+                        };
                         if let Some(adapter) = selected {
                             Ok(adapter)
                         } else {

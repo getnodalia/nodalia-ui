@@ -147,13 +147,19 @@ impl From<WgpuSetupExisting> for WgpuSetup {
     }
 }
 
+/// The error a [`NativeAdapterSelectorMethod`] returns to leave the choice to the normal wgpu
+/// adapter request, for instance when the adapter it looks for is not there.
+///
+/// It is a value of the error, not a new return type, so selectors written for upstream egui still fit.
+pub const USE_DEFAULT_ADAPTER: &str = "egui-wgpu: use the normal adapter request";
+
 /// Method for selecting an adapter on native.
 ///
 /// This can be used for fully custom adapter selection.
 /// If available, `wgpu::Surface` is passed to allow checking for surface compatibility.
-/// Return `Ok(None)` to use the normal wgpu adapter request.
+/// Return `Err(USE_DEFAULT_ADAPTER.to_owned())` to use the normal wgpu adapter request.
 pub type NativeAdapterSelectorMethod = Arc<
-    dyn Fn(&[wgpu::Adapter], Option<&wgpu::Surface<'_>>) -> Result<Option<wgpu::Adapter>, String>
+    dyn Fn(&[wgpu::Adapter], Option<&wgpu::Surface<'_>>) -> Result<wgpu::Adapter, String>
         + Send
         + Sync,
 >;
@@ -190,13 +196,13 @@ pub struct WgpuSetupCreateNew {
     /// `eframe` 's winit & web integrations will attempt to fill the display handle automatically if it is left empty.
     pub display_handle: Option<Box<dyn EguiDisplayHandle>>,
 
-    /// Power preference when the selector is absent, returns `Ok(None)`, or when targeting web.
+    /// Power preference when the selector is absent, returns [`USE_DEFAULT_ADAPTER`], or when targeting web.
     pub power_preference: wgpu::PowerPreference,
 
     /// Optional selector for native adapters.
     ///
     /// This field has no effect when targeting web!
-    /// Otherwise, this method can select an adapter or return `Ok(None)` to request one with [`Self::power_preference`].
+    /// Otherwise, this method can select an adapter or return [`USE_DEFAULT_ADAPTER`] to request one with [`Self::power_preference`].
     /// Note that [`Self::instance_descriptor`]'s [`wgpu::InstanceDescriptor::backends`]
     /// are still used to filter the adapter enumeration in the first place.
     ///
