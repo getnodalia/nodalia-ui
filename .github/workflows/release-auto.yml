@@ -1,0 +1,33 @@
+name: Release from main
+
+# Raise VERSION and add docs/release-notes/vX.Y.Z.md in one pull request: its merge is tagged and the
+# notes published. There are no packages: apps pin the tag's commit. Any other push does nothing.
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-auto
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    permissions:
+      contents: write
+    uses: getnodalia/foundation/.github/workflows/release-tag.yml@a2e2354927431e62db7d67984d61c3987b257a8d # foundation main
+    with:
+      name: Nodalia UI
+      manifest: VERSION
+
+  publish:
+    needs: tag
+    if: needs.tag.outputs.created == 'true'
+    permissions:
+      contents: write
+    uses: getnodalia/foundation/.github/workflows/release-publish.yml@a2e2354927431e62db7d67984d61c3987b257a8d # foundation main
+    with:
+      tag: ${{ needs.tag.outputs.tag }}
+      require-assets: false

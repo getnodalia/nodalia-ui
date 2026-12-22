@@ -11,3 +11,5 @@
 /.vscode
 /media/*
 .idea/
+# Fetched by scripts/fetch_snapshots.py; commit an image Nodalia changes with `git add -f`.
+**/tests/snapshots/**/*.png

@@ -390,7 +390,8 @@ mod tests {
         );
         assert!(p.is_rubber_banding(offset));
 
-        // Resistance grows the further out we go, and we never exceed the viewport:
+        // Resistance grows the further out we go, and we never exceed the maximum stretch:
+        let max_stretch = p.viewport_extent * TOUCH_MAX_STRETCH;
         let mut offset = 0.0;
         let mut prev_step = f32::INFINITY;
         for _ in 0..1000 {
@@ -401,7 +402,7 @@ mod tests {
             offset = new_offset;
         }
         assert!(
-            -p.viewport_extent < offset && offset < -p.viewport_extent * 0.9,
+            -max_stretch < offset && offset < -max_stretch * 0.9,
             "{offset}"
         );
 
@@ -416,10 +417,13 @@ mod tests {
     #[test]
     fn drag_back_into_bounds() {
         let p = physics(true);
-        // From -5.5 overscroll, dragging +20 raw gets us back to the edge after ≈10.5
-        // (the resistance factor is ≈0.52 there), then moves freely for the remaining ≈9.5:
+        // From -5.5 overscroll, dragging +20 raw gets us back to the edge after ≈18.3
+        // (the resistance factor is ≈0.30 there), then moves freely for the remaining ≈1.7:
+        let fraction = 5.5 / (p.viewport_extent * TOUCH_MAX_STRETCH);
+        let factor = TOUCH_RUBBER_BAND_SLOPE * (1.0 - fraction).powi(2);
         let offset = p.drag(-5.5, 20.0);
-        assert!((offset - 9.43).abs() < 0.05, "{offset}");
+        assert!((offset - (20.0 - 5.5 / factor)).abs() < 1e-3, "{offset}");
+        assert!((offset - 1.67).abs() < 0.05, "{offset}");
     }
 
     #[test]
@@ -549,14 +553,15 @@ mod tests {
         let p = physics(true);
         let mut bounced = false;
 
-        // The fingers pulled us past the edge:
-        let (mut offset, mut vel) = (-40.0, 0.0);
+        // The fingers pulled us past the edge, halfway to the maximum stretch:
+        let start = -0.5 * p.viewport_extent * TRACKPAD_MAX_STRETCH;
+        let (mut offset, mut vel) = (start, 0.0);
 
         // Momentum arrives; it keeps us going out at its speed, but only once:
         let momentum = wheel(-30.0, Some(MouseWheelSource::Momentum), false);
         assert!(p.wheel(&mut offset, &mut vel, momentum, &mut bounced));
         assert!(bounced);
-        assert_eq!(offset, -40.0);
+        assert_eq!(offset, start);
         assert!(vel < 0.0, "{vel}");
         let before = (offset, vel);
         for _ in 0..5 {

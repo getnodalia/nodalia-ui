@@ -1,39 +1,53 @@
-# Nodalia UI patches on egui 0.37.0 (`nodalia-ui/0.37`)
+# Nodalia UI: patches on egui 0.37.0
 
-Base: upstream tag `0.37.0` (`841a328b`). Each patch is a `nodalia/<topic>` branch off `0.37.0` (or off the
-topic named in its row), merged here in table order. The workspace patches `winit` to the Nodalia winit (getnodalia/foundation `vendor/winit/*`). Apps patch every egui-workspace crate they use to this checkout, so only one egui resolves.
-Drop a patch when an egui release in use contains it.
+Base: upstream tag `0.37.0` (`841a328b`). The table lists each patch, who wrote it and where it stands
+upstream. The commit ids are those of the full history, which this repository does not carry (it starts
+from a snapshot): they are in [getnodalia/foundation](https://github.com/getnodalia/foundation),
+branches `vendor/egui/*`. `NOTICE` credits every author.
 
-| # | Commit | Crate | Change | Upstream | Source in the suite |
-|---|---|---|---|---|---|
-| E1 | `8f3abf06` | eframe | `NativeOptions::viewport_hooks` (`ViewportHooks`): each viewport's native window on create/remove, and every viewport's raw input before egui (immediate viewports included); honoured by `run_native` and `create_native` | not proposed upstream yet | pen tablet input (native Wayland pen input) |
-| E2+E3 | `9dd799ab` | egui-wgpu | fit a surface within `max_texture_dimension_2d`; first configure and renderer creation inside wgpu error scopes, returned as `WgpuError::ConfigureSurface` / `CreateRenderer` | not proposed; the surface fit would close emilk/egui#8361 | Nodalia apps, #617 (#519), #1042; Nodalia apps |
-| E4 | `66bacf23` | egui-winit | Wayland: copy and paste through winit's clipboard (`winit::platform::wayland::Clipboard`, W15), so smithay-clipboard doesn't bind a second data device; PRIMARY goes through arboard meanwhile | emilk/egui#8657 (draft) | Nodalia apps, Nodalia apps, Nodalia apps (Hyprland); earlier 0.36 port; needs winit W15 |
-| E5 | `0e27d87e`, `777977b7`, `f7e89e23`, `5b2b8e19` | epaint, egui | bidi text: right-to-left runs shaped, rows in visual order, marks, end caret and selection; word-motion underflow fix; tests build without `default_fonts` | emilk/egui#8577 (open) ported, with #8698 and review fixes | language support  |
-| E6 | `0abfabcf` | egui | `request_focus` on the focused widget no longer interrupts IME composition | not proposed | IME input |
-| E7 | `0670c58a` | egui-winit | Windows: letter keys from the virtual-key code on layouts without A–Z (Russian, Arabic, Hebrew) | not proposed | shortcuts on non-Latin layouts |
-| E8 | `1b03c10f` | egui | `TextEdit` no longer clips glyphs above or below the row (Thai, Vietnamese, Arabic marks) | not proposed | language support |
-| E9 | `b2f5cafc`, `e1341a3d`, `5105330d`, `75a5b3d3` | egui | `Style::right_to_left` mirrors menus, scroll bars, headers, title bars, combo boxes, checkboxes, popups, resize grips | not proposed | RTL UI  |
-| E10 | `dc90c13e`, `c8e573f7`, `34b2c0d4` | eframe (web) | named keys not typed as text; letter keys from `KeyboardEvent.code` on non-Latin layouts; `lang` on the hidden input and speech | not proposed | web builds |
-| E11 | `92e61afd` | epaint | glyphs rasterized on a single-threaded vello_cpu context, so its `multithreading` feature no longer panics | emilk/egui#8641 (open draft, flush only) | apps enable `multithreading` |
-| E12 | `e955bb18`, `485c0b89`, `0185887c`, `7015ac23`, `4067b2c4`, `620e070e` | epaint, egui | `LayoutJob::direction`; RTL paragraphs right-aligned; `…` at the visual end; UAX #9 rule L1; linear-time reordering in which isolate initiators, PDI and marks like RLM keep their own levels (on E5) | not proposed; follow-up to #8577 | language support |
-| E13 | `5e4da7f4` | epaint, egui | caret, hit-test, Delete and Backspace by grapheme cluster (on E5) | not proposed | language support |
-| E14 | `cbd77549`, `b3722ac0` | epaint, egui | `FontTweak::fallback_align`: fallback fonts on the primary baseline, rows grow to fit; default unchanged | not proposed | CJK and Indic fallback fonts |
-| E15 | `f1cae609` | epaint, egui | `LineBreaker` trait (`SimpleLineBreaker` keeps the old rules), grapheme-safe emergency breaks, `LayoutJob::language` | not proposed | Nodalia text line breaking |
-| E16 | `b3ef9771`, `bed6dfe3` | epaint, egui | visual cursor movement with affinity, Home/End in reading order, password mask per cluster, neutral paragraphs inherit direction | not proposed | language support |
-| E17 | `520435df` | egui | `Context::set_language`, `UiBuilder::language`, `Response::accessible_language`; AccessKit root language; one text run per bidi level | not proposed | screen readers  |
-| E18 | `89de8f3c` | eframe | `Frame::set_ui_language` sets `Context::set_language`; web falls back to `Context::language` | fork-only | nodalia-i18n UI language |
-| E19 | `d64047bf`, `642b74f7`, `baeb4515` | egui-winit, egui | one letter-key rule for Windows, macOS and Linux (first Latin group); `RawInput::keyboard_layout_is_latin`; `RawInput::latin_layout_chars` (each key's Latin layout character, so a key without a Latin letter is no letter shortcut) | fork-only until winit has the APIs | shortcuts on non-Latin layouts; needs the Nodalia winit |
-| E20 | `23955535` | egui | widget text laid out in the language of its `Ui` | fork-only (goes with E15 and E17) | language support |
-| E21 | `a70470b0` | egui-winit, egui | `ImeEvent::DeleteSurroundingBytes`: `TextEdit` deletes the exact bytes an input method replaces, in the commit's undo step | not proposed | macOS press-and-hold and dictation, Wayland input methods; needs the Nodalia winit |
+Apps patch every egui-family crate they use to one commit of this repository, so only one egui
+resolves. The workspace patches `winit` to `a517b3846ee8457d84ee4975110bfda6797c44dc` of
+getnodalia/foundation (`vendor/winit/*`). Drop a patch when an egui release in use contains it.
+
+E1 to E23 were written for an earlier family of apps, before Nodalia maintained this engine. Test
+runs named below (`scroll-review-03`, `audit34`...) are the original authors' records: Nodalia has not
+repeated them unless `NODALIA.md` says so.
+
+| # | Commit | Crate | Change | Upstream | Why | Author |
+|---|---|---|---|---|---|---|
+| E1 | `8f3abf06` | eframe | `NativeOptions::viewport_hooks` (`ViewportHooks`): each viewport's native window on create/remove, and every viewport's raw input before egui (immediate viewports included); honoured by `run_native` and `create_native` | not proposed upstream yet | native Wayland pen input | skylartaylor |
+| E2+E3 | `9dd799ab` | egui-wgpu | fit a surface within `max_texture_dimension_2d`; first configure and renderer creation inside wgpu error scopes, returned as `WgpuError::ConfigureSurface` / `CreateRenderer` | not proposed; the surface fit would close emilk/egui#8361 | crash reports from a PDF editor and a spreadsheet | aiongg, jcl-bit, aAffliu |
+| E4 | `66bacf23` | egui-winit | Wayland: copy and paste through winit's clipboard (`winit::platform::wayland::Clipboard`, W15), so smithay-clipboard doesn't bind a second data device; PRIMARY goes through arboard meanwhile | emilk/egui#8657 (draft) | clipboard reports on Hyprland; ported from the 0.36.2 patch `c01acc2`; needs winit W15 | Carmine Paolino |
+| E5 | `0e27d87e`, `777977b7`, `f7e89e23`, `5b2b8e19` | epaint, egui | bidi text: right-to-left runs shaped, rows in visual order, marks, end caret and selection; word-motion underflow fix; tests build without `default_fonts` | emilk/egui#8577 (open) ported, with #8698 and review fixes | language support | aiongg, Abdu Benayad, odessadraekavik, Carmine Paolino |
+| E6 | `0abfabcf` | egui | `request_focus` on the focused widget no longer interrupts IME composition | not proposed | IME input | aiongg |
+| E7 | `0670c58a` | egui-winit | Windows: letter keys from the virtual-key code on layouts without A–Z (Russian, Arabic, Hebrew) | not proposed | shortcuts on non-Latin layouts | aiongg |
+| E8 | `1b03c10f` | egui | `TextEdit` no longer clips glyphs above or below the row (Thai, Vietnamese, Arabic marks) | not proposed | language support | aiongg |
+| E9 | `b2f5cafc`, `e1341a3d`, `5105330d`, `75a5b3d3` | egui | `Style::right_to_left` mirrors menus, scroll bars, headers, title bars, combo boxes, checkboxes, popups, resize grips | not proposed | RTL UI | aiongg |
+| E10 | `dc90c13e`, `c8e573f7`, `34b2c0d4` | eframe (web) | named keys not typed as text; letter keys from `KeyboardEvent.code` on non-Latin layouts; `lang` on the hidden input and speech | not proposed | web builds | aiongg |
+| E11 | `92e61afd` | epaint | glyphs rasterized on a single-threaded vello_cpu context, so its `multithreading` feature no longer panics | emilk/egui#8641 (open draft, flush only) | servo and a vector editor enable `multithreading` | aiongg |
+| E12 | `e955bb18`, `485c0b89`, `0185887c`, `7015ac23`, `4067b2c4`, `620e070e` | epaint, egui | `LayoutJob::direction`; RTL paragraphs right-aligned; `…` at the visual end; UAX #9 rule L1; linear-time reordering in which isolate initiators, PDI and marks like RLM keep their own levels (on E5) | not proposed; follow-up to #8577 | language support | aiongg, Abdu Benayad |
+| E13 | `5e4da7f4` | epaint, egui | caret, hit-test, Delete and Backspace by grapheme cluster (on E5) | not proposed | language support | aiongg |
+| E14 | `cbd77549`, `b3722ac0` | epaint, egui | `FontTweak::fallback_align`: fallback fonts on the primary baseline, rows grow to fit; default unchanged | not proposed | CJK and Indic fallback fonts | aiongg |
+| E15 | `f1cae609` | epaint, egui | `LineBreaker` trait (`SimpleLineBreaker` keeps the old rules), grapheme-safe emergency breaks, `LayoutJob::language` | not proposed | an app's own line-breaking rules | aiongg |
+| E16 | `b3ef9771`, `bed6dfe3` | epaint, egui | visual cursor movement with affinity, Home/End in reading order, password mask per cluster, neutral paragraphs inherit direction | not proposed | language support | aiongg |
+| E17 | `520435df` | egui | `Context::set_language`, `UiBuilder::language`, `Response::accessible_language`; AccessKit root language; one text run per bidi level | not proposed | screen readers | aiongg |
+| E18 | `89de8f3c` | eframe | `Frame::set_ui_language` sets `Context::set_language`; web falls back to `Context::language` | fork-only | the app's UI language | aiongg |
+| E19 | `d64047bf`, `642b74f7`, `baeb4515` | egui-winit, egui | one letter-key rule for Windows, macOS and Linux (first Latin group); `RawInput::keyboard_layout_is_latin`; `RawInput::latin_layout_chars` (each key's Latin layout character, so a key without a Latin letter is no letter shortcut) | fork-only until winit has the APIs | shortcuts on non-Latin layouts; needs the patched winit | aiongg |
+| E20 | `23955535` | egui | widget text laid out in the language of its `Ui` | fork-only (goes with E15 and E17) | language support | aiongg |
+| E21 | `a70470b0` | egui-winit, egui | `ImeEvent::DeleteSurroundingBytes`: `TextEdit` deletes the exact bytes an input method replaces, in the commit's undo step | not proposed | macOS press-and-hold and dictation, Wayland input methods; needs the patched winit | aiongg |
+| E22 | `0afe145e` | egui_extras | fallback highlighter: JavaScript without TypeScript's keywords (`type`, `readonly`, `namespace`, `keyof`, `declare`, `abstract`); TypeScript unchanged | emilk/egui#8851 (draft) | a PDF editor's JavaScript editors | Aleksander Helgaker |
+| E23 | `7f849e50` | egui | dragging a `Resize` corner keeps a direction that isn't resizable, with the corner on either side (on E9) | emilk/egui#8852 (draft); same bug as emilk/egui#7047 | a PDF editor's script box | Aleksander Helgaker |
+| E24 | `64cb31c0`, `d737b0f9` | egui | a subtler rubber band on scroll areas: the stretch is cut to 7% of the viewport for a trackpad and 15% for touch, with a gentler follow slope | fork-only (upstream keeps these as constants) | Nodalia's scroll feel | Nodalia |
 
 E1 changes from `e7e37ad`: the hooks are installed in `init_native`, so `create_native` uses them too, and a
 unit test covers installing and replacing them. E2+E3 is the same change as `b02321d` with a `surface_fit`
-test. E4 is an earlier 0.36 port on 0.37's `unsafe` `Clipboard::new`; it is merged last because it
-needs the Nodalia winit pin. The local E4/P2b follow-up below replaces E4's temporary
+test. E4 is the 0.36.2 patch `c01acc2` on 0.37's `unsafe` `Clipboard::new`; it is merged last because it
+needs the patched winit pin. The local E4/P2b follow-up below replaces E4's temporary
 PRIMARY gap once the reviewed winit W15P API is pinned.
 
-## Local migration follow-ups (not yet committed)
+## Follow-ups made during the move to 0.37
+
+Written by skylartaylor (`173cc737`, `6d518fc7`, `8269f7c4`), with the notes as they left them; only the names of the apps they mention are now generic.
 
 ### Local E4/P2b: bounded asynchronous Wayland clipboard and PRIMARY bridge
 
@@ -123,7 +137,7 @@ Selection follow-up review: delayed context-menu actions must capture the range 
 
 A document zoom can request an offset beyond the previous frame's scroll bounds while also growing the content. The 0.37 beginning-of-pass kinetic step applied those old bounds to that new position: the content was painted at the requested offset, but the saved state sprung backward, moving it on the following frame. A programmatic offset also inherited an earlier gesture's velocity/animated target.
 
-Explicit offsets now clear the previous velocity and target on the specified axes and skip the pre-layout physics step on those axes. End-of-pass clamping uses current content bounds. Other axes retain momentum. The managed `scroll-control-01` run demonstrated two failures before the repair (1800→1787.6 and 800→816.4). `scroll-fixed-01` passed the original seven tests, and Letra's pointer-zoom test passed in `targeted-08`. Fresh review found sticky-end and drag-release interactions; the expanded implementation clears those prior states per requested axis while preserving same-frame wheel and scroll-to actions. Sixteen ScrollArea tests and clippy pass in `scroll-review-03`. Tests drive actual drag press/move/release frames, priming the hit-test area before the press. The existing one-frame paint/state mismatch for out-of-range requests remains documented and is not claimed fixed.
+Explicit offsets now clear the previous velocity and target on the specified axes and skip the pre-layout physics step on those axes. End-of-pass clamping uses current content bounds. Other axes retain momentum. The managed `scroll-control-01` run demonstrated two failures before the repair (1800→1787.6 and 800→816.4). `scroll-fixed-01` passed the original seven tests, and a word processor's pointer-zoom test passed in `targeted-08`. Fresh review found sticky-end and drag-release interactions; the expanded implementation clears those prior states per requested axis while preserving same-frame wheel and scroll-to actions. Sixteen ScrollArea tests and clippy pass in `scroll-review-03`. Tests drive actual drag press/move/release frames, priming the hit-test area before the press. The existing one-frame paint/state mismatch for out-of-range requests remains documented and is not claimed fixed.
 
 ### Local P7b: outgoing IME surrounding text and viewport-command ownership
 
@@ -149,9 +163,8 @@ upstream window-only form to:
 The extra `&mut State` lets `IMEAllowed` update the owning window's gate and bridge synchronously;
 integrations must call it only after both the window and its `State` exist.
 
-The workspace pins the reviewed canonical `the Nodalia winit` revision
-`ae48c756a3b81125eb796c0cc6dccf60990d1181`. The final lock records that same immutable Git source;
-the canonical lock audit found no other package drift from the qualified resolution.
+This was reviewed against winit revision `ae48c756a3b81125eb796c0cc6dccf60990d1181`; the workspace
+now pins the later `a517b3846ee8457d84ee4975110bfda6797c44dc` (see the top of this file).
 
 
 ### Local IME unavailable-receipt stamps (helper layer)
@@ -168,13 +181,13 @@ password observations discard the revision; password text remains unavailable an
 `ContextState::baseline` and the compressed receipt chain retain stamps rather than bare
 snapshots, so a revision-only unavailable change is a changed observation without a receipt.
 
-This is the shared helper layer only. The engine-owned transaction/outcome and the Letra
-producer adapters are separate work; no application source is changed here. Managed verification
+This is the shared helper layer only. The engine-owned transaction/outcome and the word
+processor's producer adapters are separate work; no application source is changed here. Managed verification
 is pending; no test result is claimed by this entry.
 
 ### Texture-delta destructor during panic unwinding
 
-Lámina's strict missing-glyph regression exposed a second panic in `TexturesDelta::drop`,
+A presentation app's strict missing-glyph regression exposed a second panic in `TexturesDelta::drop`,
 which aborted the test process while the original UI failure was unwinding. The local repair
 keeps the debug assertion for ordinary unhandled deltas, but suppresses that second assertion
 only while the thread is already panicking. It does not count deltas as rendered or weaken the
@@ -188,7 +201,7 @@ reject an ordinary unhandled drop. Debug/release tests and a fresh adversarial r
 so TextEdit can jump or become stuck on the next arrow-key frame. Out-of-range indices retain
 the prior clamping behavior. Regressions cover both affinities, wrapped rows, out-of-range
 indices, visual motion with intervening clamps, and persisted TextEdit state across idle frames.
-Trama also exercises visual rename, selection and insertion with actual Hebrew font input.
+An interface design app also exercises visual rename, selection and insertion with actual Hebrew font input.
 These new checks and fresh review are pending.
 
 

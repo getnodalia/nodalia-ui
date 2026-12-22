@@ -48,8 +48,8 @@
 //! followed by `set_ime_allowed(true)`: those commits re-enable a window that the integration,
 //! the focus latch or an external `ViewportCommand::IMEAllowed(false)` deliberately disabled.
 //!
-//! The workspace pins the reviewed getnodalia/foundation `vendor/winit` revision
-//! `ae48c756a3b81125eb796c0cc6dccf60990d1181`, which provides this API. `Cargo.lock` records
+//! The workspace pins getnodalia/foundation `vendor/winit` revision
+//! `a517b3846ee8457d84ee4975110bfda6797c44dc`, which provides this API. `Cargo.lock` records
 //! that same immutable canonical Git source. A local path override is not required by this
 //! consumer; the source capability is checked by compiling the calls below. `xdg_toplevel()`
 //! identifies a Wayland window and does not by itself prove compositor text-input support.
@@ -111,6 +111,7 @@ impl SurroundingText {
         }
     }
 
+    #[inline]
     fn with_cause(mut self, cause: ImeChangeCause) -> Self {
         self.cause = cause;
         self
@@ -146,6 +147,7 @@ struct ContextKey {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct BackendContext {
     key: ContextKey,
+
     /// `None` means the context is known to the backend but has no surrounding text.
     published: Option<SurroundingText>,
 }
@@ -688,6 +690,7 @@ mod tests {
         calls: Vec<Call>,
         causes: Vec<ImeChangeCause>,
         supported: bool,
+
         /// Models winit's `ime_allowed` plus its cached surrounding-text snapshot.
         allowed: bool,
         published: Option<(String, usize, usize)>,
