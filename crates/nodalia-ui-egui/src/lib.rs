@@ -278,7 +278,11 @@ impl Host {
             .fade_in(false);
         let shown = area.show(ctx, |ui| {
             let (rect, _) = ui.allocate_exact_size(window.size(), Sense::hover());
-            ui.interact(rect, layer.id.with("cover"), Sense::click_and_drag())
+            ui.interact(
+                rect,
+                egui::Id::new((layer.id, "cover")),
+                Sense::click_and_drag(),
+            )
         });
         Some(shown.inner)
     }
@@ -595,7 +599,7 @@ impl Host {
 }
 
 fn overlay_layer(host: egui::Id) -> LayerId {
-    LayerId::new(Order::Foreground, host.with("overlays"))
+    LayerId::new(Order::Foreground, egui::Id::new((host, "overlays")))
 }
 
 fn to_icon(cursor: Cursor) -> CursorIcon {
