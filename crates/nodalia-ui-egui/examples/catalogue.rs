@@ -31,15 +31,8 @@ fn filled(fill: Color, radius: f32) -> FrameStyle {
     }
 }
 
-fn size(size: f32) -> TextStyle {
-    TextStyle {
-        size,
-        monospace: false,
-    }
-}
-
 fn island(title: &'static str, content: View) -> View {
-    let title = styled_text(title, size(13.0), QUIET);
+    let title = styled_text(title, TextStyle::new(13.0), QUIET);
     let inside = column_with(10.0, Align::Start, [title, content]);
     frame(Point::new(16.0, 14.0), filled(ISLAND, 14.0), inside)
 }
@@ -63,7 +56,7 @@ fn background(state: &PressState, rest: Color, over: Color) -> impl Fn() -> Fram
 fn action(label: &'static str, run: impl Fn() + 'static) -> View {
     button(label, run, move |state| {
         let look = background(&state, ACCENT, Color::rgb(0x24, 0x5c, 0xc9));
-        let label = styled_text(label, size(14.0), Color::WHITE);
+        let label = styled_text(label, TextStyle::new(14.0), Color::WHITE);
         frame(Point::new(14.0, 7.0), look, label)
     })
 }
@@ -88,7 +81,7 @@ fn check(label: &'static str, on: &Signal<bool>) -> View {
             }
         });
         let mark = sized(Some(18.0), Some(18.0), mark);
-        let label = styled_text(label, size(14.0), INK);
+        let label = styled_text(label, TextStyle::new(14.0), INK);
         let look = background(&state, Color::TRANSPARENT, PAPER);
         let inside = row_with(9.0, Align::Center, [mark, label]);
         frame(Point::new(6.0, 5.0), look, inside)
@@ -152,7 +145,7 @@ fn overlays(count: &Signal<i32>, menu: &Signal<bool>) -> View {
                 };
                 menu_item(label.clone(), choose, move |state| {
                     let look = background(&state, ISLAND, PAPER);
-                    let text = styled_text(label, size(14.0), INK);
+                    let text = styled_text(label, TextStyle::new(14.0), INK);
                     let text = sized(Some(130.0), None, text);
                     frame(Point::new(10.0, 6.0), look, text)
                 })
@@ -179,7 +172,7 @@ fn overlays(count: &Signal<i32>, menu: &Signal<bool>) -> View {
             ];
             let words = "Go back to three waves?";
             let inside = [
-                styled_text(words, size(16.0), INK),
+                styled_text(words, TextStyle::new(16.0), INK),
                 row_with(8.0, Align::Center, actions),
             ];
             let inside = column_with(16.0, Align::Start, inside);
@@ -209,11 +202,11 @@ fn overlays(count: &Signal<i32>, menu: &Signal<bool>) -> View {
 }
 
 fn sample(i: usize) -> View {
-    let name = styled_text(format!("Sample {}", i + 1), size(14.0), INK);
+    let name = styled_text(format!("Sample {}", i + 1), TextStyle::new(14.0), INK);
     let value = format!("{:.3} V", (i as f32 * 0.37).sin());
     let cells = [
         sized(Some(150.0), None, name),
-        styled_text(value, size(14.0), QUIET),
+        styled_text(value, TextStyle::new(14.0), QUIET),
     ];
     let fill = if i.is_multiple_of(2) { ISLAND } else { PAPER };
     frame(
@@ -243,7 +236,7 @@ fn catalogue(menu: &Signal<bool>) -> View {
     let counter = [
         action("Less", step(-1)),
         action("More", step(1)),
-        styled_text(shown, size(14.0), INK),
+        styled_text(shown, TextStyle::new(14.0), INK),
     ];
     let options = [
         check("Third harmonic", &harmonics),
@@ -253,7 +246,11 @@ fn catalogue(menu: &Signal<bool>) -> View {
         if details.get() {
             let words =
                 "The plot reads two signals. When one changes, only the plot is drawn again.";
-            sized(Some(300.0), None, styled_text(words, size(13.0), QUIET))
+            sized(
+                Some(300.0),
+                None,
+                styled_text(words, TextStyle::new(13.0), QUIET),
+            )
         } else {
             empty()
         }
@@ -279,7 +276,7 @@ fn catalogue(menu: &Signal<bool>) -> View {
         island("100,000 rows", sized(Some(380.0), Some(216.0), files)),
     ];
     let title = [
-        styled_text("Nodalia UI core", size(22.0), INK),
+        styled_text("Nodalia UI core", TextStyle::new(22.0), INK),
         text("Elements stay in memory, and only what changes is laid out and painted."),
     ];
     let columns = [

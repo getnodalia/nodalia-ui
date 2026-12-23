@@ -41,15 +41,16 @@ use alloc::rc::Rc;
 use alloc::sync::Arc;
 use std::collections::HashMap;
 
+use egui::epaint::text::{LayoutJob, TextWrapping};
 use egui::epaint::{PathStroke, TextShape};
 use egui::{
-    Color32, Context, CursorIcon, EventFilter, FocusDirection, FontId, Galley, LayerId, Order,
-    Sense, Shape, Ui, accesskit,
+    Color32, Context, CursorIcon, EventFilter, FocusDirection, FontFamily, FontId, Galley, LayerId,
+    Order, Sense, Shape, Ui, accesskit,
 };
 use nodalia_ui_core::access::Role;
 use nodalia_ui_core::event::{Button, Cursor, Event, Key, Modifiers, Pointer, PointerKind};
 use nodalia_ui_core::geometry::{Point, Rect, Size};
-use nodalia_ui_core::scene::{Color, Command, Stroke, TextMeasurer, TextStyle};
+use nodalia_ui_core::scene::{Color, Command, Family, Stroke, TextMeasurer, TextStyle, Wrap};
 use nodalia_ui_core::tree::{self, NodeId, Work};
 use nodalia_ui_core::view::View;
 
@@ -114,12 +115,29 @@ fn layout_at(ctx: &Context, text: &str, style: TextStyle, max_width: f32) -> Arc
     } else {
         TextStyle::default().size
     };
-    let font = if style.monospace {
-        FontId::monospace(size)
-    } else {
-        FontId::proportional(size)
+    let family = match style.family {
+        Family::Body => FontFamily::Proportional,
+        Family::Monospace => FontFamily::Monospace,
+        Family::Named(name) => FontFamily::Name(name.into()),
     };
-    ctx.fonts_mut(|f| f.layout_delayed_color(text.to_owned(), font, max_width))
+    ctx.fonts_mut(|f| {
+        // egui panics on a face it does not have.
+        let known = f.definitions().families.contains_key(&family);
+        let font = FontId::new(
+            size,
+            if known {
+                family
+            } else {
+                FontFamily::Proportional
+            },
+        );
+        if style.wrap == Wrap::Words {
+            return f.layout_delayed_color(text.to_owned(), font, max_width);
+        }
+        let mut job = LayoutJob::simple_singleline(text.to_owned(), font, Color32::PLACEHOLDER);
+        job.wrap = TextWrapping::truncate_at_width(max_width);
+        f.layout_job(job)
+    })
 }
 
 impl Host {

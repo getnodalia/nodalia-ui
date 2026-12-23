@@ -34,19 +34,58 @@ pub struct Stroke {
     pub color: Color,
 }
 
+/// The face of a text.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Family {
+    /// The face of the interface.
+    #[default]
+    Body,
+    Monospace,
+    /// A face the host knows by this name. One that does not is free to use another.
+    Named(&'static str),
+}
+
+/// What happens to a text wider than its place.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Wrap {
+    /// It goes on in the next line, between words.
+    #[default]
+    Words,
+    /// It is always one line, and what does not fit is replaced by an ellipsis.
+    Line,
+}
+
 /// How a run of text is set.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TextStyle {
     pub size: f32,
-    pub monospace: bool,
+    pub family: Family,
+    pub wrap: Wrap,
 }
 
 impl Default for TextStyle {
     fn default() -> Self {
+        Self::new(14.0)
+    }
+}
+
+impl TextStyle {
+    pub const fn new(size: f32) -> Self {
         Self {
-            size: 14.0,
-            monospace: false,
+            size,
+            family: Family::Body,
+            wrap: Wrap::Words,
         }
+    }
+
+    pub const fn family(mut self, family: Family) -> Self {
+        self.family = family;
+        self
+    }
+
+    pub const fn one_line(mut self) -> Self {
+        self.wrap = Wrap::Line;
+        self
     }
 }
 
@@ -61,7 +100,7 @@ pub enum Command {
     },
     /// Straight lines through the points.
     Line { points: Rc<[Point]>, stroke: Stroke },
-    /// Text laid out from the top left corner of `rect`, wrapped at its width.
+    /// Text laid out from the top left corner of `rect`, wrapped or cut at its width.
     Text {
         rect: Rect,
         text: Rc<str>,
@@ -138,7 +177,7 @@ impl Painter {
 
 /// Measures text. The host supplies it, because the host has the fonts.
 pub trait TextMeasurer {
-    /// The size of `text` when wrapped at `max_width`, which may be infinite.
+    /// The size of `text` in at most `max_width`, which may be infinite, wrapped or cut as `style` says.
     fn measure(&self, text: &str, style: TextStyle, max_width: f32) -> Size;
 }
 
@@ -155,6 +194,10 @@ impl TextMeasurer for FixedMeasurer {
         } else {
             usize::MAX
         };
+        if style.wrap == Wrap::Line {
+            let count = text.chars().count().min(per_line);
+            return Size::new(count as f32 * advance, style.size * 1.25);
+        }
         let (mut widest, mut lines) = (0, 0);
         for line in text.split('\n') {
             let count = line.chars().count();

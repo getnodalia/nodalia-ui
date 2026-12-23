@@ -5,9 +5,10 @@ use egui::{Context, Event, Key, Modifiers, PointerButton, Pos2, RawInput, pos2, 
 use nodalia_ui_core::geometry::Point;
 use nodalia_ui_core::overlay::{OverlayKind, Placement};
 use nodalia_ui_core::reactive::Signal;
-use nodalia_ui_core::scene::Color;
+use nodalia_ui_core::scene::{Color, Family, TextStyle};
 use nodalia_ui_core::view::{
-    FrameStyle, button, column, enabled, frame, list, menu_item, popup, sized, text, toggle,
+    FrameStyle, button, column, enabled, frame, list, menu_item, popup, sized, styled_text, text,
+    toggle,
 };
 use nodalia_ui_egui::Host;
 
@@ -233,6 +234,44 @@ fn what_is_disabled_is_drawn_faded_and_the_pointer_says_what_is_pressed() {
     assert_ne!(out.platform_output.cursor_icon, hand);
     app.click(at);
     assert_eq!(count.get(), 0);
+}
+
+#[test]
+fn a_line_that_does_not_fit_ends_in_an_ellipsis_and_faces_have_names() {
+    let mut fonts = egui::FontDefinitions::default();
+    let mono = fonts.families[&egui::FontFamily::Monospace].clone();
+    let named = egui::FontFamily::Name("code".into());
+    fonts.families.insert(named, mono);
+    let line = |what: &'static str, family| {
+        let style = TextStyle::new(14.0).family(family).one_line();
+        let line = styled_text(what, style, Color::BLACK);
+        sized(Some(60.0), None, line)
+    };
+    let mut app = App::new(Host::new(column([
+        line("a very long name\nin two lines", Family::Body),
+        line("iiii", Family::Named("code")),
+        line("iiiii", Family::Monospace),
+        line("short", Family::Named("nobody has this one")),
+    ])));
+    app.ctx.set_fonts(fonts);
+    let out = app.pass(vec![]);
+    let texts: Vec<_> = out
+        .shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.pos.x < 60.0 && t.pos.y > 39.0 && t.pos.y < 200.0 => Some(t),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(texts.len(), 4);
+    let first = &texts[0].galley;
+    assert!(first.elided && first.rows.len() == 1 && first.size().x <= 60.5);
+    let advance = |i: usize, n: f32| texts[i].galley.size().x / n;
+    assert!(
+        (advance(1, 4.0) - advance(2, 5.0)).abs() < 0.5,
+        "the same face"
+    );
+    assert!(!texts[3].galley.elided);
 }
 
 fn counter(label: &'static str, count: &Signal<i32>) -> nodalia_ui_core::view::View {
