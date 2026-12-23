@@ -13,7 +13,7 @@ use nodalia_ui_core::scene::{Color, Command, FixedMeasurer, Stroke, TextStyle};
 use nodalia_ui_core::tree::{MAX_DEPTH, Ui, Work};
 use nodalia_ui_core::view::{
     Align, FrameStyle, Scroll, ScrollBarStyle, View, button, canvas, column, column_with, dynamic,
-    empty, enabled, frame, list, menu_item, popup, row, row_with, scroll, scroll_bar, sized,
+    empty, enabled, frame, list, menu_item, popup, row, row_with, scroll, scroll_bar, sized, stack,
     styled_text, text, toggle, with_cursor,
 };
 
@@ -789,6 +789,25 @@ fn a_scroll_bar_shows_and_moves_its_content() {
     assert_eq!(bar.offset.get(), 480.0, "a page");
     ui.update();
     assert_eq!(ui.work().painted, 1, "the content only moved");
+}
+
+#[test]
+fn what_is_stacked_shares_its_place_and_the_last_is_in_front() {
+    let log = Signal::new(Vec::new());
+    let mut ui = ui(row([stack(
+        Align::End,
+        [
+            sized(Some(100.0), Some(50.0), noted("back", &log)),
+            sized(Some(30.0), Some(20.0), noted("front", &log)),
+        ],
+    )]));
+    ui.update();
+    let bounds = |i: usize| ui.semantics()[i].bounds;
+    assert_eq!(bounds(0), Rect::new(0.0, 0.0, 100.0, 50.0));
+    assert_eq!(bounds(2), Rect::new(70.0, 0.0, 100.0, 20.0));
+    click(&mut ui, 80.0, 10.0);
+    click(&mut ui, 10.0, 10.0);
+    assert_eq!(log.get(), ["front", "back"]);
 }
 
 #[test]

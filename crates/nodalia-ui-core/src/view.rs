@@ -349,6 +349,42 @@ pub fn row_with(gap: f32, align: Align, children: impl IntoIterator<Item = View>
     View::new(widget, children.into_iter().collect())
 }
 
+struct Stack {
+    align: Align,
+}
+
+impl Widget for Stack {
+    fn layout(&mut self, cx: &mut LayoutCx<'_>, constraints: Constraints) -> Size {
+        let stretch = self.align == Align::Stretch;
+        let inner = Constraints {
+            min: Size::ZERO,
+            max: constraints.max,
+        };
+        let limits = if stretch { constraints } else { inner };
+        let sizes: Vec<Size> = (0..cx.child_count())
+            .map(|i| cx.layout_child(i, limits))
+            .collect();
+        let size = sizes.iter().fold(constraints.min, |a, b| {
+            Size::new(a.width.max(b.width), a.height.max(b.height))
+        });
+        for (i, child) in sizes.iter().enumerate() {
+            let side = match self.align {
+                Align::Start | Align::Stretch => 0.0,
+                Align::Center => (size.width - child.width) / 2.0,
+                Align::End => size.width - child.width,
+            };
+            cx.place_child(i, Point::new(side, 0.0));
+        }
+        size
+    }
+}
+
+/// Children one over the other from the top, each after the first in front of the one before, and
+/// aligned across the widest: a scroll bar over a list, a badge over a picture.
+pub fn stack(align: Align, children: impl IntoIterator<Item = View>) -> View {
+    View::new(Stack { align }, children.into_iter().collect())
+}
+
 // -------------------------------------------------------------------- structure that changes
 
 struct Dynamic {
