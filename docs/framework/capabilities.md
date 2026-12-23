@@ -17,7 +17,7 @@ No row goes up without its evidence.
 | Exact repaint region | 1 | `partial_frames_are_the_same_as_whole_ones` | a renderer that uses it |
 | Text shown | 1 | host tests | styles inside a text, ellipsis, selection |
 | Text editing, IME | 0 | | all of it |
-| Lists with only the rows in view | 1 | `a_list_of_millions_holds_only_the_rows_in_view` | rows of different heights, touch scrolling and inertia |
+| Lists with only the rows in view | 1 | `a_list_of_millions_holds_only_the_rows_in_view`, `a_list_with_a_gap_has_none_after_its_last_row` | rows of different heights, touch scrolling and inertia |
 | Scrolling anything, scroll bars | 1 | `a_scroll_bar_shows_and_moves_its_content`, `a_scroll_bar_rests_thin_and_answers_in_all_its_width`, `the_keyboard_brings_what_it_reaches_into_view` | horizontal bars, inertia, a bar that grows little by little |
 | Tables, trees, spreadsheets | 0 | | all of it |
 | Buttons, check boxes | 1 | `a_button_works_with_the_pointer_and_the_keyboard` | a look taken from nodalia-design |

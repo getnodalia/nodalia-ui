@@ -13,8 +13,8 @@ use nodalia_ui_core::scene::{Color, Command, FixedMeasurer, Stroke, TextStyle};
 use nodalia_ui_core::tree::{MAX_DEPTH, Ui, Work};
 use nodalia_ui_core::view::{
     Align, FrameStyle, Scroll, ScrollBarStyle, View, button, canvas, column, column_with, dynamic,
-    empty, enabled, frame, list, menu_item, popup, row, row_with, scroll, scroll_bar, sized, stack,
-    styled_text, text, toggle, with_cursor,
+    empty, enabled, frame, list, list_with, menu_item, popup, row, row_with, scroll, scroll_bar,
+    sized, stack, styled_text, text, toggle, with_cursor,
 };
 
 const W: usize = 240;
@@ -472,7 +472,7 @@ fn hostile_sizes_do_no_harm() {
                 [
                     sized(Some(a), Some(b), text("x")).flex(b),
                     frame(Point::new(a, b), FrameStyle::default(), text("y")),
-                    list(usize::MAX, b, offset.clone(), |i| text(i.to_string())),
+                    list_with(a, usize::MAX, b, offset.clone(), |i| text(i.to_string())),
                     canvas("c", Size::new(a, b), |p, s| {
                         p.fill(Rect::from_size(Point::ZERO, s), 0.0, Color::BLACK);
                     }),
@@ -498,6 +498,25 @@ const BAR: ScrollBarStyle = ScrollBarStyle {
     radius: 3.0,
     shortest: 12.0,
 };
+
+#[test]
+fn a_list_with_a_gap_has_none_after_its_last_row() {
+    let scroll = Scroll::default();
+    let row = |i| text(format!("{i}"));
+    let mut ui = ui(list_with(6.0, 100_usize, 14.0, scroll.clone(), row));
+    ui.update();
+    let height = f64::from(ui.size().height);
+    let places = |ui: &Ui| {
+        let mut found = Vec::new();
+        ui.replay_all(|p| found.push(p.origin.y));
+        found
+    };
+    assert_eq!(places(&ui)[..3], [0.0, 20.0, 40.0]);
+    scroll.scroll_to(f64::MAX);
+    ui.update();
+    assert_eq!(scroll.offset.get(), 100.0 * 20.0 - 6.0 - height);
+    assert_eq!(places(&ui).last(), Some(&(height as f32 - 14.0)));
+}
 
 #[test]
 fn a_scroll_bar_rests_thin_and_answers_in_all_its_width() {

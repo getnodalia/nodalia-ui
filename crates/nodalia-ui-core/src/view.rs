@@ -527,8 +527,22 @@ impl Scroll {
 struct List {
     count: Prop<usize>,
     row_height: f32,
+    /// Between two rows.
+    gap: f32,
     row: Box<dyn Fn(usize) -> View>,
     scroll: Scroll,
+}
+
+impl List {
+    /// From the start of a row to the start of the next.
+    fn pitch(&self) -> f64 {
+        f64::from(self.row_height) + f64::from(self.gap)
+    }
+
+    /// The height of all the rows, with no gap after the last.
+    fn content(&self) -> f64 {
+        (self.count.get() as f64 * self.pitch() - f64::from(self.gap)).max(0.0)
+    }
 }
 
 /// Rows kept beyond each edge, so that a small scroll builds none.
@@ -540,13 +554,12 @@ const MOST_ROWS: usize = 1_000;
 impl Widget for List {
     fn layout(&mut self, cx: &mut LayoutCx<'_>, constraints: Constraints) -> Size {
         let count = self.count.get();
-        let height = f64::from(self.row_height);
-        let content = count as f64 * height;
+        let pitch = self.pitch();
         // Without a limit of its own, a list would build every row; it shows a screenful instead.
         let limit = if constraints.max.height.is_finite() {
             constraints.max.height
         } else {
-            constraints.min.height.max(self.row_height * 32.0)
+            constraints.min.height.max(pitch as f32 * 32.0)
         };
         let width = if constraints.max.width.is_finite() {
             constraints.max.width
@@ -554,11 +567,11 @@ impl Widget for List {
             constraints.min.width
         };
         self.scroll.view.set(f64::from(limit));
-        self.scroll.content.set(content);
+        self.scroll.content.set(self.content());
         // Fewer rows than before may leave the list scrolled past its end.
         let offset = self.scroll.at();
-        let first = ((offset / height) as usize).saturating_sub(OVERSCAN);
-        let last = (((offset + f64::from(limit)) / height).ceil() as usize)
+        let first = ((offset / pitch) as usize).saturating_sub(OVERSCAN);
+        let last = (((offset + f64::from(limit)) / pitch).ceil() as usize)
             .saturating_add(OVERSCAN)
             .min(first.saturating_add(MOST_ROWS))
             .min(count);
@@ -568,7 +581,7 @@ impl Widget for List {
         for (child, key) in keys.iter().enumerate() {
             cx.layout_child(child, row);
             // In f64 until the last step: in f32, row a million would be some pixels off.
-            let y = (*key as f64 * height - offset) as f32;
+            let y = (*key as f64 * pitch - offset) as f32;
             cx.place_child(child, Point::new(0.0, y));
         }
         Size::new(width, limit)
@@ -576,9 +589,8 @@ impl Widget for List {
 
     fn event(&mut self, _cx: &mut EventCx, event: &Event) -> bool {
         // The count may be another since the last layout.
-        let content = self.count.get() as f64 * f64::from(self.row_height);
-        self.scroll.content.set(content);
-        self.scroll.event(event, f64::from(self.row_height))
+        self.scroll.content.set(self.content());
+        self.scroll.event(event, self.pitch())
     }
 
     fn semantics(&self) -> Option<Semantics> {
@@ -607,13 +619,28 @@ pub fn list<M>(
     scroll: impl Into<Scroll>,
     row: impl Fn(usize) -> View + 'static,
 ) -> View {
+    list_with(0.0, count, row_height, scroll, row)
+}
+
+/// A [`list`] with `gap` between its rows.
+pub fn list_with<M>(
+    gap: f32,
+    count: impl IntoProp<usize, M>,
+    row_height: f32,
+    scroll: impl Into<Scroll>,
+    row: impl Fn(usize) -> View + 'static,
+) -> View {
+    let usable = |length: f32, least: f32| {
+        if length.is_finite() {
+            length.max(least)
+        } else {
+            least
+        }
+    };
     let widget = List {
         count: count.into_prop(),
-        row_height: if row_height.is_finite() {
-            row_height.max(1.0)
-        } else {
-            1.0
-        },
+        row_height: usable(row_height, 1.0),
+        gap: usable(gap, 0.0),
         row: Box::new(row),
         scroll: scroll.into(),
     };
