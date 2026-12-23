@@ -55,3 +55,36 @@ to be rewritten at once. egui stays underneath until the core has its own render
 - **Two-pass layout.** Asking children for their natural size before laying them out doubles the cost at
   every level of nesting. `Align::Stretch` needs a limit from the parent instead.
 - **Comparing with a copy of the state.** Signals say what changed; nothing has to be found out.
+
+## On top of the rest
+
+A menu, a dialog or a hint is an element like the others: it belongs to the one it opens from, and goes
+away with it. What makes it an overlay is `Widget::overlay`, which the tree asks once:
+
+- **Place.** Its parent has no say. It goes beside the parent, on the other side when there is more room,
+  and inside the bounds the host gives: the whole window, even when the interface is only a panel of it.
+- **Order.** `replay` hands overlays out last, in the order they were opened, with their layer. The damage
+  is worked out as for any element, so opening a menu repaints the menu.
+- **Input.** While a menu or a dialog is open nothing under it is reached. `Ui::holding` lists what can be:
+  a menu, the menus it came from, and the dialog they are in. Tab goes round inside, Escape closes the one
+  on top, and the keyboard goes back to who had it.
+
+Whether an element can be used comes down the tree with its place, like what cuts it. Disabling a part
+therefore paints nothing again: the same commands are handed out with less opacity.
+
+## Things that move
+
+The host says the time with `Ui::tick` at the start of a frame. An element that is on its way somewhere asks
+for the next frame, from its events or while it paints, and gets `Event::Frame` with the seconds since it
+asked. Nothing asks when nothing moves, so a still window needs no frames. Without a clock everything
+jumps to its end, which is what a test or a picture made without a window wants.
+
+- **The offset of a scroll stays inside its limits.** What gives way past an end is `Scroll::stretch`, apart from
+  it: the app never reads an offset that is not one, and the rows to build do not depend on it.
+- **Steps are exact.** `motion.rs` solves the coasting and the spring over the time of the frame, and a pull
+  past an end over all of the gesture, so the frame rate does not change where things go.
+- **Who gives way.** First whoever can use the gesture, from the inside out. Only if nobody can, and nothing of
+  the host around scrolls, it comes back as `Event::Overscroll`.
+- **A finger presses until it moves.** Past six pixels it scrolls, the press is cancelled, and a finger that
+  stops something that was moving presses nothing. Whoever follows the pointer, like the thumb of a scroll
+  bar, takes it with `capture_pointer` and keeps it; a button takes it with `capture_press`.

@@ -6,11 +6,13 @@
 use std::rc::Rc;
 
 use nodalia_ui_core::geometry::{Point, Rect, Size};
+use nodalia_ui_core::overlay::{OverlayKind, Placement};
 use nodalia_ui_core::reactive::{Memo, Signal};
 use nodalia_ui_core::scene::{Color, Stroke, TextStyle};
 use nodalia_ui_core::view::{
-    Align, FrameStyle, PressState, View, button, canvas, column_with, dynamic, empty, frame, list,
-    row_with, sized, styled_text, text, toggle,
+    Align, FrameStyle, PressState, Scroll, ScrollBarStyle, View, button, canvas, column_with,
+    dynamic, empty, enabled, frame, list, menu_item, popup, row_with, scroll_bar, sized,
+    styled_text, text, toggle,
 };
 use nodalia_ui_egui::Host;
 
@@ -29,15 +31,8 @@ fn filled(fill: Color, radius: f32) -> FrameStyle {
     }
 }
 
-fn size(size: f32) -> TextStyle {
-    TextStyle {
-        size,
-        monospace: false,
-    }
-}
-
 fn island(title: &'static str, content: View) -> View {
-    let title = styled_text(title, size(13.0), QUIET);
+    let title = styled_text(title, TextStyle::new(13.0), QUIET);
     let inside = column_with(10.0, Align::Start, [title, content]);
     frame(Point::new(16.0, 14.0), filled(ISLAND, 14.0), inside)
 }
@@ -61,7 +56,7 @@ fn background(state: &PressState, rest: Color, over: Color) -> impl Fn() -> Fram
 fn action(label: &'static str, run: impl Fn() + 'static) -> View {
     button(label, run, move |state| {
         let look = background(&state, ACCENT, Color::rgb(0x24, 0x5c, 0xc9));
-        let label = styled_text(label, size(14.0), Color::WHITE);
+        let label = styled_text(label, TextStyle::new(14.0), Color::WHITE);
         frame(Point::new(14.0, 7.0), look, label)
     })
 }
@@ -86,7 +81,7 @@ fn check(label: &'static str, on: &Signal<bool>) -> View {
             }
         });
         let mark = sized(Some(18.0), Some(18.0), mark);
-        let label = styled_text(label, size(14.0), INK);
+        let label = styled_text(label, TextStyle::new(14.0), INK);
         let look = background(&state, Color::TRANSPARENT, PAPER);
         let inside = row_with(9.0, Align::Center, [mark, label]);
         frame(Point::new(6.0, 5.0), look, inside)
@@ -114,12 +109,108 @@ fn wave(count: Signal<i32>, harmonics: Signal<bool>) -> View {
     })
 }
 
+const BAR: ScrollBarStyle = ScrollBarStyle {
+    width: 8.0,
+    resting: 3.0,
+    margin: 2.0,
+    track: Color::TRANSPARENT,
+    thumb: Color::rgb(0xc9, 0xcd, 0xd6),
+    near: Color::rgb(0xb4, 0xb9, 0xc4),
+    active: Color::rgb(0x9a, 0xa1, 0xae),
+    radius: 4.0,
+    shortest: 28.0,
+    time: 0.1,
+};
+
+/// What is on top of the rest: an island with an edge.
+fn raised(inside: View) -> View {
+    let style = FrameStyle {
+        stroke: Stroke {
+            width: 1.0,
+            color: Color::rgb(0xd5, 0xd8, 0xdf),
+        },
+        ..filled(ISLAND, 12.0)
+    };
+    frame(Point::new(6.0, 6.0), style, inside)
+}
+
+/// A menu to set the number of waves, and a dialog.
+fn overlays(count: &Signal<i32>, menu: &Signal<bool>) -> View {
+    let dialog = Signal::new(false);
+    let choices = {
+        let (count, menu) = (count.clone(), menu.clone());
+        move || {
+            let item = |waves: i32| {
+                let (count, menu) = (count.clone(), menu.clone());
+                let label = format!("{waves} waves");
+                let choose = move || {
+                    count.set(waves);
+                    menu.set(false);
+                };
+                menu_item(label.clone(), choose, move |state| {
+                    let look = background(&state, ISLAND, PAPER);
+                    let text = styled_text(label, TextStyle::new(14.0), INK);
+                    let text = sized(Some(130.0), None, text);
+                    frame(Point::new(10.0, 6.0), look, text)
+                })
+            };
+            raised(column_with(2.0, Align::Start, [2, 5, 8].map(item)))
+        }
+    };
+    let show = |open: &Signal<bool>| {
+        let open = open.clone();
+        move || open.set(true)
+    };
+    let question = {
+        let (count, dialog) = (count.clone(), dialog.clone());
+        move || {
+            let close = dialog.clone();
+            let (count, done) = (count.clone(), dialog.clone());
+            let reset = move || {
+                count.set(3);
+                done.set(false);
+            };
+            let actions = [
+                action("Reset", reset),
+                action("Cancel", move || close.set(false)),
+            ];
+            let words = "Go back to three waves?";
+            let inside = [
+                styled_text(words, TextStyle::new(16.0), INK),
+                row_with(8.0, Align::Center, actions),
+            ];
+            let inside = column_with(16.0, Align::Start, inside);
+            raised(frame(Point::new(18.0, 14.0), filled(ISLAND, 0.0), inside))
+        }
+    };
+    let changed = {
+        let count = count.clone();
+        move || count.get() != 3
+    };
+    let (kind, place) = (OverlayKind::Menu, Placement::Below);
+    let (modal, center) = (OverlayKind::Modal, Placement::Center);
+    let (open, ask) = (
+        action("Waves…", show(menu)),
+        action("Reset…", show(&dialog)),
+    );
+    let ask = popup(
+        "Reset",
+        dialog,
+        modal,
+        center,
+        enabled(changed, ask),
+        question,
+    );
+    let open = popup("Waves", menu.clone(), kind, place, open, choices);
+    row_with(10.0, Align::Center, [open, ask])
+}
+
 fn sample(i: usize) -> View {
-    let name = styled_text(format!("Sample {}", i + 1), size(14.0), INK);
+    let name = styled_text(format!("Sample {}", i + 1), TextStyle::new(14.0), INK);
     let value = format!("{:.3} V", (i as f32 * 0.37).sin());
     let cells = [
         sized(Some(150.0), None, name),
-        styled_text(value, size(14.0), QUIET),
+        styled_text(value, TextStyle::new(14.0), QUIET),
     ];
     let fill = if i.is_multiple_of(2) { ISLAND } else { PAPER };
     frame(
@@ -129,7 +220,7 @@ fn sample(i: usize) -> View {
     )
 }
 
-fn catalogue() -> View {
+fn catalogue(menu: &Signal<bool>) -> View {
     let count = Signal::new(3_i32);
     let harmonics = Signal::new(true);
     let details = Signal::new(true);
@@ -149,7 +240,7 @@ fn catalogue() -> View {
     let counter = [
         action("Less", step(-1)),
         action("More", step(1)),
-        styled_text(shown, size(14.0), INK),
+        styled_text(shown, TextStyle::new(14.0), INK),
     ];
     let options = [
         check("Third harmonic", &harmonics),
@@ -159,7 +250,11 @@ fn catalogue() -> View {
         if details.get() {
             let words =
                 "The plot reads two signals. When one changes, only the plot is drawn again.";
-            sized(Some(300.0), None, styled_text(words, size(13.0), QUIET))
+            sized(
+                Some(300.0),
+                None,
+                styled_text(words, TextStyle::new(13.0), QUIET),
+            )
         } else {
             empty()
         }
@@ -171,15 +266,21 @@ fn catalogue() -> View {
             column_with(2.0, Align::Start, options),
         ),
         island("Text and structure", explanation),
+        island("On top of the rest", overlays(&count, menu)),
     ];
-    let files = list(ROWS, 24.0, Signal::new(0.0), sample);
+    let place = Scroll::default();
+    let files = [
+        list(ROWS, 24.0, place.clone(), sample).flex(1.0),
+        scroll_bar(place, BAR),
+    ];
+    let files = row_with(4.0, Align::Stretch, files);
     let plot = wave(count, harmonics);
     let right = [
         island("Canvas", sized(Some(380.0), Some(180.0), plot)),
         island("100,000 rows", sized(Some(380.0), Some(216.0), files)),
     ];
     let title = [
-        styled_text("Nodalia UI core", size(22.0), INK),
+        styled_text("Nodalia UI core", TextStyle::new(22.0), INK),
         text("Elements stay in memory, and only what changes is laid out and painted."),
     ];
     let columns = [
@@ -198,7 +299,8 @@ fn catalogue() -> View {
 }
 
 fn main() -> Result<(), Box<dyn core::error::Error>> {
-    let mut host = Host::new(catalogue());
+    let menu = Signal::new(false);
+    let mut host = Host::new(catalogue(&menu));
     let mut show = move |ui: &mut egui::Ui| {
         let size = ui.available_size();
         host.show(ui, size);
@@ -209,6 +311,8 @@ fn main() -> Result<(), Box<dyn core::error::Error>> {
             .with_pixels_per_point(2.0)
             .wgpu()
             .build_ui(show);
+        harness.run();
+        menu.set(true);
         harness.run();
         harness.render()?.save(path)?;
         return Ok(());

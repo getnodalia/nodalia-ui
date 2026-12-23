@@ -763,6 +763,11 @@ impl FontsImpl {
         self.faces.get(key)
     }
 
+    #[inline]
+    pub fn face_mut(&mut self, key: FontFaceKey) -> Option<&mut FontFace> {
+        self.faces.get_mut(key)
+    }
+
     /// Get or render the glyph of a face, and put it in the atlas.
     ///
     /// See [`GlyphAtlas::allocate_outline`].

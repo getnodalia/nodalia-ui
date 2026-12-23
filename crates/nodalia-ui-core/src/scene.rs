@@ -25,6 +25,34 @@ impl Color {
     pub const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Self {
         Self { r, g, b, a }
     }
+
+    /// From this colour at 0 to `other` at 1.
+    pub fn mix(self, other: Self, share: f32) -> Self {
+        let share = if share.is_nan() {
+            0.0
+        } else {
+            share.clamp(0.0, 1.0)
+        };
+        let (from, to) = (
+            f32::from(self.a) * (1.0 - share),
+            f32::from(other.a) * share,
+        );
+        let a = from + to;
+        // Something transparent has no say in the colour.
+        let part = |x: u8, y: u8| {
+            if a > 0.0 {
+                ((f32::from(x) * from + f32::from(y) * to) / a).round() as u8
+            } else {
+                x
+            }
+        };
+        Self::rgba(
+            part(self.r, other.r),
+            part(self.g, other.g),
+            part(self.b, other.b),
+            a.round() as u8,
+        )
+    }
 }
 
 /// How a line is drawn.
@@ -34,19 +62,58 @@ pub struct Stroke {
     pub color: Color,
 }
 
+/// The face of a text.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Family {
+    /// The face of the interface.
+    #[default]
+    Body,
+    Monospace,
+    /// A face the host knows by this name. One that does not is free to use another.
+    Named(&'static str),
+}
+
+/// What happens to a text wider than its place.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Wrap {
+    /// It goes on in the next line, between words.
+    #[default]
+    Words,
+    /// It is always one line, and what does not fit is replaced by an ellipsis.
+    Line,
+}
+
 /// How a run of text is set.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TextStyle {
     pub size: f32,
-    pub monospace: bool,
+    pub family: Family,
+    pub wrap: Wrap,
 }
 
 impl Default for TextStyle {
     fn default() -> Self {
+        Self::new(14.0)
+    }
+}
+
+impl TextStyle {
+    pub const fn new(size: f32) -> Self {
         Self {
-            size: 14.0,
-            monospace: false,
+            size,
+            family: Family::Body,
+            wrap: Wrap::Words,
         }
+    }
+
+    pub const fn family(mut self, family: Family) -> Self {
+        self.family = family;
+        self
+    }
+
+    pub const fn one_line(mut self) -> Self {
+        self.wrap = Wrap::Line;
+        self
     }
 }
 
@@ -61,7 +128,7 @@ pub enum Command {
     },
     /// Straight lines through the points.
     Line { points: Rc<[Point]>, stroke: Stroke },
-    /// Text laid out from the top left corner of `rect`, wrapped at its width.
+    /// Text laid out from the top left corner of `rect`, wrapped or cut at its width.
     Text {
         rect: Rect,
         text: Rc<str>,
@@ -103,9 +170,20 @@ impl Command {
 #[derive(Default)]
 pub struct Painter {
     pub(crate) commands: Vec<Command>,
+    /// Whether the host says what time it is.
+    pub(crate) clock: bool,
+    pub(crate) frame: bool,
 }
 
 impl Painter {
+    /// Give the element an [`Event::Frame`](crate::event::Event::Frame) before the next frame, for something
+    /// that is on its way. Returns whether it will come: without a clock it does not, and what is painted now
+    /// has to be the end of the way.
+    pub fn request_frame(&mut self) -> bool {
+        self.frame = self.clock;
+        self.clock
+    }
+
     pub fn push(&mut self, command: Command) {
         self.commands.push(command);
     }
@@ -138,7 +216,7 @@ impl Painter {
 
 /// Measures text. The host supplies it, because the host has the fonts.
 pub trait TextMeasurer {
-    /// The size of `text` when wrapped at `max_width`, which may be infinite.
+    /// The size of `text` in at most `max_width`, which may be infinite, wrapped or cut as `style` says.
     fn measure(&self, text: &str, style: TextStyle, max_width: f32) -> Size;
 }
 
@@ -155,6 +233,10 @@ impl TextMeasurer for FixedMeasurer {
         } else {
             usize::MAX
         };
+        if style.wrap == Wrap::Line {
+            let count = text.chars().count().min(per_line);
+            return Size::new(count as f32 * advance, style.size * 1.25);
+        }
         let (mut widest, mut lines) = (0, 0);
         for line in text.split('\n') {
             let count = line.chars().count();

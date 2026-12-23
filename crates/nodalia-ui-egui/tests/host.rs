@@ -1,16 +1,25 @@
 //! A core interface inside an egui window: it takes part like any widget.
 
 use egui::accesskit::{Action, ActionRequest, NodeId, Role, Toggled, TreeId, TreeUpdate};
-use egui::{Context, Event, Key, Modifiers, PointerButton, Pos2, RawInput, pos2, vec2};
+use egui::{
+    Context, Event, Key, Modifiers, PointerButton, Pos2, RawInput, TouchDeviceId, TouchId,
+    TouchPhase, pos2, vec2,
+};
 use nodalia_ui_core::geometry::Point;
+use nodalia_ui_core::overlay::{OverlayKind, Placement};
 use nodalia_ui_core::reactive::Signal;
-use nodalia_ui_core::scene::Color;
-use nodalia_ui_core::view::{FrameStyle, button, column, frame, list, text, toggle};
+use nodalia_ui_core::scene::{Color, Family, TextStyle};
+use nodalia_ui_core::view::{
+    FrameStyle, Scroll, button, column, enabled, frame, list, menu_item, popup, sized, styled_text,
+    text, toggle,
+};
 use nodalia_ui_egui::Host;
 
 struct App {
     ctx: Context,
     host: Host,
+    /// Clicks on the egui button before the host.
+    clicks: usize,
     before: egui::Id,
     after: egui::Id,
 }
@@ -21,6 +30,7 @@ impl App {
         Self {
             ctx,
             host,
+            clicks: 0,
             before: id,
             after: id,
         }
@@ -36,6 +46,7 @@ impl App {
         let Self {
             ctx,
             host,
+            clicks,
             before,
             after,
         } = self;
@@ -44,7 +55,11 @@ impl App {
                 let rect = egui::Rect::from_min_size(pos2(8.0, y), vec2(200.0, h));
                 ui.scope_builder(egui::UiBuilder::new().max_rect(rect), add);
             };
-            area(8.0, 20.0, &mut |ui| *before = ui.button("before").id);
+            area(8.0, 20.0, &mut |ui| {
+                let button = ui.button("before");
+                *before = button.id;
+                *clicks += usize::from(button.clicked());
+            });
             area(40.0, 200.0, &mut |ui| {
                 host.show(ui, vec2(200.0, 200.0));
             });
@@ -82,6 +97,184 @@ impl App {
     fn focused(&self) -> Option<egui::Id> {
         self.ctx.memory(|m| m.focused())
     }
+}
+
+/// Where a text is drawn in the window, if it is.
+fn drawn(output: &egui::FullOutput, what: &str) -> Option<egui::Rect> {
+    output.shapes.iter().rev().find_map(|s| match &s.shape {
+        egui::Shape::Text(t) if t.galley.text() == what => {
+            Some(t.visual_bounding_rect().intersect(s.clip_rect)).filter(|r| r.is_positive())
+        }
+        _ => None,
+    })
+}
+
+#[test]
+fn a_menu_covers_the_rest_of_the_window_and_keeps_the_keyboard() {
+    let (open, count) = (Signal::new(false), Signal::new(0));
+    let show = open.clone();
+    // It opens from the bottom of the host, over the egui button that is after it.
+    let view = column([
+        sized(None, Some(180.0), text("space")),
+        popup(
+            "File",
+            open.clone(),
+            OverlayKind::Menu,
+            Placement::Below,
+            button("Open", move || show.set(true), |_| text("Open")),
+            {
+                let (count, open) = (count.clone(), open.clone());
+                move || {
+                    let (count, open) = (count.clone(), open.clone());
+                    let press = move || {
+                        count.update(|n| *n += 1);
+                        open.set(false);
+                    };
+                    let item = menu_item("Save", press, |_| text("Save"));
+                    column([item, sized(Some(80.0), Some(50.0), text("rest"))])
+                }
+            },
+        ),
+    ]);
+    let mut app = App::new(Host::new(view));
+    app.ctx.enable_accesskit();
+    app.pass(vec![]);
+    app.pass(vec![]);
+    let open_at = pos2(12.0, 40.0 + 185.0);
+    app.click(open_at);
+    assert!(open.get());
+    let out = app.pass(vec![]);
+    let save = drawn(&out, "Save").expect("on the window, though outside the host");
+    let host = app.focused().expect("the host has the keyboard");
+    let update = out.platform_output.accesskit_update.expect("on");
+    assert!(find(&update, Role::Menu).next().is_some());
+    assert_eq!(find(&update, Role::MenuItem).count(), 1);
+
+    // The egui button is under the menu, and does not get this.
+    app.pass(vec![]);
+    app.click(save.center());
+    assert_eq!((count.get(), open.get()), (1, false));
+    app.pass(vec![]);
+
+    // Over another widget, a press only closes the menu.
+    app.click(open_at);
+    app.pass(vec![]);
+    app.pass(vec![]);
+    assert!(open.get());
+    app.click(pos2(12.0, 14.0));
+    assert!(!open.get());
+    app.pass(vec![]);
+    assert_eq!((app.focused(), app.clicks), (Some(host), 0));
+
+    // With the keyboard alone.
+    app.key(Key::Enter, Modifiers::NONE);
+    app.pass(vec![]);
+    assert!(open.get());
+    app.key(Key::Escape, Modifiers::NONE);
+    assert!(!open.get());
+    app.key(Key::Enter, Modifiers::NONE);
+    app.key(Key::Enter, Modifiers::NONE);
+    assert_eq!(count.get(), 2);
+    app.pass(vec![]);
+    app.pass(vec![]);
+    app.click(pos2(12.0, 14.0));
+    assert_eq!(app.clicks, 1, "the window is free again");
+}
+
+#[test]
+fn a_dialog_opened_from_outside_takes_the_keyboard() {
+    let (open, count) = (Signal::new(false), Signal::new(0));
+    let view = popup(
+        "Quit?",
+        open.clone(),
+        OverlayKind::Modal,
+        Placement::Center,
+        text("page"),
+        {
+            let count = count.clone();
+            move || counter("Yes", &count)
+        },
+    );
+    let mut app = App::new(Host::new(view));
+    app.pass(vec![]);
+    app.ctx.memory_mut(|m| m.request_focus(app.before));
+    app.pass(vec![]);
+    open.set(true);
+    app.pass(vec![]);
+    assert_ne!(app.focused(), Some(app.before));
+    app.pass(vec![]);
+    app.key(Key::Enter, Modifiers::NONE);
+    assert_eq!(count.get(), 1);
+    app.key(Key::Tab, Modifiers::NONE);
+    app.key(Key::Enter, Modifiers::NONE);
+    assert_eq!(count.get(), 2, "Tab stays in the dialog");
+    app.click(pos2(12.0, 14.0));
+    assert_eq!((open.get(), app.clicks), (true, 0));
+}
+
+#[test]
+fn what_is_disabled_is_drawn_faded_and_the_pointer_says_what_is_pressed() {
+    let (on, count) = (Signal::new(true), Signal::new(0));
+    let mut app = App::new(Host::new(enabled(on.clone(), counter("Add", &count))));
+    let color = |out: &egui::FullOutput| {
+        let shapes = out.shapes.iter().map(|s| &s.shape);
+        let mut found = shapes.filter_map(|s| match s {
+            egui::Shape::Text(t) if t.galley.text() == "Add" => Some(t.fallback_color),
+            _ => None,
+        });
+        found.next().expect("drawn")
+    };
+    app.pass(vec![]);
+    let at = pos2(12.0, 45.0);
+    app.pass(vec![Event::PointerMoved(at)]);
+    let out = app.pass(vec![]);
+    let hand = egui::CursorIcon::PointingHand;
+    assert_eq!(color(&out), egui::Color32::BLACK);
+    assert_eq!(out.platform_output.cursor_icon, hand);
+    on.set(false);
+    let out = app.pass(vec![]);
+    assert!(color(&out).a() < 128);
+    assert_ne!(out.platform_output.cursor_icon, hand);
+    app.click(at);
+    assert_eq!(count.get(), 0);
+}
+
+#[test]
+fn a_line_that_does_not_fit_ends_in_an_ellipsis_and_faces_have_names() {
+    let mut fonts = egui::FontDefinitions::default();
+    let mono = fonts.families[&egui::FontFamily::Monospace].clone();
+    let named = egui::FontFamily::Name("code".into());
+    fonts.families.insert(named, mono);
+    let line = |what: &'static str, family| {
+        let style = TextStyle::new(14.0).family(family).one_line();
+        let line = styled_text(what, style, Color::BLACK);
+        sized(Some(60.0), None, line)
+    };
+    let mut app = App::new(Host::new(column([
+        line("a very long name\nin two lines", Family::Body),
+        line("iiii", Family::Named("code")),
+        line("iiiii", Family::Monospace),
+        line("short", Family::Named("nobody has this one")),
+    ])));
+    app.ctx.set_fonts(fonts);
+    let out = app.pass(vec![]);
+    let texts: Vec<_> = out
+        .shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.pos.x < 60.0 && t.pos.y > 39.0 && t.pos.y < 200.0 => Some(t),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(texts.len(), 4);
+    let first = &texts[0].galley;
+    assert!(first.elided && first.rows.len() == 1 && first.size().x <= 60.5);
+    let advance = |i: usize, n: f32| texts[i].galley.size().x / n;
+    assert!(
+        (advance(1, 4.0) - advance(2, 5.0)).abs() < 0.5,
+        "the same face"
+    );
+    assert!(!texts[3].galley.elided);
 }
 
 fn counter(label: &'static str, count: &Signal<i32>) -> nodalia_ui_core::view::View {
@@ -311,4 +504,139 @@ fn text_is_laid_out_again_when_the_scale_changes() {
         })
         .collect();
     assert_eq!(scales, [2.0]);
+}
+
+#[test]
+fn a_finger_on_the_screen_flings_a_list_and_a_trackpad_stretches_it() {
+    let bar = Scroll::default();
+    let view = list(1_000_usize, 20.0, bar.clone(), |i| text(i.to_string()));
+    let mut app = App::new(Host::new(view));
+    app.pass(vec![]);
+    let finger = |phase, y: f32| {
+        let pos = pos2(50.0, y);
+        let mut events = vec![Event::Touch {
+            device_id: TouchDeviceId(0),
+            id: TouchId(0),
+            phase,
+            pos,
+            force: None,
+        }];
+        let button = |pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::default(),
+        };
+        events.push(Event::PointerMoved(pos));
+        match phase {
+            TouchPhase::Start => events.push(button(true)),
+            TouchPhase::Move => {}
+            TouchPhase::End | TouchPhase::Cancel => {
+                events.extend([button(false), Event::PointerGone]);
+            }
+        }
+        events
+    };
+    app.pass(finger(TouchPhase::Start, 200.0));
+    for n in 1..=10 {
+        app.pass(finger(TouchPhase::Move, 200.0 - 12.0 * n as f32));
+    }
+    app.pass(finger(TouchPhase::End, 80.0));
+    let left = bar.offset.get();
+    assert!((left - 120.0).abs() < 1.0, "{left}");
+    let mut frames = 0;
+    while app.ctx.has_requested_repaint() && frames < 600 {
+        app.pass(vec![]);
+        frames += 1;
+    }
+    assert!(frames < 600, "it goes on asking for frames");
+    assert!(bar.offset.get() > left + 200.0, "{}", bar.offset.get());
+
+    bar.scroll_to(0.0);
+    app.pass(vec![Event::PointerMoved(pos2(50.0, 100.0))]);
+    let fingers = |phase, y| Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: vec2(0.0, y),
+        phase,
+        source: egui::MouseWheelSource::Trackpad,
+        modifiers: Modifiers::default(),
+    };
+    app.pass(vec![fingers(TouchPhase::Start, 0.0)]);
+    app.pass(vec![fingers(TouchPhase::Move, 60.0)]);
+    app.pass(vec![]);
+    assert!(bar.stretch.get() < -3.0, "{}", bar.stretch.get());
+    app.pass(vec![fingers(TouchPhase::End, 0.0)]);
+    for _ in 0..90 {
+        app.pass(vec![]);
+    }
+    assert_eq!((bar.stretch.get(), bar.offset.get()), (0.0, 0.0));
+}
+
+/// The same fingers on the same content: a panel must not feel different for having moved to the core.
+#[test]
+fn a_list_moves_like_a_scroll_area_of_egui() {
+    let gesture = |phase, source, y| Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: vec2(0.0, y),
+        phase,
+        source,
+        modifiers: Modifiers::default(),
+    };
+    let (trackpad, momentum) = (
+        egui::MouseWheelSource::Trackpad,
+        egui::MouseWheelSource::Momentum,
+    );
+    let mut script = vec![
+        vec![Event::PointerMoved(pos2(50.0, 100.0))],
+        vec![gesture(TouchPhase::Start, trackpad, 0.0)],
+    ];
+    // Down, back past the start, held there, and let go; then thrown at the start.
+    let pulls = [-30.0; 6].into_iter().chain([40.0; 9]).chain([0.0; 5]);
+    script.extend(pulls.map(|y| vec![gesture(TouchPhase::Move, trackpad, y)]));
+    script.push(vec![gesture(TouchPhase::End, trackpad, 0.0)]);
+    script.extend((0..40).map(|_| vec![]));
+    script.push(vec![gesture(TouchPhase::Start, trackpad, 0.0)]);
+    script.push(vec![gesture(TouchPhase::Move, trackpad, -90.0)]);
+    script.push(vec![gesture(TouchPhase::End, trackpad, 0.0)]);
+    script.push(vec![gesture(TouchPhase::Start, momentum, 0.0)]);
+    script.extend((0..30).map(|n| {
+        let speed = 30.0 * 0.9_f32.powi(n);
+        vec![gesture(TouchPhase::Move, momentum, speed)]
+    }));
+    script.push(vec![gesture(TouchPhase::End, momentum, 0.0)]);
+    script.extend((0..40).map(|_| vec![]));
+
+    let bar = Scroll::default();
+    let view = list(100_usize, 20.0, bar.clone(), |i| text(i.to_string()));
+    let mut app = App::new(Host::new(view));
+    let ctx = Context::default();
+    let mut furthest = 0.0_f32;
+    for (n, events) in script.into_iter().enumerate() {
+        app.pass(events.clone());
+        let input = RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, vec2(300.0, 300.0))),
+            events,
+            ..RawInput::default()
+        };
+        let mut theirs = 0.0;
+        let mut output = ctx.run_ui(input, |ui| {
+            let rect = egui::Rect::from_min_size(pos2(8.0, 40.0), vec2(200.0, 200.0));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+                let area = egui::ScrollArea::vertical().auto_shrink(false);
+                let shown = area.show(ui, |ui| ui.allocate_space(vec2(100.0, 2_000.0)));
+                theirs = shown.state.unclamped_offset().y;
+            });
+        });
+        output.textures_delta.clear();
+        let ours = (bar.offset.get() + bar.stretch.get()) as f32;
+        furthest = furthest.min(ours);
+        // Past an end ours does not depend on the frame rate and keeps to the limit of 14 pixels;
+        // egui's goes a few further.
+        let most = if theirs < 0.0 { 5.0 } else { 0.1 };
+        assert!(
+            (ours - theirs).abs() < most,
+            "frame {n}: {ours}, egui {theirs}"
+        );
+    }
+    assert!(furthest < -5.0 && bar.stretch.get() == 0.0, "{furthest}");
 }
