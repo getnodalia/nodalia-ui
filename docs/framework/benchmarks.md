@@ -12,6 +12,26 @@ core's cannot yet.
 - **shapes**: what the app does to have the shapes of a frame.
 - **frame**: that, and turning them into triangles. egui does this for the whole window in both cases.
 
+## 2026-12-23, cycle 2
+
+The same benchmark after overlays, disabled parts, scroll bars, named faces and stacks. A virtual machine
+with 4 cores and nothing else running, two runs, the middle estimate of each. The machine is not the one of
+cycle 1 and is faster for both, so compare the last column, not the times.
+
+| Case | egui | Core inside egui | egui / core |
+|---|--:|--:|--:|
+| One label changes, shapes | 466 · 585 µs | 47 · 54 µs | 10 to 11 |
+| One label changes, frame | 623 · 614 µs | 190 · 242 µs | 2.5 to 3.3 |
+| Nothing changes, shapes | 518 · 484 µs | 27 · 26 µs | 18 to 20 |
+| Nothing changes, frame | 701 · 723 µs | 111 · 110 µs | 6.3 to 6.6 |
+| List scrolls, shapes | 228 · 179 µs | 71 · 59 µs | 3.0 to 3.2 |
+| List scrolls, frame | 201 · 186 µs | 80 · 79 µs | 2.4 to 2.5 |
+| First frame, shapes | 2,805 · 2,950 µs | 4,940 · 3,267 µs | **0.6 to 0.9: the core is slower** |
+
+What cycle 2 added costs nothing that these cases can see. The first frame is still behind.
+
+The core by itself takes 0.49 to 0.52 µs to change one label among 100, among 1,000 and among 10,000.
+
 ## 2026-12-22, cycle 1
 
 A virtual machine with 4 cores of a 2.1 GHz Xeon and nothing else running, engine 0.3.0, Rust 1.95. Two
