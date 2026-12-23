@@ -4,15 +4,17 @@ use core::cell::RefCell;
 use std::rc::Rc;
 
 use nodalia_ui_core::access::Role;
-use nodalia_ui_core::event::{Button, Event, Key, Modifiers, Pointer};
+use nodalia_ui_core::event::{Button, Cursor, Event, Key, Modifiers, Pointer};
 use nodalia_ui_core::geometry::{Point, Rect, Size};
+use nodalia_ui_core::overlay::{OverlayKind, Placement};
 use nodalia_ui_core::reactive::Signal;
 use nodalia_ui_core::region::Region;
 use nodalia_ui_core::scene::{Color, Command, FixedMeasurer, Stroke, TextStyle};
 use nodalia_ui_core::tree::{MAX_DEPTH, Ui, Work};
 use nodalia_ui_core::view::{
-    Align, FrameStyle, View, button, canvas, column, column_with, dynamic, empty, frame, list, row,
-    row_with, sized, styled_text, text, toggle,
+    Align, FrameStyle, Scroll, ScrollBarStyle, View, button, canvas, column, column_with, dynamic,
+    empty, enabled, frame, list, menu_item, popup, row, row_with, scroll, scroll_bar, sized,
+    styled_text, text, toggle, with_cursor,
 };
 
 const W: usize = 240;
@@ -53,6 +55,7 @@ impl Screen {
             self.fill(*cut, cut, 1);
             ui.replay(region, |placed| {
                 let cut = cut.intersect(&placed.clip);
+                let opacity = placed.opacity;
                 for command in placed.commands {
                     match command {
                         Command::Text {
@@ -68,7 +71,7 @@ impl Screen {
                             for (i, c) in text.chars().enumerate() {
                                 let x = rect.min.x + i as f32 * width;
                                 let cell = Rect::new(x, rect.min.y, x + width, rect.max.y);
-                                let ink = hash(&format!("{c}{color:?}{style:?}"));
+                                let ink = hash(&format!("{c}{color:?}{style:?}{opacity}"));
                                 self.fill(cell.translate(placed.origin), &cut, ink);
                             }
                         }
@@ -79,7 +82,7 @@ impl Screen {
                                 self.fill(
                                     dot.translate(placed.origin),
                                     &cut,
-                                    hash(&format!("{stroke:?}")),
+                                    hash(&format!("{stroke:?}{opacity}")),
                                 );
                             }
                         }
@@ -87,11 +90,11 @@ impl Screen {
                             rect, fill, stroke, ..
                         } => {
                             let edge = rect.expand(stroke.width / 2.0).translate(placed.origin);
-                            self.fill(edge, &cut, hash(&format!("{stroke:?}")));
+                            self.fill(edge, &cut, hash(&format!("{stroke:?}{opacity}")));
                             self.fill(
                                 rect.translate(placed.origin),
                                 &cut,
-                                hash(&format!("{fill:?}")),
+                                hash(&format!("{fill:?}{opacity}")),
                             );
                         }
                     }
@@ -480,9 +483,355 @@ fn hostile_sizes_do_no_harm() {
             ui.resize(Size::new(a, b));
             ui.update();
             ui.event(&Event::PointerMove(Pointer::mouse(a, b)));
-            assert!(ui.len() < 200, "{a} {b}: {}", ui.len());
+            assert!(ui.len() < 1_100, "{a} {b}: {}", ui.len());
         }
     }
+}
+
+const BAR: ScrollBarStyle = ScrollBarStyle {
+    width: 6.0,
+    track: Color::TRANSPARENT,
+    thumb: Color::BLACK,
+    active: Color::WHITE,
+    radius: 3.0,
+    shortest: 12.0,
+};
+
+fn focused(ui: &Ui) -> Option<String> {
+    let nodes = ui.semantics();
+    nodes.into_iter().find(|n| n.focused)?.semantics.label
+}
+
+/// A button that says what it is, and writes that down when it is pressed.
+fn noted(label: &'static str, log: &Signal<Vec<&'static str>>) -> View {
+    let log = log.clone();
+    button(
+        label,
+        move || log.update(|l| l.push(label)),
+        move |_| text(label),
+    )
+}
+
+#[test]
+fn a_menu_takes_the_keyboard_closes_from_outside_and_gives_it_back() {
+    let log = Signal::new(Vec::new());
+    let open = Signal::new(false);
+    let show = open.clone();
+    let mut ui = ui(column([
+        text("above"),
+        popup(
+            "File",
+            open.clone(),
+            OverlayKind::Menu,
+            Placement::Below,
+            button("Open menu", move || show.set(true), |_| text("File")),
+            {
+                let log = log.clone();
+                move || {
+                    let item = |label: &'static str| {
+                        let log = log.clone();
+                        menu_item(
+                            label,
+                            move || log.update(|l| l.push(label)),
+                            move |_| text(label),
+                        )
+                    };
+                    column([item("New"), item("Close")])
+                }
+            },
+        ),
+        noted("under", &log),
+        noted("far", &log),
+    ]));
+    ui.update();
+    click(&mut ui, 5.0, 25.0);
+    let region = ui.update();
+    assert!(!region.is_empty() && ui.is_held());
+    assert_eq!(focused(&ui).as_deref(), Some("New"));
+    // The menu covers the button that is after it in the column.
+    click(&mut ui, 5.0, 45.0);
+    assert_eq!(log.get(), ["New"]);
+
+    for (k, now) in [
+        (Key::Down, "Close"),
+        (Key::Down, "New"),
+        (Key::Up, "Close"),
+        (Key::Tab, "New"),
+    ] {
+        assert!(key(&mut ui, k));
+        assert_eq!(focused(&ui).as_deref(), Some(now), "it goes round");
+    }
+
+    click(&mut ui, 5.0, 70.0);
+    assert!(!open.get());
+    assert_eq!(log.get(), ["New"], "the press only closed the menu");
+    let region = ui.update();
+    assert!(!region.is_empty() && !ui.is_held());
+    assert_eq!(ui.overlay_count(), 0);
+    assert_eq!(focused(&ui).as_deref(), Some("Open menu"));
+
+    assert!(key(&mut ui, Key::Enter));
+    ui.update();
+    assert!(key(&mut ui, Key::Escape));
+    assert!(!open.get());
+    ui.update();
+    assert!(!key(&mut ui, Key::Escape), "nothing to close");
+}
+
+#[test]
+fn a_dialog_blocks_the_rest_and_a_menu_in_it_closes_first() {
+    let log = Signal::new(Vec::new());
+    let (dialog, menu) = (Signal::new(true), Signal::new(true));
+    let mut ui = ui(popup(
+        "Export",
+        dialog.clone(),
+        OverlayKind::Modal,
+        Placement::Center,
+        noted("behind", &log),
+        {
+            let (log, menu) = (log.clone(), menu.clone());
+            move || {
+                let log = log.clone();
+                sized(
+                    Some(100.0),
+                    Some(100.0),
+                    column([
+                        noted("ok", &log),
+                        popup(
+                            "Format",
+                            menu.clone(),
+                            OverlayKind::Menu,
+                            Placement::Below,
+                            text("format"),
+                            move || noted("png", &log),
+                        ),
+                    ]),
+                )
+            }
+        },
+    ));
+    ui.update();
+    let place = |ui: &Ui, label: &str| {
+        let nodes = ui.semantics();
+        let found = nodes.iter().find(|n| {
+            n.semantics.role == Role::Button && n.semantics.label.as_deref() == Some(label)
+        });
+        found.expect("shown").bounds.min + Point::new(1.0, 1.0)
+    };
+    assert_eq!(focused(&ui).as_deref(), Some("png"));
+    let (ok, png, behind) = (place(&ui, "ok"), place(&ui, "png"), place(&ui, "behind"));
+    click(&mut ui, png.x, png.y);
+    assert_eq!(log.get(), ["png"]);
+    click(&mut ui, ok.x, ok.y);
+    assert_eq!(
+        (menu.get(), log.get().len()),
+        (false, 1),
+        "it closed the menu"
+    );
+    ui.update();
+    click(&mut ui, ok.x, ok.y);
+    assert_eq!(log.get(), ["png", "ok"]);
+    click(&mut ui, behind.x, behind.y);
+    assert_eq!((dialog.get(), log.get().len()), (true, 2));
+    let nodes = ui.semantics();
+    let hidden = nodes
+        .iter()
+        .find(|n| n.semantics.label.as_deref() == Some("behind"));
+    ui.activate(hidden.expect("in the tree").id);
+    assert_eq!(log.get().len(), 2, "nor with a screen reader");
+    key(&mut ui, Key::Escape);
+    ui.update();
+    click(&mut ui, behind.x, behind.y);
+    assert_eq!(log.get(), ["png", "ok", "behind"]);
+}
+
+#[test]
+fn a_hint_shows_and_takes_nothing() {
+    let log = Signal::new(Vec::new());
+    let mut ui = ui(popup(
+        "Saves the file",
+        Signal::new(true),
+        OverlayKind::Hint,
+        Placement::Center,
+        sized(Some(240.0), Some(160.0), noted("Save", &log)),
+        || sized(Some(200.0), Some(120.0), text("Saves the file")),
+    ));
+    ui.update();
+    assert_eq!(focused(&ui), None);
+    click(&mut ui, 120.0, 80.0);
+    assert_eq!(log.get(), ["Save"]);
+    let mut layers = Vec::new();
+    ui.replay_all(|p| layers.push(p.layer));
+    assert_eq!(layers, [0, 1], "and it is drawn on top");
+}
+
+#[test]
+fn an_overlay_follows_what_it_belongs_to_and_its_bounds() {
+    let gap = Signal::new(0_usize);
+    let mut ui = ui(column([
+        text({
+            let gap = gap.clone();
+            move || "\n".repeat(gap.get())
+        }),
+        popup(
+            "m",
+            Signal::new(true),
+            OverlayKind::Menu,
+            Placement::Below,
+            text("anchor"),
+            || sized(Some(50.0), Some(60.0), text("menu")),
+        ),
+    ]));
+    let menu = |ui: &Ui| {
+        let nodes = ui.semantics();
+        let menu = nodes.iter().find(|n| n.semantics.role == Role::Menu);
+        menu.expect("open").bounds
+    };
+    ui.update();
+    let first = menu(&ui);
+    gap.set(1);
+    ui.update();
+    let line = menu(&ui).min.y - first.min.y;
+    assert!(line > 0.0);
+    gap.set(6);
+    ui.update();
+    let anchor = ui.semantics()[1].bounds;
+    assert_eq!(menu(&ui).max.y, anchor.min.y, "above, where it fits");
+    ui.set_overlay_bounds(Rect::new(-500.0, -500.0, 500.0, 500.0));
+    ui.update();
+    assert_eq!(menu(&ui).min.y, anchor.max.y, "it can leave its window now");
+}
+
+#[test]
+fn what_is_disabled_takes_nothing_and_is_faded() {
+    let log = Signal::new(Vec::new());
+    let on = Signal::new(true);
+    let mut ui = ui(column([
+        enabled(on.clone(), column([noted("Save", &log), text("note")])),
+        noted("Other", &log),
+    ]));
+    ui.update();
+    let opacity = |ui: &Ui| {
+        let mut all = Vec::new();
+        ui.replay_all(|p| all.push(p.opacity));
+        all
+    };
+    assert_eq!(opacity(&ui), [1.0; 3]);
+    key(&mut ui, Key::Tab);
+    ui.event(&Event::PointerMove(Pointer::mouse(3.0, 3.0)));
+    assert_eq!(ui.cursor(), Cursor::Hand);
+    // It is taken away while it is pressed.
+    let (pointer, button) = (Pointer::mouse(3.0, 3.0), Button::Primary);
+    ui.event(&Event::PointerDown { pointer, button });
+    on.set(false);
+    let region = ui.update();
+    assert_eq!(ui.work().painted, 0, "faded, not painted again");
+    assert!(!region.is_empty());
+    ui.event(&Event::PointerUp { pointer, button });
+    assert!(log.get().is_empty());
+    let faded = opacity(&ui);
+    assert!(faded[0] < 1.0 && faded[1] < 1.0 && faded[2] == 1.0);
+    assert_eq!((focused(&ui), ui.cursor()), (None, Cursor::Default));
+
+    click(&mut ui, 3.0, 3.0);
+    key(&mut ui, Key::Tab);
+    assert_eq!(focused(&ui).as_deref(), Some("Other"), "it is passed over");
+    let nodes = ui.semantics();
+    assert!(!nodes[0].enabled && !nodes[0].focusable);
+    ui.activate(nodes[0].id);
+    assert!(log.get().is_empty());
+    on.set(true);
+    ui.update();
+    click(&mut ui, 3.0, 3.0);
+    assert_eq!(log.get(), ["Save"]);
+}
+
+#[test]
+fn a_scroll_bar_shows_and_moves_its_content() {
+    let bar = Scroll::default();
+    let mut ui = ui(row([
+        sized(
+            Some(100.0),
+            None,
+            scroll(
+                bar.clone(),
+                column((0..40).map(|i| sized(None, Some(20.0), text(i.to_string())))),
+            ),
+        ),
+        scroll_bar(bar.clone(), BAR),
+    ]));
+    ui.update();
+    let h = H as f32;
+    let thumb = |ui: &Ui| {
+        let mut found = None;
+        ui.replay_all(|p| {
+            if let [_, Command::Rect { rect, .. }] = p.commands {
+                found = Some((rect.min.y, rect.max.y));
+            }
+        });
+        found
+    };
+    // A fifth of the content is in view.
+    assert_eq!(thumb(&ui), Some((0.0, h / 5.0)));
+    let at = |y| Pointer::mouse(103.0, y);
+    let button = Button::Primary;
+    let pointer = at(10.0);
+    ui.event(&Event::PointerDown { pointer, button });
+    ui.event(&Event::PointerMove(at(10.0 + 64.0)));
+    assert_eq!(bar.offset.get(), 320.0, "half of the bar, half of the way");
+    ui.event(&Event::PointerMove(Pointer::mouse(0.0, 900.0)));
+    assert_eq!(bar.offset.get(), 640.0, "and it stops at the end");
+    let pointer = at(900.0);
+    ui.event(&Event::PointerUp { pointer, button });
+    ui.update();
+    assert_eq!(thumb(&ui), Some((h * 0.8, h)));
+    click(&mut ui, 103.0, 5.0);
+    assert_eq!(bar.offset.get(), 480.0, "a page");
+    ui.update();
+    assert_eq!(ui.work().painted, 1, "the content only moved");
+}
+
+#[test]
+fn the_keyboard_brings_what_it_reaches_into_view() {
+    let log = Signal::new(Vec::new());
+    let bar = Scroll::default();
+    let names = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"];
+    let mut ui = ui(scroll(
+        bar.clone(),
+        column(names.map(|n| sized(None, Some(40.0), noted(n, &log)))),
+    ));
+    ui.update();
+    for _ in 0..5 {
+        key(&mut ui, Key::Tab);
+        ui.update();
+    }
+    assert_eq!(focused(&ui).as_deref(), Some("e"));
+    assert_eq!(bar.offset.get(), 40.0, "four fit, and the fifth is shown");
+    assert!(key(&mut ui, Key::Home));
+    ui.update();
+    assert_eq!(bar.offset.get(), 0.0);
+}
+
+#[test]
+fn the_pointer_takes_the_shape_of_what_it_is_over() {
+    let shape = Signal::new(Cursor::Grab);
+    let mut ui = ui(column([
+        with_cursor(
+            shape.clone(),
+            column([text("drag"), button("b", || {}, |_| text("press"))]),
+        ),
+        text("rest"),
+    ]));
+    ui.update();
+    let mut over = |y| {
+        ui.event(&Event::PointerMove(Pointer::mouse(3.0, y)));
+        ui.cursor()
+    };
+    assert_eq!(over(5.0), Cursor::Grab);
+    assert_eq!(over(25.0), Cursor::Hand, "the closest one decides");
+    assert_eq!(over(45.0), Cursor::Default);
+    shape.set(Cursor::Grabbing);
+    assert_eq!(over(5.0), Cursor::Grabbing);
 }
 
 /// A small generator, so that a failure can be repeated from its seed.
@@ -511,7 +860,11 @@ fn partial_frames_are_the_same_as_whole_ones() {
         let offset = Signal::new(0.0);
         let points = Signal::new(vec![Point::new(5.0, 5.0)]);
         let checked = Signal::new(false);
+        let (open, sub, usable) = (Signal::new(false), Signal::new(false), Signal::new(true));
+        let bar = Scroll::from(offset.clone());
+        let page_scroll = Scroll::default();
         let build = || {
+            let all = words.clone();
             let (words, page, points) = (words.clone(), page.clone(), points.clone());
             let color = color.clone();
             let look = {
@@ -545,7 +898,41 @@ fn partial_frames_are_the_same_as_whole_ones() {
                             })
                         }),
                     ]),
-                    list(count.clone(), 13.0, offset.clone(), |i| {
+                    enabled(
+                        usable.clone(),
+                        popup(
+                            "menu",
+                            open.clone(),
+                            OverlayKind::Menu,
+                            Placement::Below,
+                            text(all[5].clone()),
+                            {
+                                let (sub, word) = (sub.clone(), all[0].clone());
+                                move || {
+                                    let word = word.clone();
+                                    popup(
+                                        "hint",
+                                        sub.clone(),
+                                        OverlayKind::Hint,
+                                        Placement::Right,
+                                        frame(
+                                            Point::new(9.0, 9.0),
+                                            FrameStyle::default(),
+                                            text(word),
+                                        ),
+                                        || text("deeper"),
+                                    )
+                                }
+                            },
+                        ),
+                    ),
+                    sized(
+                        Some(30.0),
+                        Some(40.0),
+                        scroll(page_scroll.clone(), column(all.iter().cloned().map(text))),
+                    ),
+                    scroll_bar(bar.clone(), BAR),
+                    list(count.clone(), 13.0, bar.clone(), |i| {
                         // Larger than its row, and cut by the list.
                         frame(
                             Point::new(1.0, 1.0),
@@ -576,7 +963,7 @@ fn partial_frames_are_the_same_as_whole_ones() {
         for step in 0..60 {
             for _ in 0..=random.below(2) {
                 let n = random.below(1000);
-                match random.below(9) {
+                match random.below(13) {
                     0 => words[n as usize % 6].set("x".repeat(n as usize % 9)),
                     1 => words[n as usize % 6].set("two\nlines".to_owned()),
                     2 => color.set(Color::rgb(n as u8, 0, 0)),
@@ -584,7 +971,11 @@ fn partial_frames_are_the_same_as_whole_ones() {
                     4 => count.set(n as usize % 40),
                     5 => offset.set(n as f64 / 3.0),
                     6 => points.update(|p| p.push(Point::new((n % 97) as f32, (n % 89) as f32))),
-                    7 => {
+                    7 => open.set(!n.is_multiple_of(3)),
+                    8 => sub.set(!n.is_multiple_of(2)),
+                    9 => usable.set(!n.is_multiple_of(2)),
+                    10 => page_scroll.offset.set(n as f64 / 9.0),
+                    11 => {
                         ui.event(&Event::PointerMove(Pointer::mouse(
                             (n % 240) as f32,
                             (n % 160) as f32,

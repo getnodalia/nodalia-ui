@@ -17,14 +17,17 @@ No row goes up without its evidence.
 | Exact repaint region | 1 | `partial_frames_are_the_same_as_whole_ones` | a renderer that uses it |
 | Text shown | 1 | host tests | styles inside a text, ellipsis, selection |
 | Text editing, IME | 0 | | all of it |
-| Lists with only the rows in view | 1 | `a_list_of_millions_holds_only_the_rows_in_view` | rows of different heights, scroll bar, touch scrolling and inertia |
+| Lists with only the rows in view | 1 | `a_list_of_millions_holds_only_the_rows_in_view` | rows of different heights, touch scrolling and inertia |
+| Scrolling anything, scroll bars | 1 | `a_scroll_bar_shows_and_moves_its_content`, `the_keyboard_brings_what_it_reaches_into_view` | horizontal bars, inertia |
 | Tables, trees, spreadsheets | 0 | | all of it |
-| Buttons, check boxes | 1 | `a_button_works_with_the_pointer_and_the_keyboard` | disabled state, pointer shape |
-| Menus, dialogs, tooltips, popups | 0 | | overlays |
+| Buttons, check boxes | 1 | `a_button_works_with_the_pointer_and_the_keyboard` | a look taken from nodalia-design |
+| Disabled parts, pointer shapes | 1 | `what_is_disabled_takes_nothing_and_is_faded`, `the_pointer_takes_the_shape_of_what_it_is_over` | |
+| Menus, dialogs, popups | 1 | `a_menu_takes_the_keyboard_…`, `a_dialog_blocks_the_rest_…`, `a_menu_covers_the_rest_of_the_window_…` | submenus that open on hover, menus of the system |
+| Hints on hover | 0 | they can be shown (`a_hint_shows_and_takes_nothing`), but nothing opens them after a while | a clock in the core |
 | Docking, tabs, ribbon | 0 | | |
 | Canvas | 1 | the catalogue | paths, images, zoom and pan |
 | Timelines, node editors, plots, colour pickers | 0 | | |
-| Keyboard navigation | 1 | `the_keyboard_goes_round_…`, `tab_comes_in_goes_through_and_goes_out_on_both_sides` | arrow keys inside groups, visible focus rules |
+| Keyboard navigation | 1 | `the_keyboard_goes_round_…`, `tab_comes_in_goes_through_and_goes_out_on_both_sides` | arrow keys in groups other than menus, visible focus rules |
 | Screen readers | 1 | `a_screen_reader_finds_and_works_it` | a session with a real reader on each system |
 | Mouse and wheel | 1 | host tests | double clicks, drag and drop |
 | Touch, pens | 0 | the types exist; the host does not fill them | gestures, pressure, tilt |

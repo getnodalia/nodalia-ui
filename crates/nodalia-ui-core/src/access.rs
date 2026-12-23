@@ -12,6 +12,10 @@ pub enum Role {
     List,
     ListItem,
     Canvas,
+    Menu,
+    MenuItem,
+    /// Nothing outside it can be used while it is open.
+    Dialog,
 }
 
 /// The role, name and state of an element.
@@ -51,5 +55,7 @@ pub struct SemanticNode {
     pub bounds: Rect,
     pub focused: bool,
     pub focusable: bool,
+    /// Whether it can be used, or a part it is in is disabled.
+    pub enabled: bool,
     pub semantics: Semantics,
 }

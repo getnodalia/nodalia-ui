@@ -31,12 +31,12 @@ always a line of ours: many are ports of other people's patches (`PATCHES.md`, `
 | `emath` | 5,056 | 5,056 | 0 | derived |
 | `epaint` | 23,335 | 18,768 | 4,567 | derived |
 | `epaint_default_fonts` | 114 | 114 | 0 | derived |
-| `nodalia-ui-core` | 3,658 | 0 | 3,658 | **own** |
-| `nodalia-ui-egui` | 1,353 | 0 | 1,353 | **own** |
+| `nodalia-ui-core` | 4,891 | 0 | 4,891 | **own** |
+| `nodalia-ui-egui` | 1,713 | 0 | 1,713 | **own** |
 | `winit` | 82,059 | 59,931 | 22,128 | derived |
-| All | 255,658 | 195,192 | 60,466 | 5,011 own |
+| All | 257,251 | 195,192 | 62,059 | 6,604 own |
 
-76.3 % of the lines are as upstream wrote them; 2.0 % are in parts of our own.
+75.9 % of the lines are as upstream wrote them; 2.6 % are in parts of our own.
 <!-- /table -->
 
 ## By module

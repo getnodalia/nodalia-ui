@@ -1,6 +1,6 @@
 //! What the person does: pointers, wheels and keys.
 
-use crate::geometry::Point;
+use crate::geometry::{Point, Rect};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PointerKind {
@@ -52,6 +52,20 @@ pub struct Modifiers {
     pub command: bool,
 }
 
+/// The shape of the pointer over an element.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Cursor {
+    #[default]
+    Default,
+    Hand,
+    Text,
+    Crosshair,
+    Grab,
+    Grabbing,
+    ResizeHorizontal,
+    ResizeVertical,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Key {
     Tab,
@@ -99,4 +113,9 @@ pub enum Event {
     },
     /// The element has the keyboard now, or no longer. Only elements get it.
     Focus(bool),
+    /// Escape, or a press outside a menu: the overlay should close. Only overlays get it.
+    Dismiss,
+    /// The keyboard went to something inside the element, at this place of it. An element that scrolls
+    /// brings it into view.
+    Reveal(Rect),
 }

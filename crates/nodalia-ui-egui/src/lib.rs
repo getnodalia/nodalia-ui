@@ -8,6 +8,9 @@
 //! and turning into shapes what did not change, but not that of tessellating and drawing it. A renderer
 //! that keeps the last frame would save that too.
 //!
+//! Menus, dialogs and hints of the core are shown over the whole egui window, and while one of them has the
+//! keyboard the rest of the window gets no clicks.
+//!
 //! ```
 //! use nodalia_ui_core::{reactive::Signal, view::{column, text}};
 //!
@@ -40,10 +43,11 @@ use std::collections::HashMap;
 
 use egui::epaint::{PathStroke, TextShape};
 use egui::{
-    Color32, Context, EventFilter, FocusDirection, FontId, Galley, Sense, Shape, Ui, accesskit,
+    Color32, Context, CursorIcon, EventFilter, FocusDirection, FontId, Galley, LayerId, Order,
+    Sense, Shape, Ui, accesskit,
 };
 use nodalia_ui_core::access::Role;
-use nodalia_ui_core::event::{Button, Event, Key, Modifiers, Pointer, PointerKind};
+use nodalia_ui_core::event::{Button, Cursor, Event, Key, Modifiers, Pointer, PointerKind};
 use nodalia_ui_core::geometry::{Point, Rect, Size};
 use nodalia_ui_core::scene::{Color, Command, Stroke, TextMeasurer, TextStyle};
 use nodalia_ui_core::tree::{self, NodeId, Work};
@@ -61,12 +65,16 @@ pub struct Host {
     wake: Rc<core::cell::RefCell<Option<Context>>>,
     measurer: Rc<Measurer>,
     pointer_inside: bool,
+    /// egui gives a layer the pointer only from the second pass that shows it.
+    held_passes: u8,
 }
 
 /// The shapes of an element, kept until it is painted again.
 struct Drawn {
     id: NodeId,
     revision: u64,
+    opacity: f32,
+    layer: usize,
     clip: egui::Rect,
     at: egui::Vec2,
     shapes: Vec<Shape>,
@@ -137,6 +145,7 @@ impl Host {
             wake,
             measurer,
             pointer_inside: false,
+            held_passes: 0,
         }
     }
 
@@ -160,7 +169,8 @@ impl Host {
         // Before egui decides who has the keyboard, so that Tab can go on past the last element.
         let leaving = ui.memory(|m| m.has_focus(id)) && self.keys(ui);
         let response = ui.interact(rect, id, Sense::click_and_drag());
-        self.pointer(ui, &response);
+        let over = self.cover(&ctx, id);
+        self.pointer(ui, &response, over.as_ref());
         self.requests(ui, id);
         self.sync_focus(ui, &response, leaving);
 
@@ -176,6 +186,13 @@ impl Host {
             self.ui.invalidate_all();
         }
         self.ui.resize(Size::new(rect.width(), rect.height()));
+        let window = ctx.content_rect().translate(-rect.min.to_vec2());
+        self.ui.set_overlay_bounds(Rect::new(
+            window.min.x,
+            window.min.y,
+            window.max.x,
+            window.max.y,
+        ));
         let damage = self.ui.update();
         if !damage.is_empty() || self.origin != rect.min {
             self.origin = rect.min;
@@ -183,20 +200,69 @@ impl Host {
         }
         self.measurer.0.replace(None);
 
-        if ui.is_rect_visible(rect) {
-            let visible = ui.clip_rect();
-            for group in self.drawn.chunk_by(|a, b| a.clip == b.clip) {
-                let clip = group.first().map_or(egui::Rect::NOTHING, |d| d.clip);
-                let clip = clip.intersect(visible);
-                if clip.is_positive() {
-                    let shapes = group.iter().flat_map(|d| d.shapes.iter().cloned());
-                    ui.painter().with_clip_rect(clip).extend(shapes);
-                }
+        // An overlay that opened has the keyboard, whoever had it on the egui side.
+        if (self.ui.focus().is_some() || self.ui.is_held()) && !ui.memory(|m| m.has_focus(id)) {
+            ui.memory_mut(|m| m.request_focus(id));
+        }
+        let waiting = self.ui.is_held() && self.held_passes < 3;
+        if self.ui.needs_update() || waiting {
+            ctx.request_repaint();
+        }
+        if self.pointer_inside {
+            let icon = to_icon(self.ui.cursor());
+            if icon != CursorIcon::Default {
+                ctx.set_cursor_icon(icon);
             }
         }
+        self.draw(ui, rect, overlay_layer(id));
         self.accessibility(ui, id);
         self.wake.replace(Some(ctx));
         response
+    }
+
+    fn draw(&self, ui: &Ui, rect: egui::Rect, over: LayerId) {
+        let groups = self.drawn.chunk_by(|a, b| {
+            // The overlays share a layer.
+            a.clip == b.clip && (a.layer == 0) == (b.layer == 0)
+        });
+        for group in groups {
+            let Some(first) = group.first() else { continue };
+            let painter = if first.layer > 0 {
+                ui.ctx().layer_painter(over).with_clip_rect(first.clip)
+            } else if ui.is_rect_visible(rect) {
+                let clip = first.clip.intersect(ui.clip_rect());
+                ui.painter().with_clip_rect(clip)
+            } else {
+                continue;
+            };
+            if painter.clip_rect().is_positive() {
+                painter.extend(group.iter().flat_map(|d| d.shapes.iter().cloned()));
+            }
+        }
+    }
+
+    /// While an overlay has the pointer, take it from everything else in the window.
+    fn cover(&mut self, ctx: &Context, id: egui::Id) -> Option<egui::Response> {
+        // To the end of the press that closed it, or egui would take the release for a click elsewhere.
+        let ending =
+            self.held_passes > 0 && ctx.input(|i| i.pointer.any_down() || i.pointer.any_released());
+        if !self.ui.is_held() && !ending {
+            self.held_passes = 0;
+            return None;
+        }
+        self.held_passes = self.held_passes.saturating_add(1);
+        let window = ctx.content_rect();
+        let layer = overlay_layer(id);
+        let area = egui::Area::new(layer.id)
+            .order(layer.order)
+            .fixed_pos(window.min)
+            .constrain(false)
+            .fade_in(false);
+        let shown = area.show(ctx, |ui| {
+            let (rect, _) = ui.allocate_exact_size(window.size(), Sense::hover());
+            ui.interact(rect, layer.id.with("cover"), Sense::click_and_drag())
+        });
+        Some(shown.inner)
     }
 
     /// Make the shapes of what changed, and move those of what moved.
@@ -212,7 +278,9 @@ impl Host {
                 rest.remove(&placed.id)
             });
             let at = origin + egui::vec2(placed.origin.x, placed.origin.y);
-            let shapes = if let Some(mut kept) = kept.filter(|d| d.revision == placed.revision) {
+            let shapes = if let Some(mut kept) =
+                kept.filter(|d| d.revision == placed.revision && d.opacity == placed.opacity)
+            {
                 if kept.at != at {
                     for shape in &mut kept.shapes {
                         shape.translate(at - kept.at);
@@ -221,11 +289,15 @@ impl Host {
                 kept.shapes
             } else {
                 let commands = placed.commands.iter();
-                commands.map(|c| to_shape(ctx, c, at)).collect()
+                commands
+                    .map(|c| to_shape(ctx, c, at, placed.opacity))
+                    .collect()
             };
             drawn.push(Drawn {
                 id: placed.id,
                 revision: placed.revision,
+                opacity: placed.opacity,
+                layer: placed.layer,
                 clip: to_rect(placed.clip).translate(origin),
                 at,
                 shapes,
@@ -242,9 +314,10 @@ impl Host {
         Point::new(pos.x, pos.y)
     }
 
-    fn pointer(&mut self, ui: &Ui, response: &egui::Response) {
-        let inside = response.contains_pointer();
-        let held = response.is_pointer_button_down_on();
+    fn pointer(&mut self, ui: &Ui, response: &egui::Response, over: Option<&egui::Response>) {
+        let either = |f: fn(&egui::Response) -> bool| f(response) || over.is_some_and(f);
+        let inside = either(egui::Response::contains_pointer);
+        let held = either(egui::Response::is_pointer_button_down_on);
         let events = ui.input(|i| i.events.clone());
         // Pens, their pressure and their tilt come with a later version.
         let kind = if ui.input(|i| i.any_touches()) {
@@ -296,12 +369,16 @@ impl Host {
             let pressed = matches!(event, Event::PointerDown { .. });
             self.ui.event(&event);
             if pressed {
-                if self.ui.focus().is_some() {
+                if self.ui.focus().is_some() || self.ui.is_held() {
                     response.request_focus();
                 } else {
                     response.surrender_focus();
                 }
             }
+        }
+
+        if over.is_some() && self.ui.focus().is_some() {
+            response.request_focus();
         }
 
         let scroll = ui.input(|i| i.smooth_scroll_delta());
@@ -371,11 +448,12 @@ impl Host {
         if leaving {
             return;
         }
-        if !response.has_focus() {
+        let held = self.ui.is_held();
+        if !response.has_focus() && !held {
             self.ui.set_focus(None);
             return;
         }
-        if self.ui.focus().is_none() {
+        if self.ui.focus().is_none() && !held {
             // The keyboard came from another widget: to the first element, or to the last.
             let shift = ui.input(|i| i.modifiers.shift);
             self.ui.event(&Event::Key {
@@ -386,7 +464,7 @@ impl Host {
                 },
             });
         }
-        let inside = self.ui.focus().is_some();
+        let inside = held || self.ui.focus().is_some();
         ui.memory_mut(|m| {
             m.set_focus_lock_filter(
                 response.id,
@@ -394,7 +472,7 @@ impl Host {
                     tab: inside,
                     horizontal_arrows: inside,
                     vertical_arrows: inside,
-                    escape: false,
+                    escape: held,
                 },
             );
         });
@@ -422,7 +500,16 @@ impl Host {
                     Role::List => accesskit::Role::List,
                     Role::ListItem => accesskit::Role::ListItem,
                     Role::Canvas => accesskit::Role::Canvas,
+                    Role::Menu => accesskit::Role::Menu,
+                    Role::MenuItem => accesskit::Role::MenuItem,
+                    Role::Dialog => accesskit::Role::Dialog,
                 };
+                if item.semantics.role == Role::Dialog {
+                    node.set_modal();
+                }
+                if !item.enabled {
+                    node.set_disabled();
+                }
                 node.set_role(role);
                 node.set_bounds(accesskit::Rect {
                     x0: bounds.min.x.into(),
@@ -448,7 +535,11 @@ impl Host {
                 if item.focusable {
                     node.add_action(accesskit::Action::Focus);
                 }
-                if matches!(item.semantics.role, Role::Button | Role::CheckBox) {
+                let pressed = matches!(
+                    item.semantics.role,
+                    Role::Button | Role::CheckBox | Role::MenuItem
+                );
+                if pressed && item.enabled {
                     node.add_action(accesskit::Action::Click);
                 }
             });
@@ -485,6 +576,23 @@ impl Host {
     }
 }
 
+fn overlay_layer(host: egui::Id) -> LayerId {
+    LayerId::new(Order::Foreground, host.with("overlays"))
+}
+
+fn to_icon(cursor: Cursor) -> CursorIcon {
+    match cursor {
+        Cursor::Default => CursorIcon::Default,
+        Cursor::Hand => CursorIcon::PointingHand,
+        Cursor::Text => CursorIcon::Text,
+        Cursor::Crosshair => CursorIcon::Crosshair,
+        Cursor::Grab => CursorIcon::Grab,
+        Cursor::Grabbing => CursorIcon::Grabbing,
+        Cursor::ResizeHorizontal => CursorIcon::ResizeHorizontal,
+        Cursor::ResizeVertical => CursorIcon::ResizeVertical,
+    }
+}
+
 fn accessible_id(host: egui::Id, node: NodeId) -> egui::Id {
     host.with(node.to_u64())
 }
@@ -497,11 +605,9 @@ fn to_color(c: Color) -> Color32 {
     Color32::from_rgba_unmultiplied(c.r, c.g, c.b, c.a)
 }
 
-fn to_stroke(s: Stroke) -> egui::Stroke {
-    egui::Stroke::new(s.width, to_color(s.color))
-}
-
-fn to_shape(ctx: &Context, command: &Command, by: egui::Vec2) -> Shape {
+fn to_shape(ctx: &Context, command: &Command, by: egui::Vec2, opacity: f32) -> Shape {
+    let to_color = |c: Color| to_color(c).gamma_multiply(opacity);
+    let to_stroke = |s: Stroke| egui::Stroke::new(s.width, to_color(s.color));
     match command {
         Command::Rect {
             rect,

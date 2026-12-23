@@ -55,3 +55,19 @@ to be rewritten at once. egui stays underneath until the core has its own render
 - **Two-pass layout.** Asking children for their natural size before laying them out doubles the cost at
   every level of nesting. `Align::Stretch` needs a limit from the parent instead.
 - **Comparing with a copy of the state.** Signals say what changed; nothing has to be found out.
+
+## On top of the rest
+
+A menu, a dialog or a hint is an element like the others: it belongs to the one it opens from, and goes
+away with it. What makes it an overlay is `Widget::overlay`, which the tree asks once:
+
+- **Place.** Its parent has no say. It goes beside the parent, on the other side when there is more room,
+  and inside the bounds the host gives: the whole window, even when the interface is only a panel of it.
+- **Order.** `replay` hands overlays out last, in the order they were opened, with their layer. The damage
+  is worked out as for any element, so opening a menu repaints the menu.
+- **Input.** While a menu or a dialog is open nothing under it is reached. `Ui::holding` lists what can be:
+  a menu, the menus it came from, and the dialog they are in. Tab goes round inside, Escape closes the one
+  on top, and the keyboard goes back to who had it.
+
+Whether an element can be used comes down the tree with its place, like what cuts it. Disabling a part
+therefore paints nothing again: the same commands are handed out with less opacity.

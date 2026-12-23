@@ -3,14 +3,19 @@
 use egui::accesskit::{Action, ActionRequest, NodeId, Role, Toggled, TreeId, TreeUpdate};
 use egui::{Context, Event, Key, Modifiers, PointerButton, Pos2, RawInput, pos2, vec2};
 use nodalia_ui_core::geometry::Point;
+use nodalia_ui_core::overlay::{OverlayKind, Placement};
 use nodalia_ui_core::reactive::Signal;
 use nodalia_ui_core::scene::Color;
-use nodalia_ui_core::view::{FrameStyle, button, column, frame, list, text, toggle};
+use nodalia_ui_core::view::{
+    FrameStyle, button, column, enabled, frame, list, menu_item, popup, sized, text, toggle,
+};
 use nodalia_ui_egui::Host;
 
 struct App {
     ctx: Context,
     host: Host,
+    /// Clicks on the egui button before the host.
+    clicks: usize,
     before: egui::Id,
     after: egui::Id,
 }
@@ -21,6 +26,7 @@ impl App {
         Self {
             ctx,
             host,
+            clicks: 0,
             before: id,
             after: id,
         }
@@ -36,6 +42,7 @@ impl App {
         let Self {
             ctx,
             host,
+            clicks,
             before,
             after,
         } = self;
@@ -44,7 +51,11 @@ impl App {
                 let rect = egui::Rect::from_min_size(pos2(8.0, y), vec2(200.0, h));
                 ui.scope_builder(egui::UiBuilder::new().max_rect(rect), add);
             };
-            area(8.0, 20.0, &mut |ui| *before = ui.button("before").id);
+            area(8.0, 20.0, &mut |ui| {
+                let button = ui.button("before");
+                *before = button.id;
+                *clicks += usize::from(button.clicked());
+            });
             area(40.0, 200.0, &mut |ui| {
                 host.show(ui, vec2(200.0, 200.0));
             });
@@ -82,6 +93,146 @@ impl App {
     fn focused(&self) -> Option<egui::Id> {
         self.ctx.memory(|m| m.focused())
     }
+}
+
+/// Where a text is drawn in the window, if it is.
+fn drawn(output: &egui::FullOutput, what: &str) -> Option<egui::Rect> {
+    output.shapes.iter().rev().find_map(|s| match &s.shape {
+        egui::Shape::Text(t) if t.galley.text() == what => {
+            Some(t.visual_bounding_rect().intersect(s.clip_rect)).filter(|r| r.is_positive())
+        }
+        _ => None,
+    })
+}
+
+#[test]
+fn a_menu_covers_the_rest_of_the_window_and_keeps_the_keyboard() {
+    let (open, count) = (Signal::new(false), Signal::new(0));
+    let show = open.clone();
+    // It opens from the bottom of the host, over the egui button that is after it.
+    let view = column([
+        sized(None, Some(180.0), text("space")),
+        popup(
+            "File",
+            open.clone(),
+            OverlayKind::Menu,
+            Placement::Below,
+            button("Open", move || show.set(true), |_| text("Open")),
+            {
+                let (count, open) = (count.clone(), open.clone());
+                move || {
+                    let (count, open) = (count.clone(), open.clone());
+                    let press = move || {
+                        count.update(|n| *n += 1);
+                        open.set(false);
+                    };
+                    let item = menu_item("Save", press, |_| text("Save"));
+                    column([item, sized(Some(80.0), Some(50.0), text("rest"))])
+                }
+            },
+        ),
+    ]);
+    let mut app = App::new(Host::new(view));
+    app.ctx.enable_accesskit();
+    app.pass(vec![]);
+    app.pass(vec![]);
+    let open_at = pos2(12.0, 40.0 + 185.0);
+    app.click(open_at);
+    assert!(open.get());
+    let out = app.pass(vec![]);
+    let save = drawn(&out, "Save").expect("on the window, though outside the host");
+    let host = app.focused().expect("the host has the keyboard");
+    let update = out.platform_output.accesskit_update.expect("on");
+    assert!(find(&update, Role::Menu).next().is_some());
+    assert_eq!(find(&update, Role::MenuItem).count(), 1);
+
+    // The egui button is under the menu, and does not get this.
+    app.pass(vec![]);
+    app.click(save.center());
+    assert_eq!((count.get(), open.get()), (1, false));
+    app.pass(vec![]);
+
+    // Over another widget, a press only closes the menu.
+    app.click(open_at);
+    app.pass(vec![]);
+    app.pass(vec![]);
+    assert!(open.get());
+    app.click(pos2(12.0, 14.0));
+    assert!(!open.get());
+    app.pass(vec![]);
+    assert_eq!((app.focused(), app.clicks), (Some(host), 0));
+
+    // With the keyboard alone.
+    app.key(Key::Enter, Modifiers::NONE);
+    app.pass(vec![]);
+    assert!(open.get());
+    app.key(Key::Escape, Modifiers::NONE);
+    assert!(!open.get());
+    app.key(Key::Enter, Modifiers::NONE);
+    app.key(Key::Enter, Modifiers::NONE);
+    assert_eq!(count.get(), 2);
+    app.pass(vec![]);
+    app.pass(vec![]);
+    app.click(pos2(12.0, 14.0));
+    assert_eq!(app.clicks, 1, "the window is free again");
+}
+
+#[test]
+fn a_dialog_opened_from_outside_takes_the_keyboard() {
+    let (open, count) = (Signal::new(false), Signal::new(0));
+    let view = popup(
+        "Quit?",
+        open.clone(),
+        OverlayKind::Modal,
+        Placement::Center,
+        text("page"),
+        {
+            let count = count.clone();
+            move || counter("Yes", &count)
+        },
+    );
+    let mut app = App::new(Host::new(view));
+    app.pass(vec![]);
+    app.ctx.memory_mut(|m| m.request_focus(app.before));
+    app.pass(vec![]);
+    open.set(true);
+    app.pass(vec![]);
+    assert_ne!(app.focused(), Some(app.before));
+    app.pass(vec![]);
+    app.key(Key::Enter, Modifiers::NONE);
+    assert_eq!(count.get(), 1);
+    app.key(Key::Tab, Modifiers::NONE);
+    app.key(Key::Enter, Modifiers::NONE);
+    assert_eq!(count.get(), 2, "Tab stays in the dialog");
+    app.click(pos2(12.0, 14.0));
+    assert_eq!((open.get(), app.clicks), (true, 0));
+}
+
+#[test]
+fn what_is_disabled_is_drawn_faded_and_the_pointer_says_what_is_pressed() {
+    let (on, count) = (Signal::new(true), Signal::new(0));
+    let mut app = App::new(Host::new(enabled(on.clone(), counter("Add", &count))));
+    let color = |out: &egui::FullOutput| {
+        let shapes = out.shapes.iter().map(|s| &s.shape);
+        let mut found = shapes.filter_map(|s| match s {
+            egui::Shape::Text(t) if t.galley.text() == "Add" => Some(t.fallback_color),
+            _ => None,
+        });
+        found.next().expect("drawn")
+    };
+    app.pass(vec![]);
+    let at = pos2(12.0, 45.0);
+    app.pass(vec![Event::PointerMoved(at)]);
+    let out = app.pass(vec![]);
+    let hand = egui::CursorIcon::PointingHand;
+    assert_eq!(color(&out), egui::Color32::BLACK);
+    assert_eq!(out.platform_output.cursor_icon, hand);
+    on.set(false);
+    let out = app.pass(vec![]);
+    assert!(color(&out).a() < 128);
+    assert_ne!(out.platform_output.cursor_icon, hand);
+    app.click(at);
+    assert_eq!(count.get(), 0);
 }
 
 fn counter(label: &'static str, count: &Signal<i32>) -> nodalia_ui_core::view::View {
