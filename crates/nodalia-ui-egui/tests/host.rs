@@ -1,14 +1,17 @@
 //! A core interface inside an egui window: it takes part like any widget.
 
 use egui::accesskit::{Action, ActionRequest, NodeId, Role, Toggled, TreeId, TreeUpdate};
-use egui::{Context, Event, Key, Modifiers, PointerButton, Pos2, RawInput, pos2, vec2};
+use egui::{
+    Context, Event, Key, Modifiers, PointerButton, Pos2, RawInput, TouchDeviceId, TouchId,
+    TouchPhase, pos2, vec2,
+};
 use nodalia_ui_core::geometry::Point;
 use nodalia_ui_core::overlay::{OverlayKind, Placement};
 use nodalia_ui_core::reactive::Signal;
 use nodalia_ui_core::scene::{Color, Family, TextStyle};
 use nodalia_ui_core::view::{
-    FrameStyle, button, column, enabled, frame, list, menu_item, popup, sized, styled_text, text,
-    toggle,
+    FrameStyle, Scroll, button, column, enabled, frame, list, menu_item, popup, sized, styled_text,
+    text, toggle,
 };
 use nodalia_ui_egui::Host;
 
@@ -501,4 +504,139 @@ fn text_is_laid_out_again_when_the_scale_changes() {
         })
         .collect();
     assert_eq!(scales, [2.0]);
+}
+
+#[test]
+fn a_finger_on_the_screen_flings_a_list_and_a_trackpad_stretches_it() {
+    let bar = Scroll::default();
+    let view = list(1_000_usize, 20.0, bar.clone(), |i| text(i.to_string()));
+    let mut app = App::new(Host::new(view));
+    app.pass(vec![]);
+    let finger = |phase, y: f32| {
+        let pos = pos2(50.0, y);
+        let mut events = vec![Event::Touch {
+            device_id: TouchDeviceId(0),
+            id: TouchId(0),
+            phase,
+            pos,
+            force: None,
+        }];
+        let button = |pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::default(),
+        };
+        events.push(Event::PointerMoved(pos));
+        match phase {
+            TouchPhase::Start => events.push(button(true)),
+            TouchPhase::Move => {}
+            TouchPhase::End | TouchPhase::Cancel => {
+                events.extend([button(false), Event::PointerGone]);
+            }
+        }
+        events
+    };
+    app.pass(finger(TouchPhase::Start, 200.0));
+    for n in 1..=10 {
+        app.pass(finger(TouchPhase::Move, 200.0 - 12.0 * n as f32));
+    }
+    app.pass(finger(TouchPhase::End, 80.0));
+    let left = bar.offset.get();
+    assert!((left - 120.0).abs() < 1.0, "{left}");
+    let mut frames = 0;
+    while app.ctx.has_requested_repaint() && frames < 600 {
+        app.pass(vec![]);
+        frames += 1;
+    }
+    assert!(frames < 600, "it goes on asking for frames");
+    assert!(bar.offset.get() > left + 200.0, "{}", bar.offset.get());
+
+    bar.scroll_to(0.0);
+    app.pass(vec![Event::PointerMoved(pos2(50.0, 100.0))]);
+    let fingers = |phase, y| Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: vec2(0.0, y),
+        phase,
+        source: egui::MouseWheelSource::Trackpad,
+        modifiers: Modifiers::default(),
+    };
+    app.pass(vec![fingers(TouchPhase::Start, 0.0)]);
+    app.pass(vec![fingers(TouchPhase::Move, 60.0)]);
+    app.pass(vec![]);
+    assert!(bar.stretch.get() < -3.0, "{}", bar.stretch.get());
+    app.pass(vec![fingers(TouchPhase::End, 0.0)]);
+    for _ in 0..90 {
+        app.pass(vec![]);
+    }
+    assert_eq!((bar.stretch.get(), bar.offset.get()), (0.0, 0.0));
+}
+
+/// The same fingers on the same content: a panel must not feel different for having moved to the core.
+#[test]
+fn a_list_moves_like_a_scroll_area_of_egui() {
+    let gesture = |phase, source, y| Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: vec2(0.0, y),
+        phase,
+        source,
+        modifiers: Modifiers::default(),
+    };
+    let (trackpad, momentum) = (
+        egui::MouseWheelSource::Trackpad,
+        egui::MouseWheelSource::Momentum,
+    );
+    let mut script = vec![
+        vec![Event::PointerMoved(pos2(50.0, 100.0))],
+        vec![gesture(TouchPhase::Start, trackpad, 0.0)],
+    ];
+    // Down, back past the start, held there, and let go; then thrown at the start.
+    let pulls = [-30.0; 6].into_iter().chain([40.0; 9]).chain([0.0; 5]);
+    script.extend(pulls.map(|y| vec![gesture(TouchPhase::Move, trackpad, y)]));
+    script.push(vec![gesture(TouchPhase::End, trackpad, 0.0)]);
+    script.extend((0..40).map(|_| vec![]));
+    script.push(vec![gesture(TouchPhase::Start, trackpad, 0.0)]);
+    script.push(vec![gesture(TouchPhase::Move, trackpad, -90.0)]);
+    script.push(vec![gesture(TouchPhase::End, trackpad, 0.0)]);
+    script.push(vec![gesture(TouchPhase::Start, momentum, 0.0)]);
+    script.extend((0..30).map(|n| {
+        let speed = 30.0 * 0.9_f32.powi(n);
+        vec![gesture(TouchPhase::Move, momentum, speed)]
+    }));
+    script.push(vec![gesture(TouchPhase::End, momentum, 0.0)]);
+    script.extend((0..40).map(|_| vec![]));
+
+    let bar = Scroll::default();
+    let view = list(100_usize, 20.0, bar.clone(), |i| text(i.to_string()));
+    let mut app = App::new(Host::new(view));
+    let ctx = Context::default();
+    let mut furthest = 0.0_f32;
+    for (n, events) in script.into_iter().enumerate() {
+        app.pass(events.clone());
+        let input = RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, vec2(300.0, 300.0))),
+            events,
+            ..RawInput::default()
+        };
+        let mut theirs = 0.0;
+        let mut output = ctx.run_ui(input, |ui| {
+            let rect = egui::Rect::from_min_size(pos2(8.0, 40.0), vec2(200.0, 200.0));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+                let area = egui::ScrollArea::vertical().auto_shrink(false);
+                let shown = area.show(ui, |ui| ui.allocate_space(vec2(100.0, 2_000.0)));
+                theirs = shown.state.unclamped_offset().y;
+            });
+        });
+        output.textures_delta.clear();
+        let ours = (bar.offset.get() + bar.stretch.get()) as f32;
+        furthest = furthest.min(ours);
+        // Past an end ours does not depend on the frame rate and keeps to the limit of 14 pixels;
+        // egui's goes a few further.
+        let most = if theirs < 0.0 { 5.0 } else { 0.1 };
+        assert!(
+            (ours - theirs).abs() < most,
+            "frame {n}: {ours}, egui {theirs}"
+        );
+    }
+    assert!(furthest < -5.0 && bar.stretch.get() == 0.0, "{furthest}");
 }

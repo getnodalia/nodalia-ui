@@ -15,7 +15,7 @@ use core::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
 
 use crate::access::{SemanticNode, Semantics};
-use crate::event::{Cursor, Event, Key};
+use crate::event::{Button, Cursor, Event, Key, PointerKind, WheelSource};
 use crate::geometry::{Constraints, Point, Rect, Size};
 use crate::overlay::{Overlay, OverlayKind};
 use crate::reactive::{Tracker, untracked};
@@ -209,6 +209,8 @@ pub struct Ui {
     built: usize,
     focus: Option<NodeId>,
     capture: Option<NodeId>,
+    /// Whether a finger that has it may scroll instead.
+    capture_yields: bool,
     /// The elements under the pointer, outermost first.
     hovered: Vec<NodeId>,
     /// From the first that was opened to the last, which is on top.
@@ -218,7 +220,33 @@ pub struct Ui {
     /// Who gets the keyboard back from an overlay that was closed.
     returned: Option<NodeId>,
     overlay_bounds: Option<Rect>,
+    /// In seconds, if the host ever said.
+    now: Option<f64>,
+    /// How long the last frame took, or 0 without a clock.
+    frame: f64,
+    /// Who asked for a frame, and when.
+    waiting: Vec<(NodeId, f64)>,
+    fingers: bool,
+    bounce: bool,
+    outer_scroll: bool,
+    touch: Option<Touch>,
 }
+
+/// A finger on the screen that may scroll.
+struct Touch {
+    /// Where it was put down, until it scrolls something, and then that.
+    target: Option<NodeId>,
+    scrolls: bool,
+    last: Point,
+    /// Where it was lately, and when.
+    trail: Vec<(f64, Point)>,
+}
+
+/// A finger that moves less than this is pressing.
+const TOUCH_SLOP: f32 = 6.0;
+
+/// The speed of a finger is the one it had in this time before it left, in seconds.
+const TOUCH_TRAIL: f64 = 0.1;
 
 impl Ui {
     /// Build `view` in a window of `size`.
@@ -237,11 +265,19 @@ impl Ui {
             built: 0,
             focus: None,
             capture: None,
+            capture_yields: false,
             hovered: Vec::new(),
             overlays: Vec::new(),
             opened: Vec::new(),
             returned: None,
             overlay_bounds: None,
+            now: None,
+            frame: 0.0,
+            waiting: Vec::new(),
+            fingers: false,
+            bounce: true,
+            outer_scroll: false,
+            touch: None,
         };
         ui.root = ui.build(view, None, 0);
         ui.unplaced.extend(ui.root);
@@ -264,6 +300,61 @@ impl Ui {
         self.root
             .and_then(|r| self.node(r))
             .is_some_and(|n| n.needs_layout)
+    }
+
+    /// Say what time it is, in seconds from any moment, at the start of each frame and before its events.
+    ///
+    /// Without it nothing moves by itself: scrolls stop at once, and what would change little by little changes
+    /// at once.
+    pub fn tick(&mut self, now: f64) {
+        if !now.is_finite() {
+            return;
+        }
+        let Some(last) = self.now.replace(now) else {
+            self.frame = 1.0 / 60.0;
+            return;
+        };
+        if now <= last {
+            // Another pass of the same frame, or a clock that was set back.
+            for (_, asked) in &mut self.waiting {
+                *asked = asked.min(now);
+            }
+            return;
+        }
+        self.frame = (now - last).clamp(0.001, 0.1);
+        for (id, asked) in core::mem::take(&mut self.waiting) {
+            self.send(id, &Event::Frame(now - asked));
+        }
+    }
+
+    /// Whether something is moving, so that the host has to go on giving it frames.
+    pub fn wants_frame(&self) -> bool {
+        !self.waiting.is_empty()
+    }
+
+    fn request_frame(&mut self, id: NodeId) {
+        if let Some(now) = self.now
+            && !self.waiting.iter().any(|(other, _)| *other == id)
+        {
+            self.waiting.push((id, now));
+        }
+    }
+
+    /// Say whether there are fingers on the trackpad. What they hold past its end does not come back until they
+    /// leave.
+    pub fn set_fingers(&mut self, down: bool) {
+        self.fingers = down;
+    }
+
+    /// Whether scrolls give way past their ends. They do unless told otherwise.
+    pub fn set_bounce(&mut self, on: bool) {
+        self.bounce = on;
+    }
+
+    /// Say whether this interface is inside something of the host that scrolls. Then a gesture that starts at
+    /// the end of a scroll is left to it.
+    pub fn set_outer_scroll(&mut self, there: bool) {
+        self.outer_scroll = there;
     }
 
     pub fn size(&self) -> Size {
@@ -700,6 +791,7 @@ impl Ui {
     }
 
     fn paint(&mut self) {
+        let clock = self.now.is_some();
         let mut touched = core::mem::take(&mut self.touched);
         for id in self.queue.paint.take() {
             if let Some(node) = self.node_mut(id) {
@@ -717,14 +809,18 @@ impl Ui {
                 // Not on the window. It is painted when its parent places it.
                 continue;
             }
-            let mut redrawn = false;
+            let (mut redrawn, mut frame) = (false, false);
             if core::mem::take(&mut node.needs_paint)
                 && let Some(widget) = &node.widget
             {
-                let mut painter = Painter::default();
+                let mut painter = Painter {
+                    clock,
+                    ..Painter::default()
+                };
                 let size = node.size;
                 node.paint_reads
                     .observe(|| widget.paint(&mut painter, size));
+                frame = painter.frame;
                 if painter.commands != node.commands {
                     node.commands = painter.commands;
                     node.revision += 1;
@@ -735,6 +831,9 @@ impl Ui {
                     redrawn = true;
                 }
                 self.work.painted += 1;
+            }
+            if frame {
+                self.request_frame(id);
             }
             let Some(node) = self.node_mut(id) else {
                 continue;
@@ -1047,9 +1146,15 @@ impl Ui {
     /// over.
     pub fn event(&mut self, event: &Event) -> bool {
         match event {
-            Event::PointerDown { pointer, .. } => {
+            Event::PointerDown { pointer, button } => {
                 self.hover(Some(pointer.position));
                 let target = self.hit(pointer.position);
+                if pointer.kind == PointerKind::Touch
+                    && *button == Button::Primary
+                    && self.touch_down(target, pointer.position)
+                {
+                    return true;
+                }
                 if self.press_closes(target) {
                     return true;
                 }
@@ -1062,11 +1167,18 @@ impl Ui {
                 self.bubble(target, event)
             }
             Event::PointerMove(pointer) => {
+                if self.touch_move(pointer.position) {
+                    return true;
+                }
                 self.hover(Some(pointer.position));
                 let target = self.capture.or_else(|| self.hit(pointer.position));
                 self.bubble(target, event)
             }
             Event::PointerUp { pointer, .. } => {
+                if self.touch_up(true) {
+                    self.hover(Some(pointer.position));
+                    return true;
+                }
                 let captured = self.capture.take();
                 let target = captured.or_else(|| self.hit(pointer.position));
                 let used = self.bubble(target, event);
@@ -1074,14 +1186,23 @@ impl Ui {
                 used
             }
             Event::PointerLeave | Event::PointerCancel => {
+                self.touch_up(false);
                 let captured = self.capture.take();
                 let used = captured.is_some_and(|id| self.send(id, &Event::PointerCancel));
                 self.hover(None);
                 used
             }
-            Event::Wheel { position, .. } => {
+            Event::Wheel {
+                position,
+                delta,
+                source,
+            } => {
                 let target = self.hit(*position);
+                let (delta, source) = (*delta, *source);
                 self.bubble(target, event)
+                    || source != WheelSource::Wheel
+                        && !self.outer_scroll
+                        && self.bubble(target, &Event::Overscroll { delta, source })
             }
             Event::Key { key, modifiers } => {
                 let held = self.holding().first().copied();
@@ -1099,8 +1220,106 @@ impl Ui {
                     _ => false,
                 }
             }
-            Event::PointerEnter | Event::Focus(_) | Event::Dismiss | Event::Reveal(_) => false,
+            Event::PointerEnter
+            | Event::Focus(_)
+            | Event::Dismiss
+            | Event::Reveal(_)
+            | Event::Overscroll { .. }
+            | Event::Catch
+            | Event::Fling(_)
+            | Event::Frame(_) => false,
         }
+    }
+
+    /// Returns whether the finger stopped something, which is all it does then.
+    fn touch_down(&mut self, target: Option<NodeId>, at: Point) -> bool {
+        let caught = self.first_to_use(target, &Event::Catch);
+        self.touch = Some(Touch {
+            target: caught.or(target),
+            scrolls: caught.is_some(),
+            last: at,
+            trail: self.now.map(|now| (now, at)).into_iter().collect(),
+        });
+        caught.is_some()
+    }
+
+    /// Returns whether the finger is scrolling.
+    fn touch_move(&mut self, at: Point) -> bool {
+        let Some(mut touch) = self.touch.take() else {
+            return false;
+        };
+        let moved = at - touch.last;
+        if !(at.x.is_finite() && at.y.is_finite()) {
+            self.touch = Some(touch);
+            return false;
+        }
+        if let Some(now) = self.now {
+            touch.trail.retain(|(then, _)| now - then <= TOUCH_TRAIL);
+            touch.trail.push((now, at));
+        }
+        if !touch.scrolls {
+            // Something that follows the pointer, like the thumb of a scroll bar, keeps it.
+            let kept = self.capture.is_some() && !self.capture_yields;
+            let (across, along) = (moved.x.abs(), moved.y.abs());
+            if kept || across > TOUCH_SLOP && across > along {
+                return false;
+            }
+            if along <= TOUCH_SLOP {
+                self.touch = Some(touch);
+                return false;
+            }
+        }
+        let delta = Point::new(-moved.x, -moved.y);
+        let source = WheelSource::Touch;
+        let wheel = Event::Wheel {
+            position: at,
+            delta,
+            source,
+        };
+        let over = Event::Overscroll { delta, source };
+        if touch.scrolls {
+            if let Some(id) = touch.target
+                && !self.send(id, &wheel)
+            {
+                self.send(id, &over);
+            }
+        } else {
+            let mut found = self.first_to_use(touch.target, &wheel);
+            if found.is_none() && !self.outer_scroll {
+                found = self.first_to_use(touch.target, &over);
+            }
+            if found.is_none() {
+                return false;
+            }
+            (touch.target, touch.scrolls) = (found, true);
+            if let Some(pressed) = self.capture.take() {
+                self.send(pressed, &Event::PointerCancel);
+            }
+        }
+        touch.last = at;
+        self.touch = Some(touch);
+        true
+    }
+
+    /// The finger left, or was taken away. Returns whether it was scrolling.
+    fn touch_up(&mut self, flings: bool) -> bool {
+        let Some(touch) = self.touch.take().filter(|t| t.scrolls) else {
+            return false;
+        };
+        let now = self.now.unwrap_or_default();
+        let lately = |(then, _): &&(f64, Point)| now - then <= TOUCH_TRAIL;
+        let first = touch.trail.iter().find(lately);
+        let speed = match (first, touch.trail.last()) {
+            (Some((from, start)), Some((to, end))) if flings && to - from > 0.001 => {
+                let time = (to - from) as f32;
+                Point::new((start.x - end.x) / time, (start.y - end.y) / time)
+            }
+            _ => Point::ZERO,
+        };
+        if let Some(id) = touch.target {
+            self.send(id, &Event::Fling(speed));
+        }
+        true
     }
 
     /// Close the menus that a press on `target` is outside of. Returns whether that is all it does.
@@ -1155,14 +1374,15 @@ impl Ui {
     }
 
     fn bubble(&mut self, target: Option<NodeId>, event: &Event) -> bool {
+        self.first_to_use(target, event).is_some()
+    }
+
+    fn first_to_use(&mut self, target: Option<NodeId>, event: &Event) -> Option<NodeId> {
         // Listed first: a handler may change the tree.
         let path = target.into_iter().chain(self.ancestors(target));
-        for id in path.collect::<Vec<_>>() {
-            if self.is_enabled(id) && self.send(id, event) {
-                return true;
-            }
-        }
-        false
+        let path: Vec<NodeId> = path.collect();
+        path.into_iter()
+            .find(|id| self.is_enabled(*id) && self.send(*id, event))
     }
 
     /// Give an event to one element, with positions in its own coordinates.
@@ -1186,13 +1406,18 @@ impl Ui {
             size,
             layout: false,
             paint: false,
-            capture: false,
+            capture: None,
+            frame: false,
+            frame_time: self.frame,
+            fingers: self.fingers,
+            bounce: self.bounce,
         };
         let used = untracked(|| widget.event(&mut cx, &event));
         let EventCx {
             layout,
             paint,
             capture,
+            frame,
             ..
         } = cx;
         if let Some(node) = self.node_mut(id) {
@@ -1204,8 +1429,11 @@ impl Ui {
         if paint {
             self.request_paint(id);
         }
-        if capture {
-            self.capture = Some(id);
+        if let Some(yields) = capture {
+            (self.capture, self.capture_yields) = (Some(id), yields);
+        }
+        if frame {
+            self.request_frame(id);
         }
         used
     }
@@ -1335,7 +1563,12 @@ pub struct EventCx {
     size: Size,
     layout: bool,
     paint: bool,
-    capture: bool,
+    /// Whether it lets go of the pointer for a scroll.
+    capture: Option<bool>,
+    frame: bool,
+    frame_time: f64,
+    fingers: bool,
+    bounce: bool,
 }
 
 impl EventCx {
@@ -1356,6 +1589,33 @@ impl EventCx {
 
     /// Get the pointer's events until it is released, wherever it goes.
     pub fn capture_pointer(&mut self) {
-        self.capture = true;
+        self.capture = Some(false);
+    }
+
+    /// Like [`Self::capture_pointer`], but a finger that moves away scrolls what the element is in, and the
+    /// element gets [`Event::PointerCancel`].
+    pub fn capture_press(&mut self) {
+        self.capture = Some(true);
+    }
+
+    /// Get an [`Event::Frame`] before the next frame, for something that is on its way. Without a clock it does
+    /// not come; see [`Self::frame_time`].
+    pub fn request_frame(&mut self) {
+        self.frame = true;
+    }
+
+    /// How long the last frame took in seconds, or 0 if the host does not call [`Ui::tick`].
+    pub fn frame_time(&self) -> f64 {
+        self.frame_time
+    }
+
+    /// Whether there are fingers on the trackpad.
+    pub fn has_fingers(&self) -> bool {
+        self.fingers
+    }
+
+    /// Whether what scrolls may give way past its ends.
+    pub fn bounces(&self) -> bool {
+        self.bounce && self.frame_time > 0.0
     }
 }

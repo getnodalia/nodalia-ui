@@ -115,9 +115,11 @@ const BAR: ScrollBarStyle = ScrollBarStyle {
     margin: 2.0,
     track: Color::TRANSPARENT,
     thumb: Color::rgb(0xc9, 0xcd, 0xd6),
+    near: Color::rgb(0xb4, 0xb9, 0xc4),
     active: Color::rgb(0x9a, 0xa1, 0xae),
     radius: 4.0,
     shortest: 28.0,
+    time: 0.1,
 };
 
 /// What is on top of the rest: an island with an edge.

@@ -45,10 +45,12 @@ use egui::epaint::text::{LayoutJob, TextWrapping};
 use egui::epaint::{PathStroke, TextShape};
 use egui::{
     Color32, Context, CursorIcon, EventFilter, FocusDirection, FontFamily, FontId, Galley, LayerId,
-    Order, Sense, Shape, Ui, accesskit,
+    MouseWheelSource, Order, Sense, Shape, Ui, UiKind, accesskit,
 };
 use nodalia_ui_core::access::Role;
-use nodalia_ui_core::event::{Button, Cursor, Event, Key, Modifiers, Pointer, PointerKind};
+use nodalia_ui_core::event::{
+    Button, Cursor, Event, Key, Modifiers, Pointer, PointerKind, WheelSource,
+};
 use nodalia_ui_core::geometry::{Point, Rect, Size};
 use nodalia_ui_core::scene::{Color, Command, Family, Stroke, TextMeasurer, TextStyle, Wrap};
 use nodalia_ui_core::tree::{self, NodeId, Work};
@@ -184,6 +186,14 @@ impl Host {
         // Not while events are handled: egui is running a pass already.
         self.wake.replace(None);
 
+        let fingers = ui.input(|i| i.scroll_source()) == Some(MouseWheelSource::Trackpad);
+        self.ui.set_fingers(fingers);
+        self.ui
+            .set_bounce(ui.style().spacing.scroll.kinetic.rubber_band);
+        let outer = |s: &egui::UiStack| s.kind() == Some(UiKind::ScrollArea);
+        self.ui.set_outer_scroll(ui.stack().iter().any(outer));
+        self.ui.tick(ui.input(|i| i.time));
+
         // Before egui decides who has the keyboard, so that Tab can go on past the last element.
         let leaving = ui.memory(|m| m.has_focus(id)) && self.keys(ui);
         let response = ui.interact(rect, id, Sense::click_and_drag());
@@ -223,7 +233,7 @@ impl Host {
             ui.memory_mut(|m| m.request_focus(id));
         }
         let waiting = self.ui.is_held() && self.held_passes < 3;
-        if self.ui.needs_update() || waiting {
+        if self.ui.needs_update() || self.ui.wants_frame() || waiting {
             ctx.request_repaint();
         }
         if self.pointer_inside {
@@ -411,6 +421,11 @@ impl Host {
             let event = Event::Wheel {
                 position: Self::point(ui, response.rect, pos),
                 delta: Point::new(-scroll.x, -scroll.y),
+                source: match ui.input(|i| i.scroll_source()) {
+                    Some(MouseWheelSource::Trackpad) => WheelSource::Trackpad,
+                    Some(MouseWheelSource::Momentum) => WheelSource::Momentum,
+                    _ => WheelSource::Wheel,
+                },
             };
             if self.ui.event(&event) {
                 // Or the panel around would scroll as well.

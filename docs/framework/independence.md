@@ -29,14 +29,14 @@ always a line of ours: many are ports of other people's patches (`PATCHES.md`, `
 | `egui_kittest` | 8,181 | 8,131 | 50 | derived |
 | `egui_system_font_provider` | 376 | 376 | 0 | derived |
 | `emath` | 5,056 | 5,056 | 0 | derived |
-| `epaint` | 23,335 | 18,768 | 4,567 | derived |
+| `epaint` | 23,457 | 18,741 | 4,716 | derived |
 | `epaint_default_fonts` | 114 | 114 | 0 | derived |
-| `nodalia-ui-core` | 4,891 | 0 | 4,891 | **own** |
-| `nodalia-ui-egui` | 1,713 | 0 | 1,713 | **own** |
+| `nodalia-ui-core` | 6,055 | 0 | 6,055 | **own** |
+| `nodalia-ui-egui` | 1,928 | 0 | 1,928 | **own** |
 | `winit` | 82,059 | 59,931 | 22,128 | derived |
-| All | 257,251 | 195,192 | 62,059 | 6,604 own |
+| All | 258,752 | 195,165 | 63,587 | 7,983 own |
 
-75.9 % of the lines are as upstream wrote them; 2.6 % are in parts of our own.
+75.4 % of the lines are as upstream wrote them; 3.1 % are in parts of our own.
 <!-- /table -->
 
 ## By module

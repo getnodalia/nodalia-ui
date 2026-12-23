@@ -10,6 +10,20 @@ pub enum PointerKind {
     Pen,
 }
 
+/// What moves a scroll. A mouse wheel stops at the end; the others give way a little and come back.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WheelSource {
+    /// A mouse wheel, or something that does not say what it is.
+    #[default]
+    Wheel,
+    /// Fingers that are on a trackpad.
+    Trackpad,
+    /// The system, after the fingers left the trackpad.
+    Momentum,
+    /// A finger on the screen, once it has moved enough not to be a press.
+    Touch,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Button {
     #[default]
@@ -100,13 +114,27 @@ pub enum Event {
     PointerEnter,
     /// The pointer left the element, or the window.
     PointerLeave,
-    /// The host took the pointer away: a press must end without a click.
+    /// The host took the pointer away, or it began to scroll: a press must end without a click.
     PointerCancel,
     /// Positive `y` moves the content up.
     Wheel {
         position: Point,
         delta: Point,
+        source: WheelSource,
     },
+    /// Nothing under the pointer could use a wheel event that is not from a mouse: what it is over may give way.
+    /// Only elements get it.
+    Overscroll {
+        delta: Point,
+        source: WheelSource,
+    },
+    /// A finger was put on the screen: what was still moving stops, and then the finger presses nothing. Only
+    /// elements get it.
+    Catch,
+    /// The finger that was scrolling the element left at this speed, in pixels per second. Only elements get it.
+    Fling(Point),
+    /// The frame that the element asked for, and the seconds since it did. Only elements get it.
+    Frame(f64),
     Key {
         key: Key,
         modifiers: Modifiers,

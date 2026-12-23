@@ -47,6 +47,7 @@ extern crate alloc;
 pub mod access;
 pub mod event;
 pub mod geometry;
+mod motion;
 pub mod overlay;
 pub mod reactive;
 pub mod region;

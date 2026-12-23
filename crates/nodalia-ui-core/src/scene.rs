@@ -25,6 +25,34 @@ impl Color {
     pub const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Self {
         Self { r, g, b, a }
     }
+
+    /// From this colour at 0 to `other` at 1.
+    pub fn mix(self, other: Self, share: f32) -> Self {
+        let share = if share.is_nan() {
+            0.0
+        } else {
+            share.clamp(0.0, 1.0)
+        };
+        let (from, to) = (
+            f32::from(self.a) * (1.0 - share),
+            f32::from(other.a) * share,
+        );
+        let a = from + to;
+        // Something transparent has no say in the colour.
+        let part = |x: u8, y: u8| {
+            if a > 0.0 {
+                ((f32::from(x) * from + f32::from(y) * to) / a).round() as u8
+            } else {
+                x
+            }
+        };
+        Self::rgba(
+            part(self.r, other.r),
+            part(self.g, other.g),
+            part(self.b, other.b),
+            a.round() as u8,
+        )
+    }
 }
 
 /// How a line is drawn.
@@ -142,9 +170,20 @@ impl Command {
 #[derive(Default)]
 pub struct Painter {
     pub(crate) commands: Vec<Command>,
+    /// Whether the host says what time it is.
+    pub(crate) clock: bool,
+    pub(crate) frame: bool,
 }
 
 impl Painter {
+    /// Give the element an [`Event::Frame`](crate::event::Event::Frame) before the next frame, for something
+    /// that is on its way. Returns whether it will come: without a clock it does not, and what is painted now
+    /// has to be the end of the way.
+    pub fn request_frame(&mut self) -> bool {
+        self.frame = self.clock;
+        self.clock
+    }
+
     pub fn push(&mut self, command: Command) {
         self.commands.push(command);
     }

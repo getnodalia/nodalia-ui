@@ -7,11 +7,12 @@
 //! behave, and a function given to them draws every state, so a theme never repeats the behaviour.
 
 use alloc::rc::Rc;
-use core::cell::RefCell;
+use core::cell::{Cell, RefCell};
 
 use crate::access::{Role, Semantics};
-use crate::event::{Button, Cursor, Event, Key};
+use crate::event::{Button, Cursor, Event, Key, WheelSource};
 use crate::geometry::{Constraints, Point, Rect, Size};
+use crate::motion::{self, Fade, Give, Moving};
 use crate::overlay::{Overlay, OverlayKind, Placement};
 use crate::reactive::{Memo, Signal, Tracker};
 use crate::scene::{Color, Command, Painter, Stroke, TextStyle};
@@ -445,6 +446,23 @@ pub struct Scroll {
     /// The size of what is scrolled, and of the part in view.
     pub content: Signal<f64>,
     pub view: Signal<f64>,
+    /// How far past its end it is held or on its way back, and negative before its start. The offset stays
+    /// inside the limits meanwhile.
+    pub stretch: Signal<f64>,
+    /// Whether the pointer is over what is scrolled.
+    pub hovered: Signal<bool>,
+    drive: Rc<Cell<Drive>>,
+}
+
+/// What moves a [`Scroll`] when nobody does.
+#[derive(Clone, Copy, Default)]
+struct Drive {
+    speed: f64,
+    /// A finger on the screen has it.
+    held: bool,
+    /// The momentum of the system took it to an end, and the rest of it does not count.
+    bounced: bool,
+    give: Option<Give>,
 }
 
 impl Default for Scroll {
@@ -459,6 +477,9 @@ impl From<Signal<f64>> for Scroll {
             offset,
             content: Signal::new(0.0),
             view: Signal::new(0.0),
+            stretch: Signal::new(0.0),
+            hovered: Signal::new(false),
+            drive: Rc::default(),
         }
     }
 }
@@ -478,8 +499,20 @@ impl Scroll {
         }
     }
 
-    /// Go to `offset` or as near as it can. Returns whether it moved.
+    /// Where its content is, past the ends too.
+    fn shown(&self) -> f64 {
+        let stretch = self.stretch.get();
+        self.at() + if stretch.is_finite() { stretch } else { 0.0 }
+    }
+
+    /// Go to `offset` or as near as it can, and stay there. Returns whether it moved.
     pub fn scroll_to(&self, offset: f64) -> bool {
+        self.drive.take();
+        self.stretch.set(0.0);
+        self.go(offset)
+    }
+
+    fn go(&self, offset: f64) -> bool {
         let before = self.offset.get();
         let to = if offset.is_nan() { before } else { offset };
         if to.is_nan() {
@@ -504,11 +537,129 @@ impl Scroll {
         }
     }
 
-    /// The wheel and the keys. `line` is what an arrow moves.
-    fn event(&self, event: &Event, line: f64) -> bool {
+    /// Fingers, on the screen or on a trackpad, and the momentum they leave.
+    fn pull(&self, cx: &mut EventCx, delta: f64, source: WheelSource, over: bool) -> bool {
+        let mut drive = self.drive.get();
+        let momentum = source == WheelSource::Momentum;
+        if momentum && drive.bounced {
+            return true;
+        }
+        if delta == 0.0 || !delta.is_finite() {
+            return false;
+        }
+        let (at, end, view) = (self.at(), self.end(), self.view.get());
+        let give = if source == WheelSource::Touch {
+            motion::FINGER
+        } else {
+            motion::TRACKPAD
+        };
+        let stretch = self.stretch.get();
+        let moves = stretch != 0.0 || (at + delta).clamp(0.0, end) != at;
+        // Where all is in view there is nothing to give way.
+        if !(moves || over && cx.bounces() && end > 0.0) {
+            return false;
+        }
+        drive = Drive {
+            held: source == WheelSource::Touch,
+            give: Some(give),
+            ..Drive::default()
+        };
+        let back = stretch * delta < 0.0;
+        let mut rest = delta;
+        if stretch == 0.0 || back && stretch.abs() <= delta.abs() {
+            let to = at + stretch + delta;
+            let there = to.clamp(0.0, end);
+            self.go(there);
+            self.stretch.set(0.0);
+            rest = to - there;
+        } else if back {
+            self.stretch.set(stretch + delta);
+            rest = 0.0;
+        }
+        if rest != 0.0 && cx.bounces() {
+            if momentum {
+                let speed = delta / cx.frame_time();
+                drive.speed = give.bounce(self.stretch.get(), speed, view);
+                drive.bounced = true;
+            } else {
+                self.stretch
+                    .set(give.pull(self.stretch.get(), rest, view).0);
+            }
+        }
+        self.drive.set(drive);
+        if drive.speed != 0.0 || self.stretch.get() != 0.0 {
+            cx.request_frame();
+        }
+        true
+    }
+
+    /// Let `time` pass.
+    fn step(&self, cx: &mut EventCx, time: f64) {
+        let mut drive = self.drive.get();
+        let mut moving = Moving {
+            at: self.at(),
+            stretch: self.stretch.get(),
+            speed: drive.speed,
+        };
+        if drive.held || moving.is_still() {
+            return;
+        }
+        if !(cx.has_fingers() && moving.stretch != 0.0) {
+            let give = drive.give.filter(|_| cx.bounces());
+            moving.step(time, self.end(), self.view.get(), give);
+            self.go(moving.at);
+            self.stretch.set(moving.stretch);
+            drive.speed = moving.speed;
+            self.drive.set(drive);
+        }
+        if !moving.is_still() {
+            cx.request_frame();
+        }
+    }
+
+    /// The wheel, the fingers and the keys. `line` is what an arrow moves.
+    fn event(&self, cx: &mut EventCx, event: &Event, line: f64) -> bool {
         let (at, page) = (self.at(), self.view.get());
         match event {
-            Event::Wheel { delta, .. } => self.scroll_to(at + f64::from(delta.y)),
+            Event::Wheel { delta, source, .. } => match source {
+                // Its end is only the end for a wheel, and what is beyond may scroll.
+                WheelSource::Wheel => self.scroll_to(at + f64::from(delta.y)),
+                source => self.pull(cx, f64::from(delta.y), *source, false),
+            },
+            Event::Overscroll { delta, source } => self.pull(cx, f64::from(delta.y), *source, true),
+            Event::Catch => {
+                let mut drive = self.drive.get();
+                let moving = drive.speed != 0.0 || self.stretch.get() != 0.0;
+                if moving {
+                    (drive.speed, drive.held) = (0.0, true);
+                    self.drive.set(drive);
+                }
+                moving
+            }
+            Event::Fling(speed) => {
+                let mut drive = self.drive.get();
+                drive.held = false;
+                // From past an end it only comes back.
+                if self.stretch.get() == 0.0 && speed.y.is_finite() && cx.frame_time() > 0.0 {
+                    drive.speed = f64::from(speed.y);
+                }
+                self.drive.set(drive);
+                cx.request_frame();
+                true
+            }
+            Event::Frame(time) => {
+                self.step(cx, *time);
+                true
+            }
+            // Those outside are told as well.
+            Event::PointerEnter => {
+                self.hovered.set(true);
+                false
+            }
+            Event::PointerLeave => {
+                self.hovered.set(false);
+                false
+            }
             Event::Reveal(place) => self.reveal(place.min.y, place.max.y),
             Event::Key { key, .. } => match key {
                 Key::Up => self.scroll_to(at - line),
@@ -569,7 +720,7 @@ impl Widget for List {
         self.scroll.view.set(f64::from(limit));
         self.scroll.content.set(self.content());
         // Fewer rows than before may leave the list scrolled past its end.
-        let offset = self.scroll.at();
+        let (offset, shown) = (self.scroll.at(), self.scroll.shown());
         let first = ((offset / pitch) as usize).saturating_sub(OVERSCAN);
         let last = (((offset + f64::from(limit)) / pitch).ceil() as usize)
             .saturating_add(OVERSCAN)
@@ -581,16 +732,16 @@ impl Widget for List {
         for (child, key) in keys.iter().enumerate() {
             cx.layout_child(child, row);
             // In f64 until the last step: in f32, row a million would be some pixels off.
-            let y = (*key as f64 * pitch - offset) as f32;
+            let y = (*key as f64 * pitch - shown) as f32;
             cx.place_child(child, Point::new(0.0, y));
         }
         Size::new(width, limit)
     }
 
-    fn event(&mut self, _cx: &mut EventCx, event: &Event) -> bool {
+    fn event(&mut self, cx: &mut EventCx, event: &Event) -> bool {
         // The count may be another since the last layout.
         self.scroll.content.set(self.content());
-        self.scroll.event(event, self.pitch())
+        self.scroll.event(cx, event, self.pitch())
     }
 
     fn semantics(&self) -> Option<Semantics> {
@@ -666,12 +817,12 @@ impl Widget for ScrollArea {
         let size = constraints.constrain(content);
         self.scroll.view.set(f64::from(size.height));
         self.scroll.content.set(f64::from(content.height));
-        cx.place_child(0, Point::new(0.0, -self.scroll.at() as f32));
+        cx.place_child(0, Point::new(0.0, -self.scroll.shown() as f32));
         size
     }
 
-    fn event(&mut self, _cx: &mut EventCx, event: &Event) -> bool {
-        self.scroll.event(event, LINE)
+    fn event(&mut self, cx: &mut EventCx, event: &Event) -> bool {
+        self.scroll.event(cx, event, LINE)
     }
 
     fn clips(&self) -> bool {
@@ -698,12 +849,17 @@ pub struct ScrollBarStyle {
     /// Between the bar and the edge it is at, in addition to its width.
     pub margin: f32,
     pub track: Color,
+    /// The rest of the time.
     pub thumb: Color,
+    /// While the pointer is over what it scrolls.
+    pub near: Color,
     /// While the pointer is over it or drags it.
     pub active: Color,
     pub radius: f32,
     /// However long the content is, the thumb is no shorter than this.
     pub shortest: f32,
+    /// How long its width and its colour take to change, in seconds.
+    pub time: f32,
 }
 
 struct ScrollBar {
@@ -712,6 +868,9 @@ struct ScrollBar {
     /// While it is dragged, how far from the start of the thumb it was taken.
     grabbed: Option<f32>,
     active: Signal<bool>,
+    /// On their way to what `active` and the hovered of the scroll say.
+    open: Fade,
+    near: Fade,
 }
 
 impl ScrollBar {
@@ -743,11 +902,16 @@ impl Widget for ScrollBar {
     fn paint(&self, painter: &mut Painter, size: Size) {
         if let Some((start, length)) = self.thumb(size.height) {
             let style = self.style.get();
-            let (width, color) = if self.active.get() {
-                (style.width, style.active)
-            } else {
-                (style.resting, style.thumb)
-            };
+            let (active, hovered) = (self.active.get(), self.scroll.hovered.get());
+            let (mut open, mut near) = (self.open, self.near);
+            let there = open.is_at(active) && near.is_at(hovered);
+            if !there && !painter.request_frame() {
+                open.finish(active);
+                near.finish(hovered);
+            }
+            let (open, near) = (open.shown(), near.shown());
+            let width = style.resting + (style.width - style.resting) * open;
+            let color = style.thumb.mix(style.near, near).mix(style.active, open);
             let right = size.width - style.margin;
             let left = right - width;
             let track = Rect::new(left, 0.0, right, size.height);
@@ -758,6 +922,13 @@ impl Widget for ScrollBar {
     }
 
     fn event(&mut self, cx: &mut EventCx, event: &Event) -> bool {
+        if let Event::Frame(time) = event {
+            let (time, whole) = (*time as f32, self.style.get().time);
+            self.open.step(self.active.get(), time, whole);
+            self.near.step(self.scroll.hovered.get(), time, whole);
+            cx.request_paint();
+            return true;
+        }
         let height = cx.size().height;
         let Some((start, length)) = self.thumb(height) else {
             self.grabbed = None;
@@ -815,6 +986,8 @@ pub fn scroll_bar<M>(scroll: Scroll, style: impl IntoProp<ScrollBarStyle, M>) ->
         style: style.into_prop(),
         grabbed: None,
         active: Signal::new(false),
+        open: Fade::default(),
+        near: Fade::default(),
     };
     View::new(widget, Vec::new())
 }
@@ -1035,7 +1208,7 @@ impl Widget for Pressable {
             } => {
                 self.armed = true;
                 self.state.pressed.set(true);
-                cx.capture_pointer();
+                cx.capture_press();
                 true
             }
             Event::PointerMove(pointer) if self.armed => {

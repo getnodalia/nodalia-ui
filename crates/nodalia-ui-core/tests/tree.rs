@@ -4,7 +4,9 @@ use core::cell::RefCell;
 use std::rc::Rc;
 
 use nodalia_ui_core::access::Role;
-use nodalia_ui_core::event::{Button, Cursor, Event, Key, Modifiers, Pointer};
+use nodalia_ui_core::event::{
+    Button, Cursor, Event, Key, Modifiers, Pointer, PointerKind, WheelSource,
+};
 use nodalia_ui_core::geometry::{Point, Rect, Size};
 use nodalia_ui_core::overlay::{OverlayKind, Placement};
 use nodalia_ui_core::reactive::Signal;
@@ -294,6 +296,7 @@ fn a_list_scrolls_with_the_wheel_and_the_keyboard_and_stops_at_its_ends() {
         ui.event(&Event::Wheel {
             position: Point::new(5.0, 5.0),
             delta: Point::new(0.0, y),
+            source: WheelSource::Wheel,
         })
     };
     assert!(
@@ -494,9 +497,11 @@ const BAR: ScrollBarStyle = ScrollBarStyle {
     margin: 0.0,
     track: Color::TRANSPARENT,
     thumb: Color::BLACK,
+    near: Color::BLACK,
     active: Color::WHITE,
     radius: 3.0,
     shortest: 12.0,
+    time: 0.1,
 };
 
 #[test]
@@ -1031,12 +1036,14 @@ fn partial_frames_are_the_same_as_whole_ones() {
                 ],
             )
         };
+        let mut now = 0.0;
         let mut ui = ui(build());
+        ui.tick(now);
         let mut screen = Screen::new();
         for step in 0..60 {
             for _ in 0..=random.below(2) {
                 let n = random.below(1000);
-                match random.below(13) {
+                match random.below(15) {
                     0 => words[n as usize % 6].set("x".repeat(n as usize % 9)),
                     1 => words[n as usize % 6].set("two\nlines".to_owned()),
                     2 => color.set(Color::rgb(n as u8, 0, 0)),
@@ -1053,6 +1060,18 @@ fn partial_frames_are_the_same_as_whole_ones() {
                             (n % 240) as f32,
                             (n % 160) as f32,
                         )));
+                    }
+                    12 => {
+                        let sources = [WheelSource::Trackpad, WheelSource::Momentum];
+                        ui.event(&Event::Wheel {
+                            position: Point::new((n % 240) as f32, 20.0),
+                            delta: Point::new(0.0, n as f32 - 500.0),
+                            source: sources[n as usize % 2],
+                        });
+                    }
+                    13 => {
+                        now += n as f64 / 5_000.0;
+                        ui.tick(now);
                     }
                     _ => click(&mut ui, (n % 60) as f32, (n % 160) as f32),
                 }
@@ -1082,4 +1101,206 @@ fn partial_frames_are_the_same_as_whole_ones() {
             assert_eq!(shape(&ui), shape(&fresh), "seed {seed}, step {step}");
         }
     }
+}
+
+const FRAME: f64 = 1.0 / 60.0;
+
+/// The first row of a list, and where it is.
+fn first_row(ui: &Ui) -> (String, f32) {
+    let nodes = ui.semantics();
+    let row = nodes.iter().find(|n| n.semantics.role == Role::Label);
+    let row = row.expect("a row in view");
+    (
+        row.semantics.label.clone().unwrap_or_default(),
+        row.bounds.min.y,
+    )
+}
+
+/// Frames until nothing moves.
+fn settle(ui: &mut Ui, now: &mut f64) -> usize {
+    ui.update();
+    for n in 0..600 {
+        if !ui.wants_frame() {
+            return n;
+        }
+        *now += FRAME;
+        ui.tick(*now);
+        ui.update();
+    }
+    panic!("it never stops");
+}
+
+fn wheel(ui: &mut Ui, y: f32, source: WheelSource) -> bool {
+    ui.event(&Event::Wheel {
+        position: Point::new(5.0, 50.0),
+        delta: Point::new(0.0, y),
+        source,
+    })
+}
+
+#[test]
+fn a_trackpad_stretches_the_end_of_a_list_and_a_wheel_does_not() {
+    let bar = Scroll::default();
+    let mut ui = ui(list(100_usize, 20.0, bar.clone(), |i| text(i.to_string())));
+    let mut now = 1.0;
+    ui.tick(now);
+    ui.update();
+    assert!(!wheel(&mut ui, -50.0, WheelSource::Wheel));
+    ui.set_outer_scroll(true);
+    assert!(
+        !wheel(&mut ui, -50.0, WheelSource::Trackpad),
+        "what is around may scroll"
+    );
+    ui.set_outer_scroll(false);
+
+    ui.set_fingers(true);
+    assert!(wheel(&mut ui, -50.0, WheelSource::Trackpad));
+    ui.update();
+    let (row, y) = first_row(&ui);
+    assert!(row == "0" && y > 3.0 && y < 0.07 * H as f32, "{row} at {y}");
+    assert_eq!(bar.offset.get(), 0.0, "the offset stays inside its limits");
+    for _ in 0..30 {
+        now += FRAME;
+        ui.tick(now);
+        ui.update();
+    }
+    assert_eq!(first_row(&ui).1, y, "the fingers hold it");
+    ui.set_fingers(false);
+    let frames = settle(&mut ui, &mut now);
+    assert!((5..60).contains(&frames), "{frames}");
+    assert_eq!((first_row(&ui).1, bar.stretch.get()), (0.0, 0.0));
+
+    ui.set_bounce(false);
+    assert!(!wheel(&mut ui, -50.0, WheelSource::Trackpad));
+}
+
+#[test]
+fn momentum_bounces_once_and_the_rest_of_it_does_nothing() {
+    let bar = Scroll::default();
+    let mut ui = ui(list(100_usize, 20.0, bar.clone(), |i| text(i.to_string())));
+    let mut now = 1.0;
+    ui.tick(now);
+    ui.update();
+    bar.scroll_to(30.0);
+    let mut most = 0.0_f64;
+    for _ in 0..90 {
+        now += FRAME;
+        ui.tick(now);
+        assert!(wheel(&mut ui, -40.0, WheelSource::Momentum));
+        ui.update();
+        most = most.max(-bar.stretch.get());
+    }
+    assert!(most > 3.0 && most <= 0.07 * H as f64, "{most}");
+    assert!(!ui.wants_frame() && bar.stretch.get() == 0.0);
+    assert!(wheel(&mut ui, 25.0, WheelSource::Trackpad));
+    assert_eq!(bar.offset.get(), 25.0);
+}
+
+#[test]
+fn a_finger_drags_flings_and_catches_a_list_and_presses_nothing_meanwhile() {
+    let bar = Scroll::default();
+    let presses = Signal::new(0);
+    let rows = {
+        let presses = presses.clone();
+        move |i: usize| {
+            let presses = presses.clone();
+            let look = move |_| text(i.to_string());
+            button(i.to_string(), move || presses.set(presses.get() + 1), look)
+        }
+    };
+    let mut ui = ui(list(500_usize, 20.0, bar.clone(), rows));
+    let mut now = 1.0;
+    ui.tick(now);
+    ui.update();
+    let finger = |y| Pointer {
+        kind: PointerKind::Touch,
+        ..Pointer::mouse(5.0, y)
+    };
+    let button = Button::Primary;
+    let down = |ui: &mut Ui, y| {
+        ui.event(&Event::PointerDown {
+            pointer: finger(y),
+            button,
+        })
+    };
+    let up = |ui: &mut Ui, y| {
+        ui.event(&Event::PointerUp {
+            pointer: finger(y),
+            button,
+        })
+    };
+    // A finger is never quite still.
+    down(&mut ui, 110.0);
+    ui.event(&Event::PointerMove(finger(107.0)));
+    up(&mut ui, 107.0);
+    assert_eq!((presses.get(), bar.offset.get()), (1, 0.0));
+
+    let swipe = |ui: &mut Ui, now: &mut f64| {
+        down(ui, 150.0);
+        for n in 1..=10 {
+            *now += FRAME;
+            ui.tick(*now);
+            ui.event(&Event::PointerMove(finger(150.0 - 10.0 * n as f32)));
+            ui.update();
+        }
+        up(ui, 50.0);
+    };
+    swipe(&mut ui, &mut now);
+    assert_eq!((presses.get(), bar.offset.get()), (1, 100.0));
+    settle(&mut ui, &mut now);
+    // It left at 600 pixels per second and coasts for half a second's worth of that.
+    let end = bar.offset.get();
+    assert!((end - 400.0).abs() < 2.0, "{end}");
+
+    swipe(&mut ui, &mut now);
+    for _ in 0..5 {
+        now += FRAME;
+        ui.tick(now);
+        ui.update();
+    }
+    let caught = bar.offset.get();
+    assert!(down(&mut ui, 80.0) && caught > end + 100.0);
+    settle(&mut ui, &mut now);
+    up(&mut ui, 80.0);
+    settle(&mut ui, &mut now);
+    assert_eq!(
+        (presses.get(), bar.offset.get()),
+        (1, caught),
+        "the finger that stops it does not press"
+    );
+}
+
+#[test]
+fn a_scroll_bar_opens_little_by_little_and_then_costs_nothing() {
+    let bar = Scroll::default();
+    let style = ScrollBarStyle {
+        resting: 2.0,
+        ..BAR
+    };
+    let rows = list(100_usize, 10.0, bar.clone(), |i| text(format!("{i}")));
+    let mut ui = ui(stack(Align::End, [rows, scroll_bar(bar, style)]));
+    let mut now = 1.0;
+    ui.tick(now);
+    ui.update();
+    let width = |ui: &Ui| {
+        let mut found = 0.0;
+        ui.replay_all(|p| {
+            if let [_, Command::Rect { rect, .. }] = p.commands {
+                found = rect.width();
+            }
+        });
+        found
+    };
+    ui.event(&Event::PointerMove(Pointer::mouse(W as f32 - 1.0, 5.0)));
+    ui.update();
+    assert_eq!(width(&ui), 2.0);
+    now += 0.05;
+    ui.tick(now);
+    ui.update();
+    let half = width(&ui);
+    assert!(half > 3.0 && half < 6.0, "{half}");
+    assert_eq!(ui.work().painted, 1);
+    settle(&mut ui, &mut now);
+    assert_eq!(width(&ui), 6.0);
+    assert!(!ui.needs_update() && !ui.wants_frame());
 }
