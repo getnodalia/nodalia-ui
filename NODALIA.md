@@ -48,6 +48,11 @@ The barrel buttons press the secondary or middle button everywhere; `Pen::barrel
 and X11, where the driver decides what they do. iOS and Android report pens as touches, whose force
 `PointerPathPoint::pressure` returns.
 
+## The own core
+
+`crates/nodalia-ui-core` and `crates/nodalia-ui-egui` are the start of a framework that does not depend on
+egui. No app uses them yet: see `docs/framework/capabilities.md` for what they can do.
+
 ## Versions
 
 `VERSION` is Nodalia UI's own version, separate from the crates' (they stay on upstream's, `0.37.0`, so

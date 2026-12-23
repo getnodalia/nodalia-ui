@@ -1,0 +1,55 @@
+//! What an element is for someone who cannot see it.
+
+use crate::geometry::Rect;
+use crate::tree::NodeId;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    Group,
+    Label,
+    Button,
+    CheckBox,
+    List,
+    ListItem,
+    Canvas,
+}
+
+/// The role, name and state of an element.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Semantics {
+    pub role: Role,
+    pub label: Option<String>,
+    pub value: Option<String>,
+    pub checked: Option<bool>,
+    /// Position and count in a set, of which only a part may be in the tree.
+    pub position: Option<(usize, usize)>,
+}
+
+impl Semantics {
+    pub fn new(role: Role) -> Self {
+        Self {
+            role,
+            label: None,
+            value: None,
+            checked: None,
+            position: None,
+        }
+    }
+
+    pub fn label(mut self, label: impl Into<String>) -> Self {
+        self.label = Some(label.into());
+        self
+    }
+}
+
+/// An element in the accessibility tree. The nodes come in reading order, parents first.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SemanticNode {
+    pub id: NodeId,
+    /// The closest ancestor that is in this tree too.
+    pub parent: Option<NodeId>,
+    pub bounds: Rect,
+    pub focused: bool,
+    pub focusable: bool,
+    pub semantics: Semantics,
+}

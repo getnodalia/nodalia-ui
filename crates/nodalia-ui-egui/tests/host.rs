@@ -1,0 +1,314 @@
+//! A core interface inside an egui window: it takes part like any widget.
+
+use egui::accesskit::{Action, ActionRequest, NodeId, Role, Toggled, TreeId, TreeUpdate};
+use egui::{Context, Event, Key, Modifiers, PointerButton, Pos2, RawInput, pos2, vec2};
+use nodalia_ui_core::geometry::Point;
+use nodalia_ui_core::reactive::Signal;
+use nodalia_ui_core::scene::Color;
+use nodalia_ui_core::view::{FrameStyle, button, column, frame, list, text, toggle};
+use nodalia_ui_egui::Host;
+
+struct App {
+    ctx: Context,
+    host: Host,
+    before: egui::Id,
+    after: egui::Id,
+}
+
+impl App {
+    fn new(host: Host) -> Self {
+        let (ctx, id) = (Context::default(), egui::Id::NULL);
+        Self {
+            ctx,
+            host,
+            before: id,
+            after: id,
+        }
+    }
+
+    /// The interface between two egui buttons, at (8, 40).
+    fn pass(&mut self, events: Vec<Event>) -> egui::FullOutput {
+        let input = RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, vec2(300.0, 300.0))),
+            events,
+            ..RawInput::default()
+        };
+        let Self {
+            ctx,
+            host,
+            before,
+            after,
+        } = self;
+        let mut output = ctx.run_ui(input, |ui| {
+            let mut area = |y: f32, h: f32, add: &mut dyn FnMut(&mut egui::Ui)| {
+                let rect = egui::Rect::from_min_size(pos2(8.0, y), vec2(200.0, h));
+                ui.scope_builder(egui::UiBuilder::new().max_rect(rect), add);
+            };
+            area(8.0, 20.0, &mut |ui| *before = ui.button("before").id);
+            area(40.0, 200.0, &mut |ui| {
+                host.show(ui, vec2(200.0, 200.0));
+            });
+            area(250.0, 20.0, &mut |ui| *after = ui.button("after").id);
+        });
+        // Nothing is drawn here.
+        output.textures_delta.clear();
+        output
+    }
+
+    fn key(&mut self, key: Key, modifiers: Modifiers) {
+        let event = |pressed| Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers,
+        };
+        self.pass(vec![Event::ModifiersChanged(modifiers), event(true)]);
+        self.pass(vec![event(false)]);
+    }
+
+    fn click(&mut self, pos: Pos2) {
+        self.pass(vec![Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            self.pass(vec![Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::default(),
+            }]);
+        }
+    }
+
+    fn focused(&self) -> Option<egui::Id> {
+        self.ctx.memory(|m| m.focused())
+    }
+}
+
+fn counter(label: &'static str, count: &Signal<i32>) -> nodalia_ui_core::view::View {
+    let count = count.clone();
+    button(
+        label,
+        move || count.update(|n| *n += 1),
+        move |_| text(label),
+    )
+}
+
+#[test]
+fn a_change_wakes_egui_and_an_idle_pass_does_nothing() {
+    let name = Signal::new("one".to_owned());
+    let mut app = App::new(Host::new(column([text("still"), text(name.clone())])));
+    for _ in 0..4 {
+        app.pass(vec![]);
+    }
+    assert_eq!(app.host.work(), Default::default());
+    assert!(!app.ctx.has_requested_repaint());
+    name.set("two".to_owned());
+    assert!(app.ctx.has_requested_repaint());
+    app.pass(vec![]);
+    assert_eq!(app.host.work().painted, 1);
+}
+
+#[test]
+fn it_is_clicked_where_it_is_shown() {
+    let count = Signal::new(0);
+    let mut app = App::new(Host::new(column([text("title"), counter("Add", &count)])));
+    app.pass(vec![]);
+    let node = app.host.core().semantics();
+    let button = node
+        .iter()
+        .find(|n| n.semantics.label.as_deref() == Some("Add"));
+    let b = button.expect("a button").bounds;
+    let at = pos2(8.0 + b.min.x + 2.0, 40.0 + b.min.y + 2.0);
+    app.click(at);
+    assert_eq!(count.get(), 1);
+    app.click(at + vec2(0.0, 60.0));
+    app.click(pos2(20.0, 260.0));
+    assert_eq!(count.get(), 1, "neither beside it nor on an egui widget");
+}
+
+#[test]
+fn a_window_on_top_keeps_its_clicks() {
+    let count = Signal::new(0);
+    let mut host = Host::new(counter("Add", &count).into_wide());
+    let ctx = Context::default();
+    let mut pass = |events: Vec<Event>| {
+        let input = RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, vec2(300.0, 300.0))),
+            events,
+            ..RawInput::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| {
+            host.show(ui, vec2(200.0, 200.0));
+            egui::Area::new(egui::Id::unique("over"))
+                .fixed_pos(pos2(0.0, 0.0))
+                .show(ui.ctx(), |ui| {
+                    ui.allocate_response(vec2(60.0, 60.0), egui::Sense::click())
+                });
+        });
+        output.textures_delta.clear();
+    };
+    pass(vec![]);
+    pass(vec![]);
+    for (at, expected) in [(pos2(30.0, 15.0), 0), (pos2(100.0, 15.0), 1)] {
+        pass(vec![Event::PointerMoved(at)]);
+        for pressed in [true, false] {
+            pass(vec![Event::PointerButton {
+                pos: at,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::default(),
+            }]);
+        }
+        assert_eq!(count.get(), expected);
+    }
+}
+
+/// As wide as the panel, to have room under and beside a window on top.
+trait Wide {
+    fn into_wide(self) -> Self;
+}
+
+impl Wide for nodalia_ui_core::view::View {
+    fn into_wide(self) -> Self {
+        nodalia_ui_core::view::sized(Some(200.0), Some(40.0), self)
+    }
+}
+
+#[test]
+fn tab_comes_in_goes_through_and_goes_out_on_both_sides() {
+    let (a, b) = (Signal::new(0), Signal::new(0));
+    let mut app = App::new(Host::new(column([counter("A", &a), counter("B", &b)])));
+    app.pass(vec![]);
+    let inside = |app: &App| {
+        let nodes = app.host.core().semantics();
+        let n = nodes.into_iter().find(|n| n.focused)?;
+        n.semantics.label
+    };
+    let mut seen = Vec::new();
+    for _ in 0..4 {
+        app.key(Key::Tab, Modifiers::NONE);
+        seen.push((
+            inside(&app),
+            app.focused() == Some(app.before),
+            app.focused() == Some(app.after),
+        ));
+    }
+    let named = |s: &str| (Some(s.to_owned()), false, false);
+    let (before, after) = ((None, true, false), (None, false, true));
+    assert_eq!(seen, [before.clone(), named("A"), named("B"), after]);
+    seen.clear();
+    for _ in 0..3 {
+        app.key(Key::Tab, Modifiers::SHIFT);
+        app.pass(vec![]);
+        seen.push((
+            inside(&app),
+            app.focused() == Some(app.before),
+            app.focused() == Some(app.after),
+        ));
+    }
+    assert_eq!(seen, [named("B"), named("A"), before]);
+    app.key(Key::Tab, Modifiers::NONE);
+    app.key(Key::Enter, Modifiers::NONE);
+    app.key(Key::Space, Modifiers::NONE);
+    assert_eq!((a.get(), b.get()), (2, 0));
+}
+
+fn find(update: &TreeUpdate, role: Role) -> impl Iterator<Item = &(NodeId, egui::accesskit::Node)> {
+    update.nodes.iter().filter(move |(_, n)| n.role() == role)
+}
+
+#[test]
+fn a_screen_reader_finds_and_works_it() {
+    let (count, on) = (Signal::new(0), Signal::new(false));
+    let mut app = App::new(Host::new(column([
+        text("Units"),
+        counter("Add", &count),
+        toggle("Grid", on.clone(), |_, _| text("Grid")),
+    ])));
+    app.ctx.enable_accesskit();
+    app.pass(vec![]);
+    let tree = |app: &mut App| {
+        app.pass(vec![])
+            .platform_output
+            .accesskit_update
+            .expect("on")
+    };
+    let update = tree(&mut app);
+    assert!(find(&update, Role::Label).any(|(_, n)| n.value() == Some("Units")));
+    let (add, _) = find(&update, Role::Button)
+        .find(|(_, n)| n.label() == Some("Add"))
+        .expect("the button");
+    let (grid, node) = find(&update, Role::CheckBox).next().expect("the box");
+    assert_eq!(
+        (node.label(), node.toggled()),
+        (Some("Grid"), Some(Toggled::False))
+    );
+    let parents = update
+        .nodes
+        .iter()
+        .filter(|(_, n)| n.children().contains(add));
+    let parents: Vec<_> = parents.map(|(_, n)| n.role()).collect();
+    assert_eq!(
+        parents,
+        [Role::Group],
+        "under the panel, not under the window"
+    );
+
+    for target_node in [*add, *grid] {
+        app.pass(vec![Event::AccessKitActionRequest(ActionRequest {
+            action: Action::Click,
+            target_tree: TreeId::ROOT,
+            target_node,
+            data: None,
+        })]);
+    }
+    assert_eq!((count.get(), on.get()), (1, true));
+    let update = tree(&mut app);
+    let (_, node) = find(&update, Role::CheckBox).next().expect("the box");
+    assert_eq!(node.toggled(), Some(Toggled::True));
+}
+
+#[test]
+fn the_wheel_scrolls_a_list_that_can_move() {
+    let offset = Signal::new(0.0);
+    let view = list(1_000_usize, 20.0, offset.clone(), |i| text(i.to_string()));
+    let mut app = App::new(Host::new(view));
+    app.pass(vec![Event::PointerMoved(pos2(50.0, 100.0))]);
+    app.pass(vec![Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: vec2(0.0, -60.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        modifiers: Modifiers::default(),
+    }]);
+    for _ in 0..60 {
+        app.pass(vec![]);
+    }
+    assert!((offset.get() - 60.0).abs() < 1.0, "{}", offset.get());
+}
+
+#[test]
+fn text_is_laid_out_again_when_the_scale_changes() {
+    let look = FrameStyle {
+        fill: Color::WHITE,
+        ..FrameStyle::default()
+    };
+    let mut app = App::new(Host::new(frame(Point::new(4.0, 4.0), look, text("scale"))));
+    app.pass(vec![]);
+    app.pass(vec![]);
+    assert_eq!(app.host.work(), Default::default());
+    app.ctx.set_zoom_factor(2.0);
+    app.pass(vec![]);
+    app.pass(vec![]);
+    let output = app.pass(vec![]);
+    // The glyphs are the ones for this scale, not the old ones drawn twice as large.
+    let scales: Vec<f32> = output
+        .shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == "scale" => Some(t.galley.pixels_per_point),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(scales, [2.0]);
+}

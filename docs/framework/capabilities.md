@@ -1,0 +1,36 @@
+# Capabilities and maturity
+
+What the own core does, against what apps get today from the derived engine. Levels:
+
+- **0** nothing yet
+- **1** exists, with tests of its own; no app uses it
+- **2** used by a panel of a real app
+- **3** used by several apps on more than one system
+- **4** at least as good as what it replaces, with the measurements that show it
+
+No row goes up without its evidence.
+
+| Capability | Core | Evidence | Missing before level 2 |
+|---|--:|---|---|
+| Reactive state | 1 | `reactive::tests` | a bridge for work done in other threads |
+| Incremental layout | 1 | `a_change_costs_the_same_in_a_small_and_in_a_large_interface` | grids, wrapping rows |
+| Exact repaint region | 1 | `partial_frames_are_the_same_as_whole_ones` | a renderer that uses it |
+| Text shown | 1 | host tests | styles inside a text, ellipsis, selection |
+| Text editing, IME | 0 | | all of it |
+| Lists with only the rows in view | 1 | `a_list_of_millions_holds_only_the_rows_in_view` | rows of different heights, scroll bar, touch scrolling and inertia |
+| Tables, trees, spreadsheets | 0 | | all of it |
+| Buttons, check boxes | 1 | `a_button_works_with_the_pointer_and_the_keyboard` | disabled state, pointer shape |
+| Menus, dialogs, tooltips, popups | 0 | | overlays |
+| Docking, tabs, ribbon | 0 | | |
+| Canvas | 1 | the catalogue | paths, images, zoom and pan |
+| Timelines, node editors, plots, colour pickers | 0 | | |
+| Keyboard navigation | 1 | `the_keyboard_goes_round_…`, `tab_comes_in_goes_through_and_goes_out_on_both_sides` | arrow keys inside groups, visible focus rules |
+| Screen readers | 1 | `a_screen_reader_finds_and_works_it` | a session with a real reader on each system |
+| Mouse and wheel | 1 | host tests | double clicks, drag and drop |
+| Touch, pens | 0 | the types exist; the host does not fill them | gestures, pressure, tilt |
+| Themes, high contrast, scaling | 0 | scaling follows the host | tokens from nodalia-design |
+| Animation | 0 | | a clock in the core |
+| Own renderer | 0 | | |
+| Own window | 0 | | |
+| WebAssembly | 1 | compiles for `wasm32-unknown-unknown` (checked by hand, 2026-12-22) | the check in CI, the catalogue in a browser |
+| Inspector and profiler | 0 | `Ui::dump` and `Ui::work` say what there is and what an update did | a panel that shows them |

@@ -1,0 +1,36 @@
+[package]
+name = "nodalia-ui-egui"
+version = "0.1.0"
+authors = ["Nodalia"]
+description = "Shows an interface made with nodalia-ui-core inside an egui app"
+edition.workspace = true
+rust-version.workspace = true
+homepage = "https://github.com/getnodalia/nodalia-ui"
+license.workspace = true
+readme = "README.md"
+repository = "https://github.com/getnodalia/nodalia-ui"
+categories = ["gui"]
+keywords = ["gui", "reactive", "retained", "layout"]
+include = ["../../LICENSE-APACHE", "../../LICENSE-MIT", "**/*.rs", "Cargo.toml", "README.md"]
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+egui.workspace = true
+nodalia-ui-core.workspace = true
+
+[dev-dependencies]
+criterion.workspace = true
+eframe = { workspace = true, features = ["default_fonts", "wayland", "wgpu", "x11"] }
+egui = { workspace = true, features = ["default_fonts"] }
+egui_kittest = { workspace = true, features = ["wgpu"] }
+image = { workspace = true, features = ["png"] }
+
+[[example]]
+name = "catalogue"
+
+[[bench]]
+name = "compare"
+harness = false

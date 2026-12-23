@@ -3001,6 +3001,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "nodalia-ui-core"
+version = "0.1.0"
+
+[[package]]
+name = "nodalia-ui-egui"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "eframe",
+ "egui",
+ "egui_kittest",
+ "image",
+ "nodalia-ui-core",
+]
+
+[[package]]
 name = "nohash-hasher"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

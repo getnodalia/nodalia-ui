@@ -1,0 +1,222 @@
+//! What the core can show today, in a window: `cargo run -p nodalia-ui-egui --example catalogue`.
+//!
+//! With a path, it writes a picture of itself there instead and ends:
+//! `cargo run -p nodalia-ui-egui --example catalogue -- catalogue.png`.
+
+use std::rc::Rc;
+
+use nodalia_ui_core::geometry::{Point, Rect, Size};
+use nodalia_ui_core::reactive::{Memo, Signal};
+use nodalia_ui_core::scene::{Color, Stroke, TextStyle};
+use nodalia_ui_core::view::{
+    Align, FrameStyle, PressState, View, button, canvas, column_with, dynamic, empty, frame, list,
+    row_with, sized, styled_text, text, toggle,
+};
+use nodalia_ui_egui::Host;
+
+const INK: Color = Color::rgb(0x1c, 0x1f, 0x26);
+const QUIET: Color = Color::rgb(0x6b, 0x72, 0x80);
+const PAPER: Color = Color::rgb(0xf0, 0xf1, 0xf4);
+const ISLAND: Color = Color::WHITE;
+const ACCENT: Color = Color::rgb(0x2f, 0x6f, 0xeb);
+const ROWS: usize = 100_000;
+
+fn filled(fill: Color, radius: f32) -> FrameStyle {
+    FrameStyle {
+        fill,
+        radius,
+        ..FrameStyle::default()
+    }
+}
+
+fn size(size: f32) -> TextStyle {
+    TextStyle {
+        size,
+        monospace: false,
+    }
+}
+
+fn island(title: &'static str, content: View) -> View {
+    let title = styled_text(title, size(13.0), QUIET);
+    let inside = column_with(10.0, Align::Start, [title, content]);
+    frame(Point::new(16.0, 14.0), filled(ISLAND, 14.0), inside)
+}
+
+/// The background of something that can be pressed, from its state.
+fn background(state: &PressState, rest: Color, over: Color) -> impl Fn() -> FrameStyle + 'static {
+    let state = state.clone();
+    move || {
+        let lit = state.hovered.get() || state.pressed.get();
+        FrameStyle {
+            fill: if lit { over } else { rest },
+            stroke: Stroke {
+                width: if state.focused.get() { 2.0 } else { 0.0 },
+                color: Color::rgb(0x9c, 0xbd, 0xf8),
+            },
+            radius: 9.0,
+        }
+    }
+}
+
+fn action(label: &'static str, run: impl Fn() + 'static) -> View {
+    button(label, run, move |state| {
+        let look = background(&state, ACCENT, Color::rgb(0x24, 0x5c, 0xc9));
+        let label = styled_text(label, size(14.0), Color::WHITE);
+        frame(Point::new(14.0, 7.0), look, label)
+    })
+}
+
+fn check(label: &'static str, on: &Signal<bool>) -> View {
+    toggle(label, on.clone(), move |state, on| {
+        let mark = canvas("", Size::new(18.0, 18.0), move |p, size| {
+            let on = on.get();
+            let fill = if on {
+                ACCENT
+            } else {
+                Color::rgb(0xdd, 0xe0, 0xe6)
+            };
+            p.fill(Rect::from_size(Point::ZERO, size), 5.0, fill);
+            if on {
+                let tick = [(4.0, 9.5), (7.5, 13.0), (14.0, 5.5)];
+                let stroke = Stroke {
+                    width: 2.0,
+                    color: Color::WHITE,
+                };
+                p.line(tick.map(|(x, y)| Point::new(x, y)), stroke);
+            }
+        });
+        let mark = sized(Some(18.0), Some(18.0), mark);
+        let label = styled_text(label, size(14.0), INK);
+        let look = background(&state, Color::TRANSPARENT, PAPER);
+        let inside = row_with(9.0, Align::Center, [mark, label]);
+        frame(Point::new(6.0, 5.0), look, inside)
+    })
+}
+
+fn wave(count: Signal<i32>, harmonics: Signal<bool>) -> View {
+    canvas("Plot of a wave", Size::new(380.0, 180.0), move |p, size| {
+        p.fill(Rect::from_size(Point::ZERO, size), 10.0, PAPER);
+        let waves = count.get() as f32;
+        let third = if harmonics.get() { 0.33 } else { 0.0 };
+        let points: Rc<[Point]> = (0..=380)
+            .map(|x| {
+                let along = x as f32 / 380.0;
+                let t = along * core::f32::consts::TAU * waves;
+                let y = t.sin() + third * (3.0 * t).sin();
+                Point::new(along * size.width, size.height * (0.5 - 0.34 * y))
+            })
+            .collect();
+        let stroke = Stroke {
+            width: 2.0,
+            color: ACCENT,
+        };
+        p.line(points, stroke);
+    })
+}
+
+fn sample(i: usize) -> View {
+    let name = styled_text(format!("Sample {}", i + 1), size(14.0), INK);
+    let value = format!("{:.3} V", (i as f32 * 0.37).sin());
+    let cells = [
+        sized(Some(150.0), None, name),
+        styled_text(value, size(14.0), QUIET),
+    ];
+    let fill = if i.is_multiple_of(2) { ISLAND } else { PAPER };
+    frame(
+        Point::new(8.0, 3.0),
+        filled(fill, 6.0),
+        row_with(0.0, Align::Start, cells),
+    )
+}
+
+fn catalogue() -> View {
+    let count = Signal::new(3_i32);
+    let harmonics = Signal::new(true);
+    let details = Signal::new(true);
+    let halves = Memo::new({
+        let count = count.clone();
+        move || count.get() * 2
+    });
+
+    let step = |by: i32| {
+        let count = count.clone();
+        move || count.update(|n| *n = (*n + by).clamp(1, 12))
+    };
+    let shown = {
+        let count = count.clone();
+        move || format!("{} waves, {} half waves", count.get(), halves.get())
+    };
+    let counter = [
+        action("Less", step(-1)),
+        action("More", step(1)),
+        styled_text(shown, size(14.0), INK),
+    ];
+    let options = [
+        check("Third harmonic", &harmonics),
+        check("Explanation", &details),
+    ];
+    let explanation = dynamic(move || {
+        if details.get() {
+            let words =
+                "The plot reads two signals. When one changes, only the plot is drawn again.";
+            sized(Some(300.0), None, styled_text(words, size(13.0), QUIET))
+        } else {
+            empty()
+        }
+    });
+    let left = [
+        island("State", row_with(10.0, Align::Center, counter)),
+        island(
+            "Behaviour without a look",
+            column_with(2.0, Align::Start, options),
+        ),
+        island("Text and structure", explanation),
+    ];
+    let files = list(ROWS, 24.0, Signal::new(0.0), sample);
+    let plot = wave(count, harmonics);
+    let right = [
+        island("Canvas", sized(Some(380.0), Some(180.0), plot)),
+        island("100,000 rows", sized(Some(380.0), Some(216.0), files)),
+    ];
+    let title = [
+        styled_text("Nodalia UI core", size(22.0), INK),
+        text("Elements stay in memory, and only what changes is laid out and painted."),
+    ];
+    let columns = [
+        sized(Some(420.0), None, column_with(12.0, Align::Stretch, left)),
+        column_with(12.0, Align::Stretch, right),
+    ];
+    let page = [
+        column_with(2.0, Align::Start, title),
+        row_with(12.0, Align::Start, columns),
+    ];
+    frame(
+        Point::new(20.0, 18.0),
+        filled(PAPER, 0.0),
+        column_with(16.0, Align::Start, page),
+    )
+}
+
+fn main() -> Result<(), Box<dyn core::error::Error>> {
+    let mut host = Host::new(catalogue());
+    let mut show = move |ui: &mut egui::Ui| {
+        let size = ui.available_size();
+        host.show(ui, size);
+    };
+    if let Some(path) = std::env::args().nth(1) {
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size([900.0, 640.0])
+            .with_pixels_per_point(2.0)
+            .wgpu()
+            .build_ui(show);
+        harness.run();
+        harness.render()?.save(path)?;
+        return Ok(());
+    }
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default().with_inner_size([900.0, 640.0]),
+        ..eframe::NativeOptions::default()
+    };
+    eframe::run_ui_native("Nodalia UI core", options, move |ui, _| show(ui))?;
+    Ok(())
+}
