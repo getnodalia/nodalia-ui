@@ -198,3 +198,5 @@ mod pointer_pressure;
 mod raw_input;
 mod window;
 mod window_state;
+mod wintab;
+mod wintab_pen;
