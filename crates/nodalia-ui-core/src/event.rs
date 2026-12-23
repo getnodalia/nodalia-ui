@@ -1,6 +1,9 @@
 //! What the person does: pointers, wheels and keys.
 
+use core::ops::Range;
+
 use crate::geometry::{Point, Rect};
+use crate::text::Selection;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PointerKind {
@@ -44,6 +47,8 @@ pub struct Pointer {
     pub tilt: Point,
     /// The turn of a pen around its own axis, in degrees.
     pub twist: f32,
+    /// The keys that were held with it.
+    pub modifiers: Modifiers,
 }
 
 impl Pointer {
@@ -54,6 +59,7 @@ impl Pointer {
             pressure: 1.0,
             tilt: Point::ZERO,
             twist: 0.0,
+            modifiers: Modifiers::NONE,
         }
     }
 }
@@ -64,6 +70,32 @@ pub struct Modifiers {
     pub alt: bool,
     /// Ctrl, or Cmd on a Mac.
     pub command: bool,
+    /// Ctrl on a Mac, where it is a key of its own.
+    pub control: bool,
+}
+
+impl Modifiers {
+    pub const NONE: Self = Self {
+        shift: false,
+        alt: false,
+        command: false,
+        control: false,
+    };
+}
+
+/// What an input method does: it composes a text that is only shown until it is done.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Ime {
+    /// Show this where the caret is, instead of what was composed before. Empty, there is nothing composed.
+    Compose {
+        text: String,
+        /// The part that is being chosen now, in bytes of `text`.
+        active: Option<Range<usize>>,
+    },
+    /// It is done, and this is the result.
+    Commit(String),
+    /// Erase this many bytes on each side of what is selected.
+    DeleteAround { before: usize, after: usize },
 }
 
 /// The shape of the pointer over an element.
@@ -139,6 +171,19 @@ pub enum Event {
         key: Key,
         modifiers: Modifiers,
     },
+    /// What the keyboard wrote, spaces included, after the [`Self::Key`] it came from. Elements that edit text
+    /// use this and not the keys.
+    Text(String),
+    Ime(Ime),
+    /// The person asked to copy, and [`crate::tree::Ui::take_copied`] has what the element gave.
+    Copy,
+    Cut,
+    Paste(String),
+    /// Something that is not the person's hands, such as a screen reader, replaces the whole text. Only elements
+    /// get it, from [`crate::tree::Ui::tell`].
+    SetText(String),
+    /// The same for what is selected.
+    Select(Selection),
     /// The element has the keyboard now, or no longer. Only elements get it.
     Focus(bool),
     /// Escape, or a press outside a menu: the overlay should close. Only overlays get it.

@@ -28,6 +28,9 @@ A tree of elements that stays in memory, with fine-grained reactive state.
   thousands of shapes as elements would be the wrong tool.
 - **Behaviour has no look.** `button` knows about capture, cancelled presses, Enter and Space; a function
   draws it from its state. Themes belong to whoever makes them: Nodalia's is in nodalia-design.
+- **Text that is written** belongs to the core: caret, selection, undo and what each key does. The host lays the
+  text out and answers where each place is. The caret is an element of its own, so it blinks and moves without
+  painting the text again.
 - The core has **no dependencies**. The host measures text and draws.
 
 ## What others do

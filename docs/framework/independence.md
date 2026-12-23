@@ -18,7 +18,7 @@ always a line of ours: many are ports of other people's patches (`PATCHES.md`, `
 |---|--:|--:|--:|---|
 | `ecolor` | 1,845 | 1,845 | 0 | derived |
 | `eframe` | 16,025 | 11,761 | 4,264 | derived |
-| `egui` | 70,518 | 59,243 | 11,275 | derived |
+| `egui` | 70,679 | 59,243 | 11,436 | derived |
 | `egui-wgpu` | 4,748 | 3,325 | 1,423 | derived |
 | `egui-winit` | 15,285 | 3,515 | 11,770 | derived |
 | `egui_demo_app` | 2,972 | 2,972 | 0 | derived |
@@ -31,12 +31,12 @@ always a line of ours: many are ports of other people's patches (`PATCHES.md`, `
 | `emath` | 5,056 | 5,056 | 0 | derived |
 | `epaint` | 23,457 | 18,741 | 4,716 | derived |
 | `epaint_default_fonts` | 114 | 114 | 0 | derived |
-| `nodalia-ui-core` | 6,093 | 0 | 6,093 | **own** |
-| `nodalia-ui-egui` | 1,928 | 0 | 1,928 | **own** |
+| `nodalia-ui-core` | 8,827 | 0 | 8,827 | **own** |
+| `nodalia-ui-egui` | 3,274 | 0 | 3,274 | **own** |
 | `winit` | 82,059 | 59,931 | 22,128 | derived |
-| All | 258,953 | 195,158 | 63,795 | 8,021 own |
+| All | 263,194 | 195,158 | 68,036 | 12,101 own |
 
-75.4 % of the lines are as upstream wrote them; 3.1 % are in parts of our own.
+74.1 % of the lines are as upstream wrote them; 4.6 % are in parts of our own.
 <!-- /table -->
 
 ## By module
@@ -44,7 +44,7 @@ always a line of ours: many are ports of other people's patches (`PATCHES.md`, `
 | Module | Today | Origin | Next |
 |---|---|---|---|
 | State and reactivity | `nodalia-ui-core::reactive` | own | in use by the core |
-| Element tree, layout, composition | `nodalia-ui-core::tree`, `view`; egui for the apps | own / derived | text editing and overlays, then panels of real apps |
+| Element tree, layout, composition | `nodalia-ui-core::tree`, `view`; egui for the apps | own / derived | tables and trees, more panels of real apps |
 | Events and interaction | `nodalia-ui-core::event`; egui for the apps | own / derived | gestures, drag and drop, shortcuts |
 | Accessibility tree | `nodalia-ui-core::access`; `accesskit` talks to the systems | own / external | keep `accesskit` |
 | Drawing commands and damage | `nodalia-ui-core::scene`, `region` | own | images, paths and gradients |

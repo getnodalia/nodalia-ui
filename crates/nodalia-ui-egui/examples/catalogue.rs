@@ -5,6 +5,7 @@
 
 use std::rc::Rc;
 
+use nodalia_ui_core::field::{FieldColors, TextField};
 use nodalia_ui_core::geometry::{Point, Rect, Size};
 use nodalia_ui_core::overlay::{OverlayKind, Placement};
 use nodalia_ui_core::reactive::{Memo, Signal};
@@ -220,6 +221,47 @@ fn sample(i: usize) -> View {
     )
 }
 
+/// A field with an edge that says when it has the keyboard.
+fn field(field: TextField) -> View {
+    let colors = FieldColors {
+        text: INK,
+        hint: QUIET,
+        selection: Color::rgb(0xc6, 0xda, 0xfc),
+        caret: ACCENT,
+    };
+    let field = field.style(TextStyle::new(14.0)).colors(colors);
+    field.padding(Point::new(10.0, 7.0)).view_with(|state| {
+        canvas("", Size::ZERO, move |p, size| {
+            let (width, color) = if state.focused.get() {
+                (2.0, ACCENT)
+            } else {
+                (1.0, Color::rgb(0xd5, 0xd8, 0xdf))
+            };
+            let rect = Rect::from_size(Point::ZERO, size);
+            p.fill(rect, 9.0, color);
+            let inside = Rect::new(width, width, size.width - width, size.height - width);
+            p.fill(inside, 9.0 - width, ISLAND);
+        })
+    })
+}
+
+/// A line, and a text with how long it is.
+fn writing() -> View {
+    let name = Signal::new(String::new());
+    let notes = "Ada wrote the first program.\nIt was for a machine that nobody had built.";
+    let notes = Signal::new(notes.to_owned());
+    let long = {
+        let notes = notes.clone();
+        move || format!("{} characters", notes.with(|n| n.chars().count()))
+    };
+    let fields = [
+        field(TextField::new(name).label("Name").hint("Name")),
+        field(TextField::new(notes).label("Notes").many_lines(3)),
+        styled_text(long, TextStyle::new(13.0), QUIET),
+    ];
+    sized(Some(380.0), None, column_with(8.0, Align::Stretch, fields))
+}
+
 fn catalogue(menu: &Signal<bool>) -> View {
     let count = Signal::new(3_i32);
     let harmonics = Signal::new(true);
@@ -267,6 +309,7 @@ fn catalogue(menu: &Signal<bool>) -> View {
         ),
         island("Text and structure", explanation),
         island("On top of the rest", overlays(&count, menu)),
+        island("Text to write", writing()),
     ];
     let place = Scroll::default();
     let files = [
@@ -277,7 +320,7 @@ fn catalogue(menu: &Signal<bool>) -> View {
     let plot = wave(count, harmonics);
     let right = [
         island("Canvas", sized(Some(380.0), Some(180.0), plot)),
-        island("100,000 rows", sized(Some(380.0), Some(216.0), files)),
+        island("100,000 rows", sized(Some(380.0), Some(336.0), files)),
     ];
     let title = [
         styled_text("Nodalia UI core", TextStyle::new(22.0), INK),
@@ -307,7 +350,7 @@ fn main() -> Result<(), Box<dyn core::error::Error>> {
     };
     if let Some(path) = std::env::args().nth(1) {
         let mut harness = egui_kittest::Harness::builder()
-            .with_size([900.0, 640.0])
+            .with_size([900.0, 760.0])
             .with_pixels_per_point(2.0)
             .wgpu()
             .build_ui(show);
@@ -318,7 +361,7 @@ fn main() -> Result<(), Box<dyn core::error::Error>> {
         return Ok(());
     }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([900.0, 640.0]),
+        viewport: egui::ViewportBuilder::default().with_inner_size([900.0, 760.0]),
         ..eframe::NativeOptions::default()
     };
     eframe::run_ui_native("Nodalia UI core", options, move |ui, _| show(ui))?;

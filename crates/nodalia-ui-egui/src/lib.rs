@@ -37,24 +37,31 @@
 
 extern crate alloc;
 
+mod text;
+
 use alloc::rc::Rc;
 use alloc::sync::Arc;
+use core::time::Duration;
 use std::collections::HashMap;
 
 use egui::epaint::text::{LayoutJob, TextWrapping};
 use egui::epaint::{PathStroke, TextShape};
+use egui::output::{IMEOutput, IMESurroundingText, ImeChangeCause};
 use egui::{
-    Color32, Context, CursorIcon, EventFilter, FocusDirection, FontFamily, FontId, Galley, LayerId,
-    MouseWheelSource, Order, Sense, Shape, Ui, UiKind, accesskit,
+    Color32, Context, CursorIcon, EventFilter, FocusDirection, FontFamily, FontId, Galley,
+    ImeEvent, LayerId, MouseWheelSource, Order, Sense, Shape, Ui, UiKind, accesskit,
 };
-use nodalia_ui_core::access::Role;
+use nodalia_ui_core::access::{Role, SemanticNode};
 use nodalia_ui_core::event::{
-    Button, Cursor, Event, Key, Modifiers, Pointer, PointerKind, WheelSource,
+    Button, Cursor, Event, Ime, Key, Modifiers, Pointer, PointerKind, WheelSource,
 };
 use nodalia_ui_core::geometry::{Point, Rect, Size};
 use nodalia_ui_core::scene::{Color, Command, Family, Stroke, TextMeasurer, TextStyle, Wrap};
-use nodalia_ui_core::tree::{self, NodeId, Work};
+use nodalia_ui_core::text::TextLayout;
+use nodalia_ui_core::tree::{self, Blink, NodeId, Work};
 use nodalia_ui_core::view::View;
+
+use crate::text::Shaped;
 
 /// An interface of the core, and where it is on the egui side.
 pub struct Host {
@@ -70,6 +77,8 @@ pub struct Host {
     pointer_inside: bool,
     /// egui gives a layer the pointer only from the second pass that shows it.
     held_passes: u8,
+    /// The text the input method writes in, and how many there were. The system is told when it is another.
+    writing: (Option<NodeId>, u64),
 }
 
 /// The shapes of an element, kept until it is painted again.
@@ -96,6 +105,27 @@ impl TextMeasurer for Measurer {
         let size = layout(ctx, text, style, max_width).size();
         Size::new(size.x, size.y)
     }
+
+    fn shape(&self, text: &str, style: TextStyle, max_width: f32) -> Rc<dyn TextLayout> {
+        let ctx = self.0.borrow();
+        let Some(ctx) = ctx.as_ref() else {
+            // Never shown: it is laid out again before that, with the fonts.
+            return nodalia_ui_core::scene::FixedMeasurer.shape(text, style, max_width);
+        };
+        Rc::new(ctx.fonts_mut(|f| {
+            let font = to_font(f, style);
+            let row_height = f.row_height(&font);
+            let text = text.to_owned();
+            let mut job = if style.wrap == Wrap::Words {
+                LayoutJob::simple(text, font, Color32::PLACEHOLDER, max_width)
+            } else {
+                LayoutJob::simple_singleline(text, font, Color32::PLACEHOLDER)
+            };
+            // The caret goes after the spaces that were just written.
+            job.keep_trailing_whitespace = true;
+            Shaped::new(f.layout_job(job), row_height)
+        }))
+    }
 }
 
 /// Text in lines of at most `max_width`.
@@ -111,7 +141,7 @@ fn layout(ctx: &Context, text: &str, style: TextStyle, max_width: f32) -> Arc<Ga
     }
 }
 
-fn layout_at(ctx: &Context, text: &str, style: TextStyle, max_width: f32) -> Arc<Galley> {
+fn to_font(fonts: &egui::epaint::text::FontsView<'_>, style: TextStyle) -> FontId {
     let size = if style.size.is_finite() {
         style.size.clamp(0.1, 1_000.0)
     } else {
@@ -122,17 +152,19 @@ fn layout_at(ctx: &Context, text: &str, style: TextStyle, max_width: f32) -> Arc
         Family::Monospace => FontFamily::Monospace,
         Family::Named(name) => FontFamily::Name(name.into()),
     };
+    // egui panics on a face it does not have.
+    let known = fonts.definitions().families.contains_key(&family);
+    let family = if known {
+        family
+    } else {
+        FontFamily::Proportional
+    };
+    FontId::new(size, family)
+}
+
+fn layout_at(ctx: &Context, text: &str, style: TextStyle, max_width: f32) -> Arc<Galley> {
     ctx.fonts_mut(|f| {
-        // egui panics on a face it does not have.
-        let known = f.definitions().families.contains_key(&family);
-        let font = FontId::new(
-            size,
-            if known {
-                family
-            } else {
-                FontFamily::Proportional
-            },
-        );
+        let font = to_font(f, style);
         if style.wrap == Wrap::Words {
             return f.layout_delayed_color(text.to_owned(), font, max_width);
         }
@@ -166,6 +198,7 @@ impl Host {
             measurer,
             pointer_inside: false,
             held_passes: 0,
+            writing: (None, 0),
         }
     }
 
@@ -194,14 +227,17 @@ impl Host {
         self.ui.set_outer_scroll(ui.stack().iter().any(outer));
         self.ui.tick(ui.input(|i| i.time));
 
-        // Before egui decides who has the keyboard, so that Tab can go on past the last element.
-        let leaving = ui.memory(|m| m.has_focus(id)) && self.keys(ui);
-        let response = ui.interact(rect, id, Sense::click_and_drag());
-        let over = self.cover(&ctx, id);
-        self.pointer(ui, &response, over.as_ref());
-        self.requests(ui, id);
-        self.sync_focus(ui, &response, leaving);
+        let apple = ctx.os() == egui::os::OperatingSystem::Mac;
+        self.ui.set_apple_keys(apple);
+        let caret = ui.visuals().text_cursor.clone();
+        // In a window without the keyboard it says that nobody can write there.
+        let blinks = caret.blink && ui.input(|i| i.focused);
+        self.ui.set_blink(blinks.then(|| Blink {
+            on: caret.on_duration.into(),
+            off: caret.off_duration.into(),
+        }));
 
+        // Events need it as well: where a caret goes depends on the fonts.
         self.measurer.0.replace(Some(ctx.clone()));
         let sentinel = layout(&ctx, "Nodalia", TextStyle::default(), f32::INFINITY);
         let same = self
@@ -213,6 +249,15 @@ impl Host {
             self.drawn.clear();
             self.ui.invalidate_all();
         }
+
+        // Before egui decides who has the keyboard, so that Tab can go on past the last element.
+        let leaving = ui.memory(|m| m.has_focus(id)) && self.keys(ui);
+        let response = ui.interact(rect, id, Sense::click_and_drag());
+        let over = self.cover(&ctx, id);
+        self.pointer(ui, &response, over.as_ref());
+        self.requests(ui, id);
+        self.sync_focus(ui, &response, leaving);
+
         self.ui.resize(Size::new(rect.width(), rect.height()));
         let window = ctx.content_rect().translate(-rect.min.to_vec2());
         self.ui.set_overlay_bounds(Rect::new(
@@ -235,7 +280,18 @@ impl Host {
         let waiting = self.ui.is_held() && self.held_passes < 3;
         if self.ui.needs_update() || self.ui.wants_frame() || waiting {
             ctx.request_repaint();
+        } else if let Some(wait) = self.ui.next_frame()
+            && let Ok(wait) = Duration::try_from_secs_f64(wait)
+        {
+            ctx.request_repaint_after(wait);
         }
+        if let Some(copied) = self.ui.take_copied() {
+            ctx.copy_text(copied);
+        }
+        if self.ui.take_drops_composition() {
+            ui.memory_mut(egui::Memory::interrupt_ime);
+        }
+        self.input_method(ui, id);
         if self.pointer_inside {
             let icon = to_icon(self.ui.cursor());
             if icon != CursorIcon::Default {
@@ -357,10 +413,12 @@ impl Host {
         } else {
             PointerKind::Mouse
         };
+        let held_keys = to_modifiers(ui, ui.input(|i| i.modifiers));
         let at = |pos| {
             let p = Self::point(ui, response.rect, pos);
             Pointer {
                 kind,
+                modifiers: held_keys,
                 ..Pointer::mouse(p.x, p.y)
             }
         };
@@ -444,16 +502,40 @@ impl Host {
                     pressed: true,
                     modifiers,
                     ..
-                } => match to_key(key) {
+                } => match to_key(key, modifiers) {
                     Some(key) => (key, modifiers),
                     None => continue,
                 },
                 egui::Event::Text(text) => {
-                    for c in text.chars().filter(|c| *c != ' ') {
-                        self.ui.event(&Event::Key {
-                            key: Key::Character(c),
-                            modifiers: Modifiers::default(),
-                        });
+                    let event = Event::Text(text);
+                    if !self.ui.event(&event)
+                        && let Event::Text(text) = event
+                    {
+                        // Nobody writes, so they are for whoever goes by letters, as menus do.
+                        for c in text.chars().filter(|c| *c != ' ') {
+                            self.ui.event(&Event::Key {
+                                key: Key::Character(c),
+                                modifiers: Modifiers::default(),
+                            });
+                        }
+                    }
+                    continue;
+                }
+                egui::Event::Copy => {
+                    self.ui.event(&Event::Copy);
+                    continue;
+                }
+                egui::Event::Cut => {
+                    self.ui.event(&Event::Cut);
+                    continue;
+                }
+                egui::Event::Paste(text) => {
+                    self.ui.event(&Event::Paste(text));
+                    continue;
+                }
+                egui::Event::Ime(event) => {
+                    if let Some(event) = self.to_ime(event) {
+                        self.ui.event(&Event::Ime(event));
                     }
                     continue;
                 }
@@ -462,11 +544,7 @@ impl Host {
             let tab = key == Key::Tab;
             let used = self.ui.event(&Event::Key {
                 key,
-                modifiers: Modifiers {
-                    shift: modifiers.shift,
-                    alt: modifiers.alt,
-                    command: modifiers.command,
-                },
+                modifiers: to_modifiers(ui, modifiers),
             });
             if tab && !used {
                 left = true;
@@ -479,6 +557,80 @@ impl Host {
             }
         }
         left
+    }
+
+    fn to_ime(&self, event: ImeEvent) -> Option<Ime> {
+        Some(match event {
+            ImeEvent::Preedit {
+                text,
+                active_range_chars,
+            } => {
+                let byte = |index| {
+                    let start = text.char_indices().nth(index);
+                    start.map_or(text.len(), |(i, _)| i)
+                };
+                let active = active_range_chars.map(|r| byte(r.start)..byte(r.end));
+                Ime::Compose { text, active }
+            }
+            ImeEvent::Commit(text) => Ime::Commit(text),
+            ImeEvent::DeleteSurroundingBytes {
+                before_bytes,
+                after_bytes,
+            } => Ime::DeleteAround {
+                before: before_bytes,
+                after: after_bytes,
+            },
+            ImeEvent::DeleteSurrounding {
+                before_chars,
+                after_chars,
+            } => {
+                let input = self.ui.text_input()?;
+                let range = input.selection.range();
+                let before = input.text.get(..range.start)?.chars().rev();
+                let after = input.text.get(range.end..)?.chars();
+                Ime::DeleteAround {
+                    before: before.take(before_chars).map(char::len_utf8).sum(),
+                    after: after.take(after_chars).map(char::len_utf8).sum(),
+                }
+            }
+            #[expect(deprecated)]
+            ImeEvent::Enabled | ImeEvent::Disabled => return None,
+        })
+    }
+
+    /// Tell the system where the person writes, and what is around the caret.
+    fn input_method(&mut self, ui: &Ui, id: egui::Id) {
+        let input = self.ui.text_input().filter(|input| !input.read_only);
+        let owner = input.as_ref().and_then(|input| input.id);
+        if self.writing.0 != owner {
+            self.writing = (owner, self.writing.1.wrapping_add(1));
+        }
+        let Some(input) = input else { return };
+        if !ui.memory(|m| m.owns_ime_events(id)) {
+            return;
+        }
+        let to_global = ui.ctx().layer_transform_to_global(ui.layer_id());
+        let place = |r: Rect| {
+            let r = to_rect(r).translate(self.origin.to_vec2());
+            to_global.map_or(r, |t| t * r)
+        };
+        let mut output = IMEOutput::new(
+            id,
+            self.writing.1,
+            egui::IMEPurpose::Normal,
+            place(input.bounds),
+            place(input.caret),
+        );
+        output.surrounding_text = IMESurroundingText::from_text(
+            &input.text,
+            input.selection.head.index,
+            input.selection.anchor.index,
+            None,
+        );
+        if input.by_input_method {
+            output.change_cause = ImeChangeCause::InputMethod;
+        }
+        ui.output_mut(|o| o.ime = Some(output));
     }
 
     fn sync_focus(&mut self, ui: &Ui, response: &egui::Response, leaving: bool) {
@@ -523,6 +675,19 @@ impl Host {
         if on.is_none() {
             return;
         }
+        if let Some(input) = self.ui.text_input()
+            && let Some(node) = input.id
+            && let Some(shaped) = input.layout.as_any().downcast_ref::<Shaped>()
+        {
+            let at = self.origin + egui::vec2(input.origin.x, input.origin.y);
+            text::describe(
+                shaped,
+                ctx,
+                accessible_id(id, node),
+                at,
+                input.shown_selection,
+            );
+        }
         for item in self.ui.semantics() {
             let node_id = accessible_id(id, item.id);
             let parent = item.parent.map_or(id, |p| accessible_id(id, p));
@@ -540,6 +705,8 @@ impl Host {
                     Role::Menu => accesskit::Role::Menu,
                     Role::MenuItem => accesskit::Role::MenuItem,
                     Role::Dialog => accesskit::Role::Dialog,
+                    Role::TextField => accesskit::Role::TextInput,
+                    Role::TextArea => accesskit::Role::MultilineTextInput,
                 };
                 if item.semantics.role == Role::Dialog {
                     node.set_modal();
@@ -569,6 +736,13 @@ impl Host {
                 if let Some((_, count)) = item.semantics.position {
                     node.set_size_of_set(count);
                 }
+                let writes = matches!(item.semantics.role, Role::TextField | Role::TextArea);
+                if writes && item.semantics.read_only {
+                    node.set_read_only();
+                } else if writes && item.enabled {
+                    node.add_action(accesskit::Action::SetValue);
+                    node.add_action(accesskit::Action::ReplaceSelectedText);
+                }
                 if item.focusable {
                     node.add_action(accesskit::Action::Focus);
                 }
@@ -587,7 +761,7 @@ impl Host {
     fn requests(&mut self, ui: &Ui, id: egui::Id) {
         let asked: Vec<_> = ui.input(|i| {
             let requests = i.events.iter().filter_map(|e| match e {
-                egui::Event::AccessKitActionRequest(r) => Some((r.target_node, r.action)),
+                egui::Event::AccessKitActionRequest(r) => Some((r.clone(), e.clone())),
                 _ => None,
             });
             requests.collect()
@@ -596,16 +770,37 @@ impl Host {
             return;
         }
         let nodes = self.ui.semantics();
-        for (target, action) in asked {
-            let found = nodes
-                .iter()
-                .find(|n| accessible_id(id, n.id).accesskit_id() == target);
-            let Some(node) = found else {
+        for (request, event) in asked {
+            let own =
+                |n: &&SemanticNode| accessible_id(id, n.id).accesskit_id() == request.target_node;
+            let Some(node) = nodes.iter().find(own) else {
                 continue;
             };
-            match action {
-                accesskit::Action::Focus => self.ui.set_focus(Some(node.id)),
-                accesskit::Action::Click => self.ui.activate(node.id),
+            let value = match request.data {
+                Some(accesskit::ActionData::Value(value)) => Some(value.to_string()),
+                _ => None,
+            };
+            match (request.action, value) {
+                (accesskit::Action::Focus, _) => self.ui.set_focus(Some(node.id)),
+                (accesskit::Action::Click, _) => self.ui.activate(node.id),
+                (accesskit::Action::SetValue, Some(text)) => {
+                    self.ui.tell(node.id, &Event::SetText(text));
+                }
+                (accesskit::Action::ReplaceSelectedText, Some(text)) => {
+                    self.ui.tell(node.id, &Event::Paste(text));
+                }
+                (accesskit::Action::SetTextSelection, _) => {
+                    // Its places are named after the rows, which only the text with the keyboard has.
+                    let input = self.ui.text_input().filter(|i| i.id == Some(node.id));
+                    let layout = input.map(|input| input.layout);
+                    let shaped = layout.as_ref().and_then(|l| l.as_any().downcast_ref());
+                    if let Some(shaped) = shaped
+                        && let Some(selection) =
+                            text::asked(shaped, ui.ctx(), &event, accessible_id(id, node.id))
+                    {
+                        self.ui.tell(node.id, &Event::Select(selection));
+                    }
+                }
                 _ => continue,
             }
             ui.memory_mut(|m| m.request_focus(id));
@@ -674,10 +869,28 @@ fn to_shape(ctx: &Context, command: &Command, by: egui::Vec2, opacity: f32) -> S
             let at = egui::pos2(rect.min.x, rect.min.y) + by;
             TextShape::new(at, galley, to_color(*color)).into()
         }
+        Command::Shaped { at, layout, color } => {
+            // The one measurer there is made it, except before the first pass.
+            let Some(shaped) = layout.as_any().downcast_ref::<Shaped>() else {
+                return Shape::Noop;
+            };
+            let galley = Arc::clone(&shaped.galley);
+            let at = egui::pos2(at.x, at.y) + by - galley.rect.min.to_vec2();
+            TextShape::new(at, galley, to_color(*color)).into()
+        }
     }
 }
 
-fn to_key(key: egui::Key) -> Option<Key> {
+fn to_modifiers(ui: &Ui, modifiers: egui::Modifiers) -> Modifiers {
+    Modifiers {
+        shift: modifiers.shift,
+        alt: modifiers.alt,
+        command: modifiers.command,
+        control: modifiers.ctrl && ui.ctx().os() == egui::os::OperatingSystem::Mac,
+    }
+}
+
+fn to_key(key: egui::Key, modifiers: egui::Modifiers) -> Option<Key> {
     Some(match key {
         egui::Key::Tab => Key::Tab,
         egui::Key::Enter => Key::Enter,
@@ -693,6 +906,15 @@ fn to_key(key: egui::Key) -> Option<Key> {
         egui::Key::PageDown => Key::PageDown,
         egui::Key::Backspace => Key::Backspace,
         egui::Key::Delete => Key::Delete,
+        // Those that write come as a text.
+        _ if modifiers.command || modifiers.ctrl => {
+            let mut name = key.name().chars();
+            let letter = name.next().filter(char::is_ascii_alphabetic)?;
+            if name.next().is_some() {
+                return None;
+            }
+            Key::Character(letter.to_ascii_lowercase())
+        }
         _ => return None,
     })
 }

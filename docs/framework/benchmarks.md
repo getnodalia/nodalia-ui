@@ -12,6 +12,25 @@ core's cannot yet.
 - **shapes**: what the app does to have the shapes of a frame.
 - **frame**: that, and turning them into triangles. egui does this for the whole window in both cases.
 
+## 2026-12-23, writing in a field
+
+The same virtual machine, one window with one field, one whole pass (input, layout and shapes). Both fields are
+checked to hold the same text first. Each key writes another letter than the one before: with the same one,
+egui finds the layout it kept two frames ago, which does not happen to a person who writes.
+
+| Pass | egui | Core inside egui | egui / core |
+|---|--:|--:|--:|
+| A name, a letter written | 9.9 µs | 14.1 µs | **0.7: the core is dearer** |
+| A name, the caret goes left and right (2 passes) | 11.7 µs | 14.8 µs | **0.8: the core is dearer** |
+| A name, nothing | 4.9 µs | 4.4 µs | 1.1 |
+| 2,000 lines, a letter written | 486 µs | 475 µs | 1.0 |
+| 2,000 lines, the caret goes left and right (2 passes) | 99.9 µs | 16.5 µs | 6 |
+| 2,000 lines, nothing | 34.5 µs | 4.7 µs | 7 |
+
+In a long text nearly all of a key's cost is the layout, which is the same code for both. In a short one the
+core pays about 4 µs for keeping a tree. Undo keeps what changed instead of whole copies of the text, but its
+memory was not measured.
+
 ## 2026-12-23, kept shape plans
 
 Laying out text was 72 % of the core's first frame and 83 % of egui's. 41 % of that was working out, for every

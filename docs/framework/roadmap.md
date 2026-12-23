@@ -9,7 +9,8 @@ move, not the length of the list.
 | 2, first part ✓ | Overlays, scroll bars, disabled parts, pointer shapes | their rows in `capabilities.md` |
 | 2, second part ✓ | A clock, inertia, the bounce at an end, a finger that scrolls | a list moves like one of egui's under the same gesture |
 | 2, third part | Tokens for themes; first panel of a real app (Ábaco) behind a switch | the panel looks and behaves the same, and its frame is cheaper |
-| 3 | Text editing: selection, undo, IME, bidirectional text, clipboard | the tests of egui's own text field pass on it |
+| 3, first part ✓ | Text editing: selection, undo, IME, bidirectional text, clipboard | it does the same as egui's field in long random sessions |
+| 3, second part | A field in a real app; passwords, a menu of its own, tabs, the primary selection of X11 | someone writes in it every day |
 | 4 | Tables and trees with only what is in view, rows of different heights | Celdas's grid and Torno's tree as test loads |
 | 5 | Our own renderer over `wgpu`: kept geometry, damage, loss of the GPU | equal pictures to the current one, and less CPU and GPU time in the comparison |
 | 6 | Inspector, tree viewer and profiler inside any app; catalogue on the web | usable from Código |

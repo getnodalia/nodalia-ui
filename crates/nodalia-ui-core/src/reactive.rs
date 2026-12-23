@@ -216,6 +216,12 @@ impl<T: 'static> Signal<T> {
         self.with(T::clone)
     }
 
+    /// Read the value and keep it, without a copy. Two of the same version are the same `Rc`.
+    pub fn shared(&self) -> Rc<T> {
+        self.with(|_| ());
+        Rc::clone(&self.0.value.borrow())
+    }
+
     /// Replace the value. Readers are told only if it is a different one.
     pub fn set(&self, value: T)
     where

@@ -164,3 +164,31 @@ fn externally_shortened_text_clamps_both_persisted_endpoints() {
         }
     }
 }
+
+/// Typed, pasted or composed, the caret goes where the next letter will.
+#[test]
+fn cursor_stays_by_what_was_written_where_the_direction_changes() {
+    let events = [
+        Event::Text("א".to_owned()),
+        Event::Paste("א".to_owned()),
+        Event::Ime(egui::ImeEvent::Commit("א".to_owned())),
+    ];
+    for event in events {
+        let ctx = Context::default();
+        let id = Id::unique("written-by-a-boundary");
+        let mut text = "one".to_owned();
+        frame(&ctx, id, &mut text, vec![]);
+        let mut state = TextEdit::load_state(&ctx, id).expect("text state");
+        let start = CCursorRange::one(CCursor::new(0));
+        state.cursor.set_char_range(Some(start));
+        state.store(&ctx, id);
+        // Between Latin letters, or the paragraph would be read from the right.
+        frame(&ctx, id, &mut text, vec![Event::Text("x".to_owned())]);
+        let (_, before) = frame(&ctx, id, &mut text, vec![]);
+        let (cursor, x) = frame(&ctx, id, &mut text, vec![event.clone()]);
+        assert_eq!(text, "xאone");
+        assert_eq!(cursor.index.0, 2);
+        // On its left, where a second Hebrew letter goes, and not on its right with the "o".
+        assert_eq!(x, before, "after {event:?}");
+    }
+}

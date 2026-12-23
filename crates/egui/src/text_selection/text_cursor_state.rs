@@ -180,6 +180,8 @@ impl TextCursorState {
                         // Plain shift-click of a plain selection:
                         self.granular_drag = None;
                         cursor_range.primary = cursor_at_pointer;
+                        // The column up and down keep to is now this one.
+                        cursor_range.h_pos = None;
                         self.ccursor_range = Some(cursor_range);
                     } else {
                         // A subsequent drag continues extending by the same granularity:
@@ -214,6 +216,7 @@ impl TextCursorState {
                     self.ccursor_range = Some(new_range);
                 } else if let Some(mut cursor_range) = self.range(galley) {
                     cursor_range.primary = cursor_at_pointer;
+                    cursor_range.h_pos = None;
                     self.set_char_range(Some(cursor_range));
                 }
                 true

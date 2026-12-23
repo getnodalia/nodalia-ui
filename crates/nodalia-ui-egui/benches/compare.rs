@@ -9,6 +9,7 @@ use std::rc::Rc;
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use egui::{Context, Pos2, RawInput, Ui, vec2};
+use nodalia_ui_core::field::TextField;
 use nodalia_ui_core::geometry::Size;
 use nodalia_ui_core::reactive::Signal;
 use nodalia_ui_core::scene::FixedMeasurer;
@@ -237,6 +238,157 @@ fn scroll(c: &mut Criterion) {
     }
 }
 
+/// Someone who writes: passes with the keyboard in the field and 10 ms between them.
+struct Writer {
+    ctx: Context,
+    time: f64,
+    letter: u32,
+    add: Box<dyn FnMut(&mut Ui)>,
+}
+
+impl Writer {
+    fn new(ctx: Context, add: impl FnMut(&mut Ui) + 'static) -> Self {
+        let add = Box::new(add);
+        let mut this = Self {
+            ctx,
+            time: 0.0,
+            letter: 0,
+            add,
+        };
+        this.pass(Vec::new());
+        this.pass(Vec::new());
+        this
+    }
+
+    fn egui(text: String, many_lines: bool) -> Self {
+        let mut text = text;
+        Self::new(context(), move |ui| {
+            let edit = if many_lines {
+                egui::TextEdit::multiline(&mut text)
+            } else {
+                egui::TextEdit::singleline(&mut text)
+            };
+            let edit = edit.id(egui::Id::unique("field"));
+            let edit = edit.frame(egui::Frame::NONE).desired_width(WINDOW.x);
+            ui.add(edit).request_focus();
+        })
+    }
+
+    fn core(text: String, many_lines: bool) -> Self {
+        let field = TextField::new(Signal::new(text));
+        let field = if many_lines {
+            field.many_lines(1)
+        } else {
+            field
+        };
+        let mut host = Host::new(column([field.view()]));
+        Self::new(context(), move |ui| {
+            host.show(ui, WINDOW).request_focus();
+        })
+    }
+
+    fn pass(&mut self, events: Vec<egui::Event>) -> egui::FullOutput {
+        self.time += 0.01;
+        let input = RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, WINDOW)),
+            time: Some(self.time),
+            events,
+            ..RawInput::default()
+        };
+        let mut output = self.ctx.run_ui(input, &mut self.add);
+        output.textures_delta.clear();
+        output
+    }
+
+    fn key(&mut self, key: egui::Key) -> egui::FullOutput {
+        self.pass(vec![egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }])
+    }
+
+    /// Another letter in place of the last one, so that the text is new and always as long.
+    fn write(&mut self) -> egui::FullOutput {
+        self.letter = (self.letter + 1) % 200;
+        let letter = char::from_u32('à' as u32 + self.letter).unwrap_or('a');
+        let select = egui::Event::Key {
+            key: egui::Key::ArrowLeft,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::SHIFT,
+        };
+        self.pass(vec![select, egui::Event::Text(letter.to_string())])
+    }
+
+    /// The text around the caret as an input method gets it, and where the caret is.
+    fn state(&mut self) -> (String, i32) {
+        let ime = self.pass(Vec::new()).platform_output.ime;
+        let ime = ime.expect("someone writes");
+        let around = ime.surrounding_text.available().expect("known");
+        (around.text.clone(), ime.cursor_rect.center().y as i32)
+    }
+}
+
+/// A name, and 2,000 lines of 60 letters: a letter that is written, a caret that moves, and
+/// a pass in which nothing happens to the field.
+fn field(c: &mut Criterion) {
+    let line = "the quick brown fox jumps over the lazy dog, and then sleeps\n";
+    for (name, text, many_lines) in [
+        ("a_name", "Ada Lovelace".to_owned(), false),
+        ("2000_lines", line.repeat(2000), true),
+    ] {
+        let start = || {
+            let (text, other) = (text.clone(), text.clone());
+            let mut both = [
+                Writer::egui(text, many_lines),
+                Writer::core(other, many_lines),
+            ];
+            for writer in &mut both {
+                // From wherever each of them starts to the same place, near the start.
+                writer.pass(vec![egui::Event::Key {
+                    key: egui::Key::Home,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::COMMAND | egui::Modifiers::CTRL,
+                }]);
+                if many_lines {
+                    writer.key(egui::Key::ArrowDown);
+                }
+                writer.pass(vec![egui::Event::Text("a".to_owned())]);
+            }
+            both
+        };
+        let [mut egui, mut core] = start();
+        assert_eq!(egui.state(), core.state(), "they do not hold the same");
+
+        for case in ["write", "move_the_caret", "nothing"] {
+            let mut group = c.benchmark_group(format!("field/{name}/{case}/pass"));
+            for (which, mut writer) in ["egui", "core_in_egui"].into_iter().zip(start()) {
+                group.bench_function(which, |b| {
+                    b.iter(|| match case {
+                        "write" => {
+                            black_box(writer.write());
+                        }
+                        "move_the_caret" => {
+                            black_box(writer.key(egui::Key::ArrowLeft));
+                            black_box(writer.key(egui::Key::ArrowRight));
+                        }
+                        _ => {
+                            black_box(writer.pass(Vec::new()));
+                        }
+                    });
+                });
+            }
+            group.finish();
+        }
+    }
+}
+
 /// The core by itself, with text of a fixed width: how its cost grows with the interface.
 fn core_alone(c: &mut Criterion) {
     let mut group = c.benchmark_group("core_alone/one_label_changes");
@@ -258,5 +410,5 @@ fn core_alone(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, panel, scroll, core_alone);
+criterion_group!(benches, panel, scroll, field, core_alone);
 criterion_main!(benches);

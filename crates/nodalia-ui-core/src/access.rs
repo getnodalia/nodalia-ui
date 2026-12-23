@@ -14,6 +14,10 @@ pub enum Role {
     Canvas,
     Menu,
     MenuItem,
+    /// One line that can be written.
+    TextField,
+    /// Text of any length that can be written.
+    TextArea,
     /// Nothing outside it can be used while it is open.
     Dialog,
 }
@@ -27,6 +31,8 @@ pub struct Semantics {
     pub checked: Option<bool>,
     /// Position and count in a set, of which only a part may be in the tree.
     pub position: Option<(usize, usize)>,
+    /// A text that can be read and copied, but not written.
+    pub read_only: bool,
 }
 
 impl Semantics {
@@ -37,6 +43,7 @@ impl Semantics {
             value: None,
             checked: None,
             position: None,
+            read_only: false,
         }
     }
 

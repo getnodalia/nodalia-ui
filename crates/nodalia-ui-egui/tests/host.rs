@@ -1,10 +1,14 @@
 //! A core interface inside an egui window: it takes part like any widget.
 
-use egui::accesskit::{Action, ActionRequest, NodeId, Role, Toggled, TreeId, TreeUpdate};
+use egui::accesskit::{
+    Action, ActionData, ActionRequest, NodeId, Role, TextPosition, TextSelection, Toggled, TreeId,
+    TreeUpdate,
+};
 use egui::{
     Context, Event, Key, Modifiers, PointerButton, Pos2, RawInput, TouchDeviceId, TouchId,
     TouchPhase, pos2, vec2,
 };
+use nodalia_ui_core::field::TextField;
 use nodalia_ui_core::geometry::Point;
 use nodalia_ui_core::overlay::{OverlayKind, Placement};
 use nodalia_ui_core::reactive::Signal;
@@ -38,11 +42,14 @@ impl App {
 
     /// The interface between two egui buttons, at (8, 40).
     fn pass(&mut self, events: Vec<Event>) -> egui::FullOutput {
-        let input = RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, vec2(300.0, 300.0))),
+        self.pass_with(RawInput {
             events,
             ..RawInput::default()
-        };
+        })
+    }
+
+    fn pass_with(&mut self, mut input: RawInput) -> egui::FullOutput {
+        input.screen_rect = Some(egui::Rect::from_min_size(Pos2::ZERO, vec2(300.0, 300.0)));
         let Self {
             ctx,
             host,
@@ -639,4 +646,155 @@ fn a_list_moves_like_a_scroll_area_of_egui() {
         );
     }
     assert!(furthest < -5.0 && bar.stretch.get() == 0.0, "{furthest}");
+}
+
+/// One field with the keyboard.
+fn writing(name: &str) -> (App, Signal<String>) {
+    let value = Signal::new(name.to_owned());
+    let field = TextField::new(value.clone()).label("Name");
+    let mut app = App::new(Host::new(column([field.view()])));
+    app.pass(vec![]);
+    app.key(Key::Tab, Modifiers::NONE);
+    app.key(Key::Tab, Modifiers::NONE);
+    app.key(Key::End, Modifiers::NONE);
+    (app, value)
+}
+
+#[test]
+fn an_input_method_shows_what_it_composes_and_knows_where() {
+    let (mut app, value) = writing("one ");
+    let ime = |out: egui::FullOutput| out.platform_output.ime.expect("someone writes");
+    let before = ime(app.pass(vec![]));
+    let compose = |text: &str| {
+        Event::Ime(egui::ImeEvent::Preedit {
+            text: text.to_owned(),
+            active_range_chars: Some(0..1),
+        })
+    };
+    let out = app.pass(vec![compose("かな")]);
+    assert!(drawn(&out, "one かな").is_some(), "in its place");
+    assert_eq!(value.get(), "one ", "but not written yet");
+    let composing = ime(out);
+    assert!(composing.cursor_rect.left() > before.cursor_rect.left());
+    let around = composing.surrounding_text.available().expect("known");
+    assert_eq!((around.text.as_str(), around.cursor), ("one ", 4));
+
+    app.key(Key::Backspace, Modifiers::NONE);
+    assert_eq!(value.get(), "one ", "keys are the input method's meanwhile");
+    app.pass(vec![Event::Ime(egui::ImeEvent::Commit("仮名".to_owned()))]);
+    assert_eq!(value.get(), "one 仮名");
+    app.key(Key::Backspace, Modifiers::NONE);
+    assert_eq!(value.get(), "one 仮");
+
+    // Elsewhere, there is nothing to write in.
+    app.key(Key::Tab, Modifiers::NONE);
+    let out = app.pass(vec![]);
+    assert!(out.platform_output.ime.is_none());
+}
+
+#[test]
+fn a_screen_reader_writes_in_a_field() {
+    let (mut app, value) = writing("one two");
+    app.ctx.enable_accesskit();
+    app.pass(vec![]);
+    let update = |app: &mut App| {
+        let out = app.pass(vec![]);
+        out.platform_output.accesskit_update.expect("on")
+    };
+    let tree = update(&mut app);
+    let (field, node) = find(&tree, Role::TextInput).next().expect("the field");
+    assert_eq!(
+        (node.label(), node.value()),
+        (Some("Name"), Some("one two"))
+    );
+    let caret = node.text_selection().expect("where the caret is").focus;
+    assert_eq!(caret.character_index, 7);
+
+    let ask = |app: &mut App, action: Action, data: ActionData| {
+        app.pass(vec![Event::AccessKitActionRequest(ActionRequest {
+            action,
+            target_tree: TreeId::ROOT,
+            target_node: *field,
+            data: Some(data),
+        })]);
+    };
+    let place = |character_index| TextPosition {
+        node: caret.node,
+        character_index,
+    };
+    let two = TextSelection {
+        anchor: place(4),
+        focus: place(7),
+    };
+    ask(
+        &mut app,
+        Action::SetTextSelection,
+        ActionData::SetTextSelection(two),
+    );
+    let tree = update(&mut app);
+    let (_, node) = find(&tree, Role::TextInput).next().expect("the field");
+    assert_eq!(node.text_selection(), Some(&two));
+    let words = |w: &str| ActionData::Value(w.into());
+    ask(&mut app, Action::ReplaceSelectedText, words("three"));
+    assert_eq!(value.get(), "one three");
+    ask(&mut app, Action::SetValue, words("four"));
+    assert_eq!(value.get(), "four");
+    app.key(Key::Z, Modifiers::CTRL | Modifiers::COMMAND);
+    assert_eq!(value.get(), "one three", "and it can be undone");
+}
+
+#[test]
+fn a_caret_blinks_only_in_the_window_in_use() {
+    let (mut app, _) = writing("one");
+    let mut wait = |focused| {
+        let mut last = core::time::Duration::ZERO;
+        // What the first ones ask for is about something else, as the window that got the focus.
+        for _ in 0..5 {
+            let input = RawInput {
+                focused,
+                time: Some(100.0),
+                ..RawInput::default()
+            };
+            let out = app.pass_with(input);
+            last = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+        }
+        last
+    };
+    let blink = wait(true).as_secs_f32();
+    assert!((0.2..2.0).contains(&blink), "waits {blink} s");
+    assert_eq!(wait(false), core::time::Duration::MAX, "asks for nothing");
+}
+
+#[test]
+fn letters_nobody_writes_are_for_menus() {
+    let chosen = Signal::new(0);
+    let open = Signal::new(true);
+    let picked = chosen.clone();
+    let item = move |name: &'static str, i: i32| {
+        let chosen = picked.clone();
+        menu_item(name, move || chosen.set(i), move |_| text(name))
+    };
+    let menu = popup(
+        "File",
+        open,
+        OverlayKind::Menu,
+        Placement::Below,
+        text("File"),
+        move || column([item("Open", 1), item("Save", 2)]),
+    );
+    let mut app = App::new(Host::new(column([menu])));
+    app.pass(vec![]);
+    app.pass(vec![]);
+    app.pass(vec![Event::Text("s".to_owned())]);
+    app.key(Key::Enter, Modifiers::NONE);
+    assert_eq!(chosen.get(), 2);
+}
+
+#[test]
+fn a_field_without_the_keyboard_waits_for_nothing() {
+    let (mut app, _) = writing("one");
+    assert!(app.host.core().next_frame().is_some());
+    app.key(Key::Tab, Modifiers::NONE);
+    app.pass(vec![]);
+    assert_eq!(app.host.core().next_frame(), None);
 }

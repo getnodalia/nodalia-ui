@@ -88,6 +88,11 @@ impl Screen {
                                 );
                             }
                         }
+                        Command::Shaped { at, layout, color } => {
+                            let ink = hash(&format!("{color:?}{opacity}"));
+                            let r = Rect::from_size(*at, layout.size());
+                            self.fill(r.translate(placed.origin), &cut, ink);
+                        }
                         Command::Rect {
                             rect, fill, stroke, ..
                         } => {

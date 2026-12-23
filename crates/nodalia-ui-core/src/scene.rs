@@ -3,6 +3,7 @@
 use alloc::rc::Rc;
 
 use crate::geometry::{Point, Rect, Size};
+use crate::text::{Caret, FixedLayout, TextLayout};
 
 /// An sRGB colour with separate (not premultiplied) opacity.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -118,7 +119,7 @@ impl TextStyle {
 }
 
 /// One thing to draw, in the coordinates of the element that draws it.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone)]
 pub enum Command {
     Rect {
         rect: Rect,
@@ -135,6 +136,74 @@ pub enum Command {
         style: TextStyle,
         color: Color,
     },
+    /// Text that is laid out already, from `at`.
+    Shaped {
+        at: Point,
+        layout: Rc<dyn TextLayout>,
+        color: Color,
+    },
+}
+
+impl PartialEq for Command {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (
+                Self::Rect {
+                    rect,
+                    radius,
+                    fill,
+                    stroke,
+                },
+                Self::Rect {
+                    rect: r,
+                    radius: a,
+                    fill: f,
+                    stroke: s,
+                },
+            ) => (rect, radius, fill, stroke) == (r, a, f, s),
+            (
+                Self::Line { points, stroke },
+                Self::Line {
+                    points: p,
+                    stroke: s,
+                },
+            ) => (points, stroke) == (p, s),
+            (
+                Self::Text {
+                    rect,
+                    text,
+                    style,
+                    color,
+                },
+                Self::Text {
+                    rect: r,
+                    text: t,
+                    style: s,
+                    color: c,
+                },
+            ) => (rect, text, style, color) == (r, t, s, c),
+            (
+                Self::Shaped { at, layout, color },
+                Self::Shaped {
+                    at: a,
+                    layout: l,
+                    color: c,
+                },
+            ) => (at, color) == (a, c) && Rc::ptr_eq(layout, l),
+            _ => false,
+        }
+    }
+}
+
+impl core::fmt::Debug for Command {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Rect { rect, fill, .. } => write!(f, "Rect({rect:?}, {fill:?})"),
+            Self::Line { points, stroke } => write!(f, "Line({points:?}, {stroke:?})"),
+            Self::Text { rect, text, .. } => write!(f, "Text({rect:?}, {text:?})"),
+            Self::Shaped { at, layout, .. } => write!(f, "Shaped({at:?}, {:?})", layout.size()),
+        }
+    }
 }
 
 impl Command {
@@ -161,6 +230,10 @@ impl Command {
             Self::Text { rect, style, .. } => {
                 // Accents and slanted letters reach outside their line box.
                 rect.expand(style.size.max(0.0) * 0.25)
+            }
+            Self::Shaped { at, layout, .. } => {
+                let row = layout.caret_rect(Caret::default()).height();
+                Rect::from_size(*at, layout.size()).expand(row * 0.25)
             }
         }
     }
@@ -218,6 +291,10 @@ impl Painter {
 pub trait TextMeasurer {
     /// The size of `text` in at most `max_width`, which may be infinite, wrapped or cut as `style` says.
     fn measure(&self, text: &str, style: TextStyle, max_width: f32) -> Size;
+
+    /// Lay out `text` to edit it. With [`Wrap::Line`] all of it is in one row, whatever its width and whatever
+    /// ends of line it has.
+    fn shape(&self, text: &str, style: TextStyle, max_width: f32) -> Rc<dyn TextLayout>;
 }
 
 /// Every character is half as wide as the text size, and a line is 1.25 times as high.
@@ -244,5 +321,9 @@ impl TextMeasurer for FixedMeasurer {
             lines += count.div_ceil(per_line).max(1);
         }
         Size::new(widest as f32 * advance, lines as f32 * style.size * 1.25)
+    }
+
+    fn shape(&self, text: &str, style: TextStyle, max_width: f32) -> Rc<dyn TextLayout> {
+        Rc::new(FixedLayout::new(text, style, max_width))
     }
 }

@@ -21,6 +21,7 @@ use crate::overlay::{Overlay, OverlayKind};
 use crate::reactive::{Tracker, untracked};
 use crate::region::Region;
 use crate::scene::{Command, Painter, TextMeasurer, TextStyle};
+use crate::text::{Selection, TextLayout};
 use crate::view::View;
 
 /// Elements nested deeper than this are left out: layout recurses, and the stack is finite.
@@ -86,11 +87,43 @@ pub trait Widget: 'static {
         None
     }
 
+    /// What an input method and a screen reader have to know, for an element that edits text.
+    fn text_input(&self) -> Option<TextInput> {
+        None
+    }
+
     /// How the element is shown on top of the rest, if it is. Asked once, when it is made. Its parent
     /// lays it out like any child, and has no say in its limits, its place or what cuts it.
     fn overlay(&self) -> Option<Overlay> {
         None
     }
+}
+
+/// The text that has the keyboard. See [`Ui::text_input`].
+#[derive(Clone)]
+pub struct TextInput {
+    /// The element it is in.
+    pub id: Option<NodeId>,
+    pub bounds: Rect,
+    /// Where the text begins, which is outside of `bounds` when it is scrolled.
+    pub origin: Point,
+    pub caret: Rect,
+    /// Without what is being composed.
+    pub text: Rc<String>,
+    pub selection: Selection,
+    /// As it is shown, with what is being composed.
+    pub layout: Rc<dyn TextLayout>,
+    pub shown_selection: Selection,
+    pub read_only: bool,
+    /// Whether the last change came from the input method.
+    pub by_input_method: bool,
+}
+
+/// How long a caret is shown and then hidden, in seconds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Blink {
+    pub on: f64,
+    pub off: f64,
 }
 
 struct Node {
@@ -225,12 +258,27 @@ pub struct Ui {
     now: Option<f64>,
     /// How long the last frame took, or 0 without a clock.
     frame: f64,
-    /// Who asked for a frame, and when.
-    waiting: Vec<(NodeId, f64)>,
+    /// Who asked for a frame.
+    waiting: Vec<Waiting>,
+    blink: Option<Blink>,
+    apple: bool,
+    /// How many times the fonts may have changed.
+    fonts: u64,
+    copied: Option<String>,
+    drops_composition: bool,
+    /// Parts of elements to bring into view once everything has its place.
+    reveals: Vec<(NodeId, Rect)>,
     fingers: bool,
     bounce: bool,
     outer_scroll: bool,
     touch: Option<Touch>,
+}
+
+struct Waiting {
+    id: NodeId,
+    asked: f64,
+    /// Not before this time.
+    due: f64,
 }
 
 /// A finger on the screen that may scroll.
@@ -276,6 +324,12 @@ impl Ui {
             now: None,
             frame: 0.0,
             waiting: Vec::new(),
+            blink: None,
+            apple: cfg!(target_os = "macos"),
+            fonts: 0,
+            copied: None,
+            drops_composition: false,
+            reveals: Vec::new(),
             fingers: false,
             bounce: true,
             outer_scroll: false,
@@ -318,28 +372,98 @@ impl Ui {
         };
         if now <= last {
             // Another pass of the same frame, or a clock that was set back.
-            for (_, asked) in &mut self.waiting {
-                *asked = asked.min(now);
+            for w in &mut self.waiting {
+                let wait = w.due - w.asked;
+                w.asked = w.asked.min(now);
+                w.due = w.due.min(now + wait);
             }
             return;
         }
         self.frame = (now - last).clamp(0.001, 0.1);
-        for (id, asked) in core::mem::take(&mut self.waiting) {
-            self.send(id, &Event::Frame(now - asked));
+        let (due, later) = core::mem::take(&mut self.waiting)
+            .into_iter()
+            .partition(|w: &Waiting| w.due <= now);
+        self.waiting = later;
+        for w in due {
+            self.send(w.id, &Event::Frame(now - w.asked));
         }
     }
 
     /// Whether something is moving, so that the host has to go on giving it frames.
     pub fn wants_frame(&self) -> bool {
-        !self.waiting.is_empty()
+        self.next_frame() == Some(0.0)
     }
 
-    fn request_frame(&mut self, id: NodeId) {
-        if let Some(now) = self.now
-            && !self.waiting.iter().any(|(other, _)| *other == id)
-        {
-            self.waiting.push((id, now));
+    /// In how many seconds something will change by itself, if it will: 0 while something is moving.
+    pub fn next_frame(&self) -> Option<f64> {
+        let now = self.now?;
+        let waits = self.waiting.iter().map(|w| (w.due - now).max(0.0));
+        waits.reduce(f64::min)
+    }
+
+    fn request_frame(&mut self, id: NodeId, wait: f64) {
+        if !wait.is_finite() {
+            self.waiting.retain(|w| w.id != id);
+            return;
         }
+        let Some(now) = self.now else {
+            return;
+        };
+        let due = now + wait;
+        if let Some(waiting) = self.waiting.iter_mut().find(|w| w.id == id) {
+            waiting.due = due;
+        } else {
+            self.waiting.push(Waiting {
+                id,
+                asked: now,
+                due,
+            });
+        }
+    }
+
+    /// How carets blink. They do not without it, nor should they in a window that does not have the keyboard.
+    pub fn set_blink(&mut self, blink: Option<Blink>) {
+        let blink = blink.filter(|b| b.on > 0.0 && b.off > 0.0);
+        if self.blink != blink {
+            self.blink = blink;
+            if let Some(id) = self.text_input().and_then(|input| input.id) {
+                self.send(id, &Event::Frame(0.0));
+            }
+        }
+    }
+
+    /// Whether the keys that move a caret are those of a Mac. Where this crate was built for one, they are.
+    pub fn set_apple_keys(&mut self, on: bool) {
+        self.apple = on;
+    }
+
+    /// What was copied or cut since the last time, for the clipboard of the system.
+    pub fn take_copied(&mut self) -> Option<String> {
+        self.copied.take()
+    }
+
+    /// Whether the input method has to forget what it was composing: the caret went elsewhere.
+    pub fn take_drops_composition(&mut self) -> bool {
+        core::mem::take(&mut self.drops_composition)
+    }
+
+    /// The text that has the keyboard, in the coordinates of the window.
+    pub fn text_input(&self) -> Option<TextInput> {
+        let id = self.focus?;
+        let node = self.node(id)?;
+        let widget = node.widget.as_ref()?;
+        let mut input = untracked(|| widget.text_input())?;
+        input.id = Some(id);
+        input.bounds = input.bounds.translate(node.origin);
+        input.origin = input.origin + node.origin;
+        input.caret = input.caret.translate(node.origin);
+        Some(input)
+    }
+
+    /// Give an event to one element, from something that is not the person's hands. Returns whether it was
+    /// used, which it is not if the element is disabled or behind a dialog.
+    pub fn tell(&mut self, id: NodeId, event: &Event) -> bool {
+        self.is_reached(id) && self.send(id, event)
     }
 
     /// Say whether there are fingers on the trackpad. What they hold past its end does not come back until they
@@ -409,6 +533,7 @@ impl Ui {
 
     /// Lay out and paint everything again: the fonts or the scale changed.
     pub fn invalidate_all(&mut self) {
+        self.fonts += 1;
         let ids: Vec<NodeId> = self.ids().collect();
         for id in ids {
             self.request_layout(id);
@@ -598,7 +723,14 @@ impl Ui {
         // What moved may be under a pointer that did not.
         let moved = self.work.laid_out + self.work.moved > 0;
         let under = moved && self.hover(self.pointer);
-        if self.settle() || under {
+        let mut again = self.settle() || under;
+        for (id, part) in core::mem::take(&mut self.reveals) {
+            if let Some(origin) = self.node(id).map(|n| n.origin) {
+                self.reveal_part(Some(id), part.translate(origin));
+                again = true;
+            }
+        }
+        if again {
             self.arrange();
         }
         self.paint();
@@ -838,7 +970,7 @@ impl Ui {
                 self.work.painted += 1;
             }
             if frame {
-                self.request_frame(id);
+                self.request_frame(id, 0.0);
             }
             let Some(node) = self.node_mut(id) else {
                 continue;
@@ -1113,11 +1245,33 @@ impl Ui {
         self.focus.is_some()
     }
 
+    /// To the next element of a menu whose name begins with a letter.
+    fn focus_letter(&mut self, menu: NodeId, letter: char) -> bool {
+        let named = |id: &NodeId| {
+            let widget = self.node(*id).and_then(|n| n.widget.as_ref());
+            let label = widget.and_then(|w| untracked(|| w.semantics())?.label);
+            let first = label.and_then(|l| l.chars().next());
+            first.is_some_and(|c| c.to_lowercase().eq(letter.to_lowercase()))
+        };
+        let order = self.focus_order(menu);
+        let at = order.iter().position(|id| Some(*id) == self.focus);
+        let (before, after) = order.split_at(at.map_or(0, |i| i + 1));
+        let Some(next) = after.iter().chain(before).copied().find(named) else {
+            return false;
+        };
+        self.set_focus(Some(next));
+        self.reveal(Some(next));
+        true
+    }
+
     /// Tell what an element is in to bring it into view.
     fn reveal(&mut self, id: Option<NodeId>) {
-        let Some(bounds) = id.and_then(|id| self.bounds(id)) else {
-            return;
-        };
+        if let Some(bounds) = id.and_then(|id| self.bounds(id)) {
+            self.reveal_part(id, bounds);
+        }
+    }
+
+    fn reveal_part(&mut self, id: Option<NodeId>, bounds: Rect) {
         for above in self.ancestors(id) {
             if let Some(origin) = self.node(above).map(|n| n.origin) {
                 let place = bounds.translate(Point::ZERO - origin);
@@ -1126,12 +1280,17 @@ impl Ui {
         }
     }
 
-    /// Press an element as an assistive technology does, without a pointer.
-    pub fn activate(&mut self, id: NodeId) {
+    /// Whether an element is enabled, and no dialog is in front of it.
+    fn is_reached(&self, id: NodeId) -> bool {
         let holding = self.holding();
         let within = self.overlay_of(id).map(|(id, _)| id);
         let reached = holding.is_empty() || holding.iter().any(|(id, _)| Some(*id) == within);
-        if !reached || !self.is_enabled(id) {
+        reached && self.is_enabled(id)
+    }
+
+    /// Press an element as an assistive technology does, without a pointer.
+    pub fn activate(&mut self, id: NodeId) {
+        if !self.is_reached(id) {
             return;
         }
         self.set_focus(Some(id));
@@ -1222,11 +1381,21 @@ impl Ui {
                     (Key::Up | Key::Down, Some((_, OverlayKind::Menu))) => {
                         self.move_focus(*key == Key::Up)
                     }
+                    (Key::Character(letter), Some((menu, OverlayKind::Menu)))
+                        if !modifiers.control && !modifiers.command && !modifiers.alt =>
+                    {
+                        self.focus_letter(menu, *letter)
+                    }
                     _ => false,
                 }
             }
+            Event::Text(_) | Event::Ime(_) | Event::Copy | Event::Cut | Event::Paste(_) => {
+                self.bubble(self.focus, event)
+            }
             Event::PointerEnter
             | Event::Focus(_)
+            | Event::SetText(_)
+            | Event::Select(_)
             | Event::Dismiss
             | Event::Reveal(_)
             | Event::Overscroll { .. }
@@ -1415,10 +1584,18 @@ impl Ui {
             layout: false,
             paint: false,
             capture: None,
-            frame: false,
+            frame: None,
             frame_time: self.frame,
             fingers: self.fingers,
             bounce: self.bounce,
+            now: self.now,
+            blink: self.blink,
+            apple: self.apple,
+            fonts: self.fonts,
+            measurer: Rc::clone(&self.measurer),
+            copied: None,
+            drops_composition: false,
+            reveal: None,
         };
         let used = untracked(|| widget.event(&mut cx, &event));
         let EventCx {
@@ -1426,8 +1603,18 @@ impl Ui {
             paint,
             capture,
             frame,
+            copied,
+            drops_composition,
+            reveal,
             ..
         } = cx;
+        self.copied = copied.or_else(|| self.copied.take());
+        self.drops_composition |= drops_composition;
+        if let Some(part) = reveal {
+            // Only where it is now matters.
+            self.reveals.retain(|(of, _)| *of != id);
+            self.reveals.push((id, part));
+        }
         if let Some(node) = self.node_mut(id) {
             node.widget = Some(widget);
         }
@@ -1440,8 +1627,8 @@ impl Ui {
         if let Some(yields) = capture {
             (self.capture, self.capture_yields) = (Some(id), yields);
         }
-        if frame {
-            self.request_frame(id);
+        if let Some(wait) = frame {
+            self.request_frame(id, wait);
         }
         used
     }
@@ -1551,6 +1738,22 @@ impl LayoutCx<'_> {
         self.ui.work.measured += 1;
         self.ui.measurer.measure(text, style, max_width)
     }
+
+    /// Another number whenever the fonts may have changed.
+    pub(crate) fn fonts(&self) -> u64 {
+        self.ui.fonts
+    }
+
+    /// Lay out a text to edit it.
+    pub fn shape_text(
+        &mut self,
+        text: &str,
+        style: TextStyle,
+        max_width: f32,
+    ) -> Rc<dyn TextLayout> {
+        self.ui.work.measured += 1;
+        self.ui.measurer.shape(text, style, max_width)
+    }
 }
 
 impl Ui {
@@ -1573,10 +1776,19 @@ pub struct EventCx {
     paint: bool,
     /// Whether it lets go of the pointer for a scroll.
     capture: Option<bool>,
-    frame: bool,
+    /// In how many seconds.
+    frame: Option<f64>,
     frame_time: f64,
     fingers: bool,
     bounce: bool,
+    now: Option<f64>,
+    blink: Option<Blink>,
+    apple: bool,
+    fonts: u64,
+    measurer: Rc<dyn TextMeasurer>,
+    copied: Option<String>,
+    drops_composition: bool,
+    reveal: Option<Rect>,
 }
 
 impl EventCx {
@@ -1609,7 +1821,58 @@ impl EventCx {
     /// Get an [`Event::Frame`] before the next frame, for something that is on its way. Without a clock it does
     /// not come; see [`Self::frame_time`].
     pub fn request_frame(&mut self) {
-        self.frame = true;
+        self.frame = Some(0.0);
+    }
+
+    /// Get an [`Event::Frame`] in this many seconds, instead of any that this element asked for before.
+    pub fn request_frame_in(&mut self, seconds: f64) {
+        if seconds.is_finite() {
+            self.frame = Some(seconds.max(0.0));
+        }
+    }
+
+    /// No longer wait for the [`Event::Frame`] this element asked for.
+    pub fn forget_frame(&mut self) {
+        self.frame = Some(f64::INFINITY);
+    }
+
+    /// What time it is in seconds, if the host says.
+    pub fn now(&self) -> Option<f64> {
+        self.now
+    }
+
+    /// How a caret blinks, if it does.
+    pub fn blink(&self) -> Option<Blink> {
+        self.blink
+    }
+
+    pub fn has_apple_keys(&self) -> bool {
+        self.apple
+    }
+
+    /// Another number whenever the fonts may have changed.
+    pub(crate) fn fonts(&self) -> u64 {
+        self.fonts
+    }
+
+    /// Lay out a text to edit it.
+    pub fn shape_text(&self, text: &str, style: TextStyle, max_width: f32) -> Rc<dyn TextLayout> {
+        self.measurer.shape(text, style, max_width)
+    }
+
+    /// Put this on the clipboard.
+    pub fn copy(&mut self, text: impl Into<String>) {
+        self.copied = Some(text.into());
+    }
+
+    /// Have the input method forget what it is composing.
+    pub fn drop_composition(&mut self) {
+        self.drops_composition = true;
+    }
+
+    /// Have what this element is in bring a part of it into view, once everything has its new place.
+    pub fn reveal(&mut self, part: Rect) {
+        self.reveal = Some(part);
     }
 
     /// How long the last frame took in seconds, or 0 if the host does not call [`Ui::tick`].
