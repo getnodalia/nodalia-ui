@@ -12,6 +12,23 @@ core's cannot yet.
 - **shapes**: what the app does to have the shapes of a frame.
 - **frame**: that, and turning them into triangles. egui does this for the whole window in both cases.
 
+## 2026-12-23, kept shape plans
+
+Laying out text was 72 % of the core's first frame and 83 % of egui's. 41 % of that was working out, for every
+label again, which features and lookups of the font apply to its script. A face now keeps those plans, for
+egui and for the core. The same machine as below, nothing else running, before and after one after the other,
+two runs:
+
+| First frame, shapes | Before | After |
+|---|--:|--:|
+| egui | 3,647 · 3,839 µs | 2,489 · 2,333 µs |
+| Core inside egui | 4,202 · 5,144 µs | 2,885 · 2,503 µs |
+| Core / egui | 1.15 · 1.34 | 1.16 · 1.07 |
+
+Instructions of 20 first frames, which do not vary: egui 721 to 436 million, the core 835 to 549 million.
+**The core is still behind**, and no longer inside the frame (418 million against 412): what is left is
+making and dropping 480 signals and their views.
+
 ## 2026-12-23, cycle 2
 
 The same benchmark after overlays, disabled parts, scroll bars, named faces and stacks. A virtual machine
@@ -57,6 +74,6 @@ The core by itself, with text of a fixed width, takes 0.65 to 0.9 µs to change 
 - **Nothing about other frameworks.** Only egui was measured.
 - **egui also rests when nothing happens.** "Nothing changes" matters when something else in the window
   asks for frames: an animation, a moving pointer, a viewport that plays.
-- The first frame is slower because the tree has to be built. It happens once per panel, but it is a
-  loss, and the next cycles should bring it down.
+- The first frame is slower because the signals and the tree have to be made. It happens once per panel, but
+  it is a loss, and the next cycles should bring it down.
 - The list costs the core more than a changed label because rows come in and are built.

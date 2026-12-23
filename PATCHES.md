@@ -54,6 +54,7 @@ CAD app Torno's code began as (SolidCraft), over the same egui 0.37.0.
 | E36 | (this repository) | eframe (web) | pens: every joined report of a `PointerEvent`, the eraser button, no second copy of the pen as a mouse or as a touch, and the hand that holds the pen does nothing | not proposed | the same on the web | Nodalia |
 | E37 | (this repository) | egui-winit | a held mouse button counts as held for E28 without `simulate_touch_screen` too | not proposed | E28 joined the points of a drag into the last one of each frame, so strokes lost their shape | Nodalia |
 | E38 | (this repository) | egui | `Context::register_accesskit_parent` is public | not proposed | accessibility nodes of an interface that is not made of egui widgets (`nodalia-ui-egui`) need their place in the tree | Nodalia |
+| E39 | (this repository) | epaint | a face keeps the last 16 shape plans (script, direction, language, variation) instead of making one for every run of text | not proposed | making the plan was 41 % of laying out a label; the first frame of 480 labels takes a third less | Nodalia |
 
 E1 changes from `e7e37ad`: the hooks are installed in `init_native`, so `create_native` uses them too, and a
 unit test covers installing and replacing them. E2+E3 is the same change as `b02321d` with a `surface_fit`
