@@ -31,6 +31,25 @@ In a long text nearly all of a key's cost is the layout, which is the same code 
 core pays about 4 µs for keeping a tree. Undo keeps what changed instead of whole copies of the text, but its
 memory was not measured.
 
+## 2026-12-23, trackers made only when there is something to remember
+
+Most elements of a tree read nothing that can change, and each made two trackers anyway. A tracker is now made
+the first time a layout or a painting reads something, and keeps what it calls in the same allocation. The
+`first_frame` case, the binaries built from before and after, run one after the other three times on the same
+4-core virtual machine:
+
+| First frame, shapes | Before | After |
+|---|--:|--:|
+| egui | 1.97 · 2.03 · 1.87 ms | 2.16 · 1.93 · 2.08 ms |
+| Core inside egui | 2.47 · 2.60 · 2.56 ms | 2.18 · 2.13 · 2.42 ms |
+| Core / egui | 1.25 · 1.28 · 1.37 | 1.01 · 1.11 · 1.16 |
+
+Instructions, which do not vary: 1.5 million fewer per first frame of the 480 cells, about 5 % of the core's.
+The time gained is larger than that in every run; it is not known why. Timed apart over 20 runs, drawing a
+first frame now costs the core what it costs egui (1,828 and 1,846 µs, medians), making the tree takes
+128 µs where it took 189, and dropping it 115 µs where it took 148.
+**The core is still behind:** making and dropping the tree is work that egui does not have.
+
 ## 2026-12-23, kept shape plans
 
 Laying out text was 72 % of the core's first frame and 83 % of egui's. 41 % of that was working out, for every

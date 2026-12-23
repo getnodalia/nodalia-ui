@@ -31,10 +31,10 @@ always a line of ours: many are ports of other people's patches (`PATCHES.md`, `
 | `emath` | 5,056 | 5,056 | 0 | derived |
 | `epaint` | 23,457 | 18,741 | 4,716 | derived |
 | `epaint_default_fonts` | 114 | 114 | 0 | derived |
-| `nodalia-ui-core` | 8,827 | 0 | 8,827 | **own** |
+| `nodalia-ui-core` | 8,919 | 0 | 8,919 | **own** |
 | `nodalia-ui-egui` | 3,274 | 0 | 3,274 | **own** |
 | `winit` | 82,059 | 59,931 | 22,128 | derived |
-| All | 263,194 | 195,158 | 68,036 | 12,101 own |
+| All | 263,286 | 195,158 | 68,128 | 12,193 own |
 
 74.1 % of the lines are as upstream wrote them; 4.6 % are in parts of our own.
 <!-- /table -->

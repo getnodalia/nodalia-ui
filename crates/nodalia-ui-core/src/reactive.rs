@@ -374,24 +374,31 @@ impl<T: PartialEq + 'static> Memo<T> {
     }
 }
 
-struct TrackerInner {
+/// `F` is what runs when it goes stale, kept in the same allocation.
+struct TrackerInner<F: ?Sized> {
     id: u64,
-    this: Weak<Self>,
+    this: Weak<dyn Observer>,
     reads: RefCell<Reads>,
     stale: Cell<bool>,
-    on_stale: Box<dyn Fn()>,
+    on_stale: F,
 }
 
-impl Observer for TrackerInner {
-    fn mark(&self) -> Vec<Rc<dyn Observer>> {
+impl<F: ?Sized + Fn()> TrackerInner<F> {
+    fn mark_stale(&self) {
         if !self.stale.replace(true) {
             (self.on_stale)();
         }
+    }
+}
+
+impl<F: Fn()> Observer for TrackerInner<F> {
+    fn mark(&self) -> Vec<Rc<dyn Observer>> {
+        self.mark_stale();
         Vec::new()
     }
 }
 
-impl Drop for TrackerInner {
+impl<F: ?Sized> Drop for TrackerInner<F> {
     fn drop(&mut self) {
         self.reads.get_mut().unsubscribe(self.id);
     }
@@ -399,38 +406,63 @@ impl Drop for TrackerInner {
 
 /// Runs code and knows when what it read has changed.
 #[derive(Clone)]
-pub struct Tracker(Rc<TrackerInner>);
+pub struct Tracker(Rc<TrackerInner<dyn Fn()>>);
 
 impl Tracker {
     /// `on_stale` is called once when something the last run read may have changed. It should only take
     /// note: it runs inside the `set` that caused it.
     pub fn new(on_stale: impl Fn() + 'static) -> Self {
-        Self(Rc::new_cyclic(|this| TrackerInner {
-            id: next_id(),
-            this: Weak::clone(this),
-            reads: RefCell::new(Reads::default()),
-            stale: Cell::new(false),
-            on_stale: Box::new(on_stale),
+        Self(Rc::new_cyclic(|this| {
+            let this: Weak<dyn Observer> = Weak::<TrackerInner<_>>::clone(this);
+            TrackerInner {
+                id: next_id(),
+                this,
+                reads: RefCell::new(Reads::default()),
+                stale: Cell::new(false),
+                on_stale,
+            }
         }))
     }
 
     /// Run `f` and remember what it reads, in place of what the last run read.
     pub fn observe<R>(&self, f: impl FnOnce() -> R) -> R {
+        self.forget();
+        let (result, reads) = collect(f);
+        self.remember(reads);
+        result
+    }
+
+    /// [`Self::observe`] with a tracker that is only made once there is something to remember: most
+    /// elements of a tree read nothing that can change.
+    pub(crate) fn observe_in<R, N: Fn() + 'static>(
+        slot: &mut Option<Self>,
+        on_stale: impl FnOnce() -> N,
+        f: impl FnOnce() -> R,
+    ) -> R {
+        if let Some(tracker) = slot {
+            return tracker.observe(f);
+        }
+        let (result, reads) = collect(f);
+        if !reads.sources.is_empty() {
+            slot.insert(Self::new(on_stale())).remember(reads);
+        }
+        result
+    }
+
+    fn forget(&self) {
+        self.0.reads.take().unsubscribe(self.0.id);
+        self.0.stale.set(false);
+    }
+
+    fn remember(&self, reads: Reads) {
         let inner = &self.0;
-        inner.reads.take().unsubscribe(inner.id);
-        inner.stale.set(false);
-        let run = Run::start(Some(Reads::default()));
-        let result = f();
-        let reads = run.finish();
-        let this: Weak<dyn Observer> = Weak::<TrackerInner>::clone(&inner.this);
-        reads.subscribe(inner.id, &this);
+        reads.subscribe(inner.id, &inner.this);
         // Something that was read and then set during the run is out of date already.
         let changed = reads.changed();
         inner.reads.replace(reads);
         if changed {
-            inner.mark();
+            inner.mark_stale();
         }
-        result
     }
 
     /// Whether what the last run read has really changed. A memo that came to the same value has not.
@@ -444,6 +476,13 @@ impl Tracker {
         self.0.stale.set(changed);
         changed
     }
+}
+
+/// Run `f` and collect what it reads.
+fn collect<R>(f: impl FnOnce() -> R) -> (R, Reads) {
+    let run = Run::start(Some(Reads::default()));
+    let result = f();
+    (result, run.finish())
 }
 
 #[cfg(test)]
@@ -614,5 +653,45 @@ mod tests {
         a.set(1);
         assert!(tracker.changed());
         assert!(RUNS.with(|r| r.borrow().is_empty()));
+    }
+
+    #[test]
+    fn a_tracker_is_made_only_once_something_is_read() {
+        let (stale, told) = counter();
+        let a = Signal::new(1);
+        let mut slot = None;
+        Tracker::observe_in(&mut slot, || || {}, || 0);
+        assert!(slot.is_none(), "nothing to remember");
+
+        let told = Rc::new(told);
+        let read = a.clone();
+        Tracker::observe_in(
+            &mut slot,
+            {
+                let told = Rc::clone(&told);
+                move || move || told()
+            },
+            move || read.get(),
+        );
+        a.set(2);
+        a.set(3);
+        assert_eq!(stale.get(), 1, "told once");
+        assert!(slot.as_ref().is_some_and(Tracker::changed));
+    }
+
+    #[test]
+    fn what_is_set_while_it_is_read_leaves_a_new_tracker_stale() {
+        let (stale, told) = counter();
+        let a = Signal::new(1);
+        let mut slot = None;
+        Tracker::observe_in(
+            &mut slot,
+            || told,
+            || {
+                let seen = a.get();
+                a.set(seen + 1);
+            },
+        );
+        assert_eq!(stale.get(), 1);
     }
 }

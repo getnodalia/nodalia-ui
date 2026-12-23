@@ -134,8 +134,9 @@ struct Node {
     flex: f32,
     /// Absent only while one of its methods runs.
     widget: Option<Box<dyn Widget>>,
-    layout_reads: Tracker,
-    paint_reads: Tracker,
+    /// Made the first time there is something to remember.
+    layout_reads: Option<Tracker>,
+    paint_reads: Option<Tracker>,
     needs_layout: bool,
     needs_paint: bool,
     constraints: Option<Constraints>,
@@ -606,15 +607,6 @@ impl Ui {
             index,
             generation: self.slots.get(index as usize)?.generation,
         };
-        let tracker = |layout: bool| {
-            let queue = Rc::downgrade(&self.queue);
-            Tracker::new(move || {
-                if let Some(queue) = queue.upgrade() {
-                    let list = if layout { &queue.layout } else { &queue.paint };
-                    queue.push(list, id);
-                }
-            })
-        };
         let overlay = view.widget.overlay();
         if overlay.is_some() {
             self.overlays.push(id);
@@ -627,8 +619,8 @@ impl Ui {
             key: view.key,
             flex: view.flex,
             widget: Some(view.widget),
-            layout_reads: tracker(true),
-            paint_reads: tracker(false),
+            layout_reads: None,
+            paint_reads: None,
             needs_layout: true,
             needs_paint: true,
             constraints: None,
@@ -798,7 +790,7 @@ impl Ui {
         let queued = self.queue.layout.take();
         for id in queued.into_iter().chain(self.root) {
             if let Some(node) = self.node_mut(id) {
-                node.needs_layout |= node.layout_reads.changed();
+                node.needs_layout |= node.layout_reads.as_ref().is_some_and(Tracker::changed);
                 if node.needs_layout {
                     pending.push(Reverse((node.depth, id)));
                 }
@@ -826,6 +818,17 @@ impl Ui {
         any
     }
 
+    /// What tells the queue that an element has to be laid out, or painted, again.
+    fn on_stale(queue: &Rc<Queue>, id: NodeId, layout: bool) -> impl Fn() + 'static {
+        let queue = Rc::downgrade(queue);
+        move || {
+            if let Some(queue) = queue.upgrade() {
+                let list = if layout { &queue.layout } else { &queue.paint };
+                queue.push(list, id);
+            }
+        }
+    }
+
     fn layout_node(&mut self, id: NodeId, constraints: Constraints) -> Size {
         let constraints = match self.node(id) {
             Some(node) if node.overlay.is_some() => self.overlay_limits(),
@@ -842,14 +845,20 @@ impl Ui {
         };
         node.needs_layout = false;
         node.constraints = Some(constraints);
-        let reads = node.layout_reads.clone();
+        let mut reads = node.layout_reads.take();
         self.work.laid_out += 1;
+        let queue = Rc::clone(&self.queue);
         let mut cx = LayoutCx { ui: self, id };
-        let size = reads.observe(|| widget.layout(&mut cx, constraints));
+        let size = Tracker::observe_in(
+            &mut reads,
+            || Self::on_stale(&queue, id, true),
+            || widget.layout(&mut cx, constraints),
+        );
         let size = constraints.constrain(size);
         let enabled = widget.enabled();
         if let Some(node) = self.node_mut(id) {
             node.widget = Some(widget);
+            node.layout_reads = reads;
             let resized = node.size != size;
             if resized {
                 node.size = size;
@@ -929,10 +938,11 @@ impl Ui {
 
     fn paint(&mut self) {
         let clock = self.now.is_some();
+        let queue = Rc::clone(&self.queue);
         let mut touched = core::mem::take(&mut self.touched);
         for id in self.queue.paint.take() {
             if let Some(node) = self.node_mut(id) {
-                node.needs_paint |= node.paint_reads.changed();
+                node.needs_paint |= node.paint_reads.as_ref().is_some_and(Tracker::changed);
                 if node.needs_paint {
                     touched.push(id);
                 }
@@ -955,8 +965,11 @@ impl Ui {
                     ..Painter::default()
                 };
                 let size = node.size;
-                node.paint_reads
-                    .observe(|| widget.paint(&mut painter, size));
+                Tracker::observe_in(
+                    &mut node.paint_reads,
+                    || Self::on_stale(&queue, id, false),
+                    || widget.paint(&mut painter, size),
+                );
                 frame = painter.frame;
                 if painter.commands != node.commands {
                     node.commands = painter.commands;
