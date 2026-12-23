@@ -490,12 +490,47 @@ fn hostile_sizes_do_no_harm() {
 
 const BAR: ScrollBarStyle = ScrollBarStyle {
     width: 6.0,
+    resting: 6.0,
+    margin: 0.0,
     track: Color::TRANSPARENT,
     thumb: Color::BLACK,
     active: Color::WHITE,
     radius: 3.0,
     shortest: 12.0,
 };
+
+#[test]
+fn a_scroll_bar_rests_thin_and_answers_in_all_its_width() {
+    let bar = Scroll::default();
+    let style = ScrollBarStyle {
+        resting: 2.0,
+        margin: 3.0,
+        ..BAR
+    };
+    let rows = list(100_usize, 10.0, bar.clone(), |i| text(format!("{i}")));
+    let view = stack(Align::End, [rows, scroll_bar(bar.clone(), style)]);
+    let mut ui = ui(view);
+    ui.update();
+    let width = ui.size().width;
+    let across = |ui: &Ui| {
+        let mut found = None;
+        ui.replay_all(|p| {
+            if let [_, Command::Rect { rect, .. }] = p.commands {
+                found = Some((p.origin.x + rect.min.x, p.origin.x + rect.max.x));
+            }
+        });
+        found
+    };
+    let edge = width - 3.0;
+    assert_eq!(across(&ui), Some((edge - 2.0, edge)));
+    // Where only the wide bar is:
+    ui.event(&Event::PointerMove(Pointer::mouse(edge - 5.0, 5.0)));
+    ui.update();
+    assert_eq!(across(&ui), Some((edge - 6.0, edge)));
+    ui.event(&Event::PointerMove(Pointer::mouse(5.0, 5.0)));
+    ui.update();
+    assert_eq!(across(&ui), Some((edge - 2.0, edge)));
+}
 
 fn focused(ui: &Ui) -> Option<String> {
     let nodes = ui.semantics();

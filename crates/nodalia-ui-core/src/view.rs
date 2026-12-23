@@ -664,7 +664,12 @@ pub fn scroll(scroll: impl Into<Scroll>, child: View) -> View {
 /// The look of a [`scroll_bar`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ScrollBarStyle {
+    /// While the pointer is over it or drags it. It always answers in all of it.
     pub width: f32,
+    /// The rest of the time.
+    pub resting: f32,
+    /// Between the bar and the edge it is at, in addition to its width.
+    pub margin: f32,
     pub track: Color,
     pub thumb: Color,
     /// While the pointer is over it or drags it.
@@ -704,20 +709,23 @@ impl Widget for ScrollBar {
         } else {
             constraints.min.height
         };
-        Size::new(self.style.get().width, height)
+        let style = self.style.get();
+        Size::new(style.width + style.margin, height)
     }
 
     fn paint(&self, painter: &mut Painter, size: Size) {
         if let Some((start, length)) = self.thumb(size.height) {
             let style = self.style.get();
-            let all = Rect::from_size(Point::ZERO, size);
-            painter.fill(all, style.radius, style.track);
-            let color = if self.active.get() {
-                style.active
+            let (width, color) = if self.active.get() {
+                (style.width, style.active)
             } else {
-                style.thumb
+                (style.resting, style.thumb)
             };
-            let thumb = Rect::new(0.0, start, size.width, start + length);
+            let right = size.width - style.margin;
+            let left = right - width;
+            let track = Rect::new(left, 0.0, right, size.height);
+            painter.fill(track, style.radius, style.track);
+            let thumb = Rect::new(left, start, right, start + length);
             painter.fill(thumb, style.radius, color);
         }
     }

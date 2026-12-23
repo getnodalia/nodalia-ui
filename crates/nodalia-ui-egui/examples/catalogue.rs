@@ -111,6 +111,8 @@ fn wave(count: Signal<i32>, harmonics: Signal<bool>) -> View {
 
 const BAR: ScrollBarStyle = ScrollBarStyle {
     width: 8.0,
+    resting: 3.0,
+    margin: 2.0,
     track: Color::TRANSPARENT,
     thumb: Color::rgb(0xc9, 0xcd, 0xd6),
     active: Color::rgb(0x9a, 0xa1, 0xae),
