@@ -1,0 +1,18 @@
+# Roadmap of the framework
+
+Each cycle ends in a pull request with tests and measurements. The order follows what lets a real panel
+move, not the length of the list.
+
+| Cycle | What | Done when |
+|---|---|---|
+| 1 ✓ | State, tree, layout, damage, basic components, host inside egui, comparison with egui | this document's first version |
+| 2 | Overlays, scroll bars, disabled states, pointer shapes, tokens for themes; first panel of a real app (Ábaco) behind a switch | the panel looks and behaves the same, and its frame is cheaper |
+| 3 | Text editing: selection, undo, IME, bidirectional text, clipboard | the tests of egui's own text field pass on it |
+| 4 | Tables and trees with only what is in view, rows of different heights | Celdas's grid and Torno's tree as test loads |
+| 5 | Our own renderer over `wgpu`: kept geometry, damage, loss of the GPU | equal pictures to the current one, and less CPU and GPU time in the comparison |
+| 6 | Inspector, tree viewer and profiler inside any app; catalogue on the web | usable from Código |
+| 7 | Touch, pens and gestures; animation | what `nodalia-ui` 0.3.0 does with pens |
+| 8 | Docking, tabs, ribbon, timelines, node editor | one app of each suite |
+| later | Paragraph layout, windows, Android and iOS study | |
+
+GTK apps move only if the result is as good or better there. No app is rewritten in one go.

@@ -1,0 +1,621 @@
+//! The tree through its public interface: what a change costs, and that what is drawn is right.
+
+use core::cell::RefCell;
+use std::rc::Rc;
+
+use nodalia_ui_core::access::Role;
+use nodalia_ui_core::event::{Button, Event, Key, Modifiers, Pointer};
+use nodalia_ui_core::geometry::{Point, Rect, Size};
+use nodalia_ui_core::reactive::Signal;
+use nodalia_ui_core::region::Region;
+use nodalia_ui_core::scene::{Color, Command, FixedMeasurer, Stroke, TextStyle};
+use nodalia_ui_core::tree::{MAX_DEPTH, Ui, Work};
+use nodalia_ui_core::view::{
+    Align, FrameStyle, View, button, canvas, column, column_with, dynamic, empty, frame, list, row,
+    row_with, sized, styled_text, text, toggle,
+};
+
+const W: usize = 240;
+const H: usize = 160;
+
+fn ui(view: View) -> Ui {
+    Ui::new(view, Size::new(W as f32, H as f32), Rc::new(FixedMeasurer))
+}
+
+/// Pixels for tests: every command fills its shape with a colour that depends on all it says.
+#[derive(Clone, PartialEq)]
+struct Screen(Vec<u64>);
+
+impl Screen {
+    fn new() -> Self {
+        Self(vec![0; W * H])
+    }
+
+    fn fill(&mut self, r: Rect, cut: &Rect, color: u64) {
+        let r = r.intersect(cut);
+        if r.is_empty() {
+            return;
+        }
+        // The pixels whose middle is inside.
+        let span = |from: f32, to: f32, end: usize| {
+            let first = (from - 0.5).ceil().max(0.0) as usize;
+            first..((to - 0.5).ceil().max(0.0) as usize).min(end)
+        };
+        for y in span(r.min.y, r.max.y, H) {
+            for x in span(r.min.x, r.max.x, W) {
+                self.0[y * W + x] = color;
+            }
+        }
+    }
+
+    fn draw(&mut self, ui: &Ui, region: &Region) {
+        for cut in region.rects() {
+            self.fill(*cut, cut, 1);
+            ui.replay(region, |placed| {
+                let cut = cut.intersect(&placed.clip);
+                for command in placed.commands {
+                    match command {
+                        Command::Text {
+                            rect,
+                            text,
+                            style,
+                            color,
+                        } => {
+                            // A cell per character, so that text that moves shows other pixels.
+                            // It stays inside its box, as the text of a real font does.
+                            let count = text.chars().count().max(1);
+                            let width = rect.width() / count as f32;
+                            for (i, c) in text.chars().enumerate() {
+                                let x = rect.min.x + i as f32 * width;
+                                let cell = Rect::new(x, rect.min.y, x + width, rect.max.y);
+                                let ink = hash(&format!("{c}{color:?}{style:?}"));
+                                self.fill(cell.translate(placed.origin), &cut, ink);
+                            }
+                        }
+                        Command::Line { points, stroke } => {
+                            for p in points.iter() {
+                                let dot = Rect::from_size(*p, Size::new(1.0, 1.0))
+                                    .expand(stroke.width / 2.0);
+                                self.fill(
+                                    dot.translate(placed.origin),
+                                    &cut,
+                                    hash(&format!("{stroke:?}")),
+                                );
+                            }
+                        }
+                        Command::Rect {
+                            rect, fill, stroke, ..
+                        } => {
+                            let edge = rect.expand(stroke.width / 2.0).translate(placed.origin);
+                            self.fill(edge, &cut, hash(&format!("{stroke:?}")));
+                            self.fill(
+                                rect.translate(placed.origin),
+                                &cut,
+                                hash(&format!("{fill:?}")),
+                            );
+                        }
+                    }
+                }
+            });
+        }
+    }
+
+    fn whole(ui: &Ui) -> Self {
+        let mut all = Region::default();
+        all.add(Rect::new(0.0, 0.0, W as f32, H as f32));
+        let mut screen = Self::new();
+        screen.draw(ui, &all);
+        screen
+    }
+}
+
+fn hash(s: &str) -> u64 {
+    use core::hash::{Hash as _, Hasher as _};
+    use std::hash::DefaultHasher;
+    let mut h = DefaultHasher::new();
+    s.hash(&mut h);
+    h.finish() | 2
+}
+
+fn click(ui: &mut Ui, x: f32, y: f32) {
+    let (pointer, button) = (Pointer::mouse(x, y), Button::Primary);
+    ui.event(&Event::PointerDown { pointer, button });
+    ui.event(&Event::PointerUp { pointer, button });
+}
+
+fn key(ui: &mut Ui, key: Key) -> bool {
+    ui.event(&Event::Key {
+        key,
+        modifiers: Modifiers::default(),
+    })
+}
+
+fn labels(ui: &Ui) -> Vec<String> {
+    ui.semantics()
+        .into_iter()
+        .filter(|n| n.semantics.role == Role::Label)
+        .filter_map(|n| n.semantics.label)
+        .collect()
+}
+
+#[test]
+fn a_change_costs_the_same_in_a_small_and_in_a_large_interface() {
+    let cost = |count: usize| {
+        let cells: Vec<Signal<String>> =
+            (0..count).map(|i| Signal::new(format!("{i:06}"))).collect();
+        let mut ui = ui(column(cells.iter().cloned().map(text)));
+        ui.update();
+        assert_eq!(ui.work().laid_out, count + 1);
+        assert!(ui.update().is_empty());
+        assert_eq!(ui.work(), Work::default(), "nothing changed, nothing done");
+        cells[3].set("######".to_owned());
+        let region = ui.update();
+        (ui.work(), region)
+    };
+    let (small, region) = cost(10);
+    assert_eq!((small.laid_out, small.painted, small.moved), (1, 1, 0));
+    assert_eq!(region.rects().len(), 1);
+    assert_eq!(cost(5_000), (small, region));
+}
+
+#[test]
+fn a_colour_is_painted_without_layout_and_a_size_moves_only_what_follows() {
+    let color = Signal::new(Color::BLACK);
+    let label = Signal::new("one".to_owned());
+    let mut ui = ui(column([
+        text("before"),
+        styled_text(label.clone(), TextStyle::default(), color.clone()),
+        text("after"),
+        text("last"),
+    ]));
+    ui.update();
+    color.set(Color::WHITE);
+    ui.update();
+    assert_eq!((ui.work().laid_out, ui.work().painted), (0, 1));
+    label.set("two\nlines".to_owned());
+    ui.update();
+    let work = ui.work();
+    // The label and the column; the other three texts keep their layout.
+    assert_eq!((work.laid_out, work.moved, work.painted), (2, 2, 1));
+}
+
+#[test]
+fn the_host_is_woken_once_for_any_number_of_changes() {
+    let (a, b) = (Signal::new(1), Signal::new(1));
+    let show = |s: &Signal<i32>| {
+        let s = s.clone();
+        text(move || s.get().to_string())
+    };
+    let mut ui = ui(column([show(&a), show(&b)]));
+    let woken = Rc::new(RefCell::new(0));
+    let count = Rc::clone(&woken);
+    ui.on_wake(move || *count.borrow_mut() += 1);
+    ui.update();
+    *woken.borrow_mut() = 0;
+    for i in 2..50 {
+        a.set(i);
+        b.set(i);
+    }
+    assert_eq!(*woken.borrow(), 1);
+    assert!(ui.needs_update());
+    ui.update();
+    assert!(!ui.needs_update());
+    a.set(100);
+    assert_eq!(*woken.borrow(), 2);
+}
+
+#[test]
+fn a_child_that_goes_away_does_not_run_on_what_is_gone() {
+    let chosen = Signal::new(Some(7));
+    let mut ui = ui(dynamic({
+        let chosen = chosen.clone();
+        move || {
+            if chosen.with(Option::is_some) {
+                let chosen = chosen.clone();
+                text(move || {
+                    chosen
+                        .get()
+                        .expect("shown only while something is chosen")
+                        .to_string()
+                })
+            } else {
+                empty()
+            }
+        }
+    }));
+    ui.update();
+    assert_eq!(labels(&ui), ["7"]);
+    chosen.set(Some(8));
+    ui.update();
+    assert_eq!(labels(&ui), ["8"]);
+    chosen.set(None);
+    assert!(!ui.update().is_empty());
+    assert!(labels(&ui).is_empty());
+}
+
+#[test]
+fn a_list_of_millions_holds_only_the_rows_in_view() {
+    let offset = Signal::new(0.0);
+    let mut ui = ui(list(5_000_000_usize, 20.0, offset.clone(), |i| {
+        text(format!("row {i}"))
+    }));
+    ui.update();
+    assert_eq!(ui.len(), 1 + 8 + 4, "160 pixels of rows, and four below");
+    offset.set(3.0);
+    ui.update();
+    assert_eq!(ui.work().painted, 1, "one row came in, the rest only moved");
+    // Far down, where a row's place in f32 would be off by several pixels.
+    offset.set(4_000_000.0 * 20.0 + 5.0);
+    ui.update();
+    let nodes = ui.semantics();
+    let row = nodes
+        .iter()
+        .find(|n| n.semantics.label.as_deref() == Some("row 4000001"))
+        .expect("in view");
+    assert_eq!((row.bounds.min.y, row.bounds.max.y), (15.0, 35.0));
+    assert_eq!(nodes[0].semantics.position, Some((0, 5_000_000)));
+}
+
+#[test]
+fn something_larger_than_its_window_is_painted_again_when_it_moves() {
+    let offset = Signal::new(100.0);
+    let mut ui = ui(list(3_usize, 1_000.0, offset.clone(), |_| {
+        canvas("tall", Size::ZERO, |p, size| {
+            p.fill(Rect::new(0.0, 0.0, size.width, 180.0), 0.0, Color::BLACK);
+            p.fill(
+                Rect::new(0.0, 180.0, size.width, size.height),
+                0.0,
+                Color::WHITE,
+            );
+        })
+    }));
+    let mut screen = Screen::new();
+    for at in [100.0, 130.0, 60.0] {
+        offset.set(at);
+        let region = ui.update();
+        screen.draw(&ui, &region);
+        // It covers the same rectangle of the window each time, and shows another part of itself.
+        assert!(screen == Screen::whole(&ui), "stale at {at}");
+    }
+}
+
+#[test]
+fn a_list_scrolls_with_the_wheel_and_the_keyboard_and_stops_at_its_ends() {
+    let offset = Signal::new(0.0);
+    let count = Signal::new(100_usize);
+    let mut ui = ui(list(count.clone(), 20.0, offset.clone(), |i| {
+        text(i.to_string())
+    }));
+    ui.update();
+    let wheel = |ui: &mut Ui, y| {
+        ui.event(&Event::Wheel {
+            position: Point::new(5.0, 5.0),
+            delta: Point::new(0.0, y),
+        })
+    };
+    assert!(
+        !wheel(&mut ui, -10.0),
+        "at the top it leaves the wheel to its parent"
+    );
+    assert!(wheel(&mut ui, 50.0));
+    assert_eq!(offset.get(), 50.0);
+    assert!(!wheel(&mut ui, f32::NAN));
+    key(&mut ui, Key::Tab);
+    assert!(key(&mut ui, Key::End));
+    assert_eq!(offset.get(), 100.0 * 20.0 - H as f64);
+    count.set(3);
+    ui.update();
+    assert_eq!(
+        labels(&ui),
+        ["0", "1", "2"],
+        "fewer rows than it was scrolled past"
+    );
+}
+
+#[test]
+fn a_button_works_with_the_pointer_and_the_keyboard() {
+    let presses = Signal::new(0);
+    let look = Rc::new(RefCell::new(None));
+    let kept = Rc::clone(&look);
+    let mut ui = ui(column([
+        button(
+            "Save",
+            {
+                let presses = presses.clone();
+                move || presses.update(|n| *n += 1)
+            },
+            move |state| {
+                *kept.borrow_mut() = Some(state);
+                text("Save")
+            },
+        ),
+        text("elsewhere"),
+    ]));
+    ui.update();
+    let state = look.borrow_mut().take().expect("drawn");
+    let (inside, outside) = (Pointer::mouse(5.0, 5.0), Pointer::mouse(200.0, 150.0));
+    let primary = Button::Primary;
+
+    ui.event(&Event::PointerMove(inside));
+    assert!(state.hovered.get() && !state.pressed.get());
+    click(&mut ui, 5.0, 5.0);
+    assert_eq!(presses.get(), 1);
+    assert!(state.focused.get());
+
+    ui.event(&Event::PointerDown {
+        pointer: inside,
+        button: primary,
+    });
+    assert!(state.pressed.get());
+    ui.event(&Event::PointerMove(outside));
+    assert!(
+        !state.pressed.get(),
+        "it shows that letting go here does nothing"
+    );
+    ui.event(&Event::PointerUp {
+        pointer: outside,
+        button: primary,
+    });
+    assert_eq!(presses.get(), 1);
+    assert!(!state.hovered.get());
+
+    ui.event(&Event::PointerDown {
+        pointer: inside,
+        button: primary,
+    });
+    ui.event(&Event::PointerCancel);
+    ui.event(&Event::PointerUp {
+        pointer: inside,
+        button: primary,
+    });
+    assert_eq!(presses.get(), 1, "a press the system took away is no click");
+
+    ui.set_focus(None);
+    key(&mut ui, Key::Tab);
+    assert!(key(&mut ui, Key::Enter) && key(&mut ui, Key::Space));
+    assert_eq!(presses.get(), 3);
+}
+
+#[test]
+fn the_keyboard_goes_round_and_the_accessibility_tree_says_where_it_is() {
+    let on = Signal::new(false);
+    let plain = |label: &'static str| button(label, || {}, move |_| text(label));
+    let mut ui = ui(row([
+        plain("A"),
+        toggle("Grid", on.clone(), |_, on| {
+            text(move || if on.get() { "yes" } else { "no" })
+        }),
+        plain("C"),
+    ]));
+    ui.update();
+    let focused = |ui: &Ui| {
+        let nodes = ui.semantics();
+        let n = nodes.into_iter().find(|n| n.focused)?;
+        n.semantics.label
+    };
+    let mut seen = Vec::new();
+    for _ in 0..4 {
+        key(&mut ui, Key::Tab);
+        seen.push(focused(&ui).unwrap_or_default());
+    }
+    assert_eq!(
+        seen,
+        ["A", "Grid", "C", ""],
+        "past the last one, the host decides"
+    );
+    ui.event(&Event::Key {
+        key: Key::Tab,
+        modifiers: Modifiers {
+            shift: true,
+            ..Modifiers::default()
+        },
+    });
+    assert_eq!(focused(&ui).as_deref(), Some("C"));
+    let x = ui.semantics()[2].bounds.min.x + 1.0;
+    click(&mut ui, x, 5.0);
+    assert!(on.get());
+    let nodes = ui.semantics();
+    let grid = nodes
+        .iter()
+        .find(|n| n.semantics.role == Role::CheckBox)
+        .expect("there");
+    assert_eq!(grid.semantics.checked, Some(true));
+    assert!(grid.focused && grid.focusable);
+}
+
+#[test]
+fn flexible_children_share_what_is_left() {
+    let mut ui = ui(row_with(
+        10.0,
+        Align::Stretch,
+        [
+            sized(Some(40.0), None, text("a")),
+            text("b").flex(1.0),
+            text("c").flex(3.0),
+        ],
+    ));
+    ui.update();
+    let at: Vec<(f32, f32, f32)> = ui
+        .semantics()
+        .iter()
+        .map(|n| (n.bounds.min.x, n.bounds.width(), n.bounds.height()))
+        .collect();
+    let h = H as f32;
+    assert_eq!(at, [(0.0, 40.0, h), (50.0, 45.0, h), (105.0, 135.0, h)]);
+}
+
+#[test]
+fn a_tree_deeper_than_the_limit_is_cut_and_nothing_overflows() {
+    let mut view = text("deep");
+    for _ in 0..2_000 {
+        view = column([view]);
+    }
+    let mut ui = ui(view);
+    ui.update();
+    assert_eq!(ui.len(), MAX_DEPTH as usize);
+    ui.resize(Size::new(50.0, 50.0));
+    ui.update();
+}
+
+#[test]
+fn hostile_sizes_do_no_harm() {
+    let offset = Signal::new(f64::NAN);
+    let bad = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -1.0, f32::MAX];
+    for a in bad {
+        for b in bad {
+            let view = column_with(
+                a,
+                Align::Center,
+                [
+                    sized(Some(a), Some(b), text("x")).flex(b),
+                    frame(Point::new(a, b), FrameStyle::default(), text("y")),
+                    list(usize::MAX, b, offset.clone(), |i| text(i.to_string())),
+                    canvas("c", Size::new(a, b), |p, s| {
+                        p.fill(Rect::from_size(Point::ZERO, s), 0.0, Color::BLACK);
+                    }),
+                ],
+            );
+            let mut ui = Ui::new(view, Size::new(300.0, 200.0), Rc::new(FixedMeasurer));
+            ui.update();
+            ui.resize(Size::new(a, b));
+            ui.update();
+            ui.event(&Event::PointerMove(Pointer::mouse(a, b)));
+            assert!(ui.len() < 200, "{a} {b}: {}", ui.len());
+        }
+    }
+}
+
+/// A small generator, so that a failure can be repeated from its seed.
+struct Random(u64);
+
+impl Random {
+    fn below(&mut self, n: u64) -> u64 {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (self.0 >> 33) % n
+    }
+}
+
+/// The guarantee the whole design rests on: painting only the damaged region over the last frame gives
+/// the same pixels as painting everything, and the kept tree is the one a new one would be.
+#[test]
+fn partial_frames_are_the_same_as_whole_ones() {
+    for seed in 0..25 {
+        let mut random = Random(seed);
+        let words: Vec<Signal<String>> = (0..6).map(|i| Signal::new(format!("w{i}"))).collect();
+        let color = Signal::new(Color::BLACK);
+        let page = Signal::new(0_u64);
+        let count = Signal::new(30_usize);
+        let offset = Signal::new(0.0);
+        let points = Signal::new(vec![Point::new(5.0, 5.0)]);
+        let checked = Signal::new(false);
+        let build = || {
+            let (words, page, points) = (words.clone(), page.clone(), points.clone());
+            let color = color.clone();
+            let look = {
+                let color = color.clone();
+                move || FrameStyle {
+                    fill: color.get(),
+                    stroke: Stroke {
+                        width: 2.0,
+                        color: Color::WHITE,
+                    },
+                    radius: 3.0,
+                }
+            };
+            row_with(
+                3.0,
+                Align::Stretch,
+                [
+                    column([
+                        text(words[0].clone()),
+                        frame(Point::new(4.0, 2.0), look, text(words[1].clone())),
+                        dynamic(move || match page.get() % 3 {
+                            0 => text(words[2].clone()),
+                            1 => row([text(words[3].clone()), text(words[4].clone())]),
+                            _ => empty(),
+                        }),
+                        toggle("t", checked.clone(), |s, on| {
+                            let (h, p) = (s.hovered, s.pressed);
+                            let mark = |on: bool| if on { 'x' } else { '-' };
+                            text(move || {
+                                String::from_iter([mark(h.get()), mark(p.get()), mark(on.get())])
+                            })
+                        }),
+                    ]),
+                    list(count.clone(), 13.0, offset.clone(), |i| {
+                        // Larger than its row, and cut by the list.
+                        frame(
+                            Point::new(1.0, 1.0),
+                            FrameStyle {
+                                fill: Color::rgb(i as u8, 9, 9),
+                                ..FrameStyle::default()
+                            },
+                            text(format!("line {i}")),
+                        )
+                    })
+                    .flex(1.0),
+                    canvas("plot", Size::new(40.0, 40.0), move |p, size| {
+                        p.fill(Rect::from_size(Point::ZERO, size), 0.0, Color::WHITE);
+                        p.line(
+                            points.get(),
+                            Stroke {
+                                width: 1.0,
+                                color: Color::BLACK,
+                            },
+                        );
+                    })
+                    .flex(1.0),
+                ],
+            )
+        };
+        let mut ui = ui(build());
+        let mut screen = Screen::new();
+        for step in 0..60 {
+            for _ in 0..=random.below(2) {
+                let n = random.below(1000);
+                match random.below(9) {
+                    0 => words[n as usize % 6].set("x".repeat(n as usize % 9)),
+                    1 => words[n as usize % 6].set("two\nlines".to_owned()),
+                    2 => color.set(Color::rgb(n as u8, 0, 0)),
+                    3 => page.set(n),
+                    4 => count.set(n as usize % 40),
+                    5 => offset.set(n as f64 / 3.0),
+                    6 => points.update(|p| p.push(Point::new((n % 97) as f32, (n % 89) as f32))),
+                    7 => {
+                        ui.event(&Event::PointerMove(Pointer::mouse(
+                            (n % 240) as f32,
+                            (n % 160) as f32,
+                        )));
+                    }
+                    _ => click(&mut ui, (n % 60) as f32, (n % 160) as f32),
+                }
+            }
+            let region = ui.update();
+            screen.draw(&ui, &region);
+            let whole = Screen::whole(&ui);
+            let stale = (0..W * H).filter(|i| screen.0[*i] != whole.0[*i]);
+            let stale: Vec<_> = stale.map(|i| (i % W, i / W)).collect();
+            assert!(
+                stale.is_empty(),
+                "seed {seed}, step {step}: {} stale pixels from {:?} to {:?}, repainted {region:?}\n{}",
+                stale.len(),
+                stale[0],
+                stale[stale.len() - 1],
+                ui.dump()
+            );
+            assert!(!ui.needs_update());
+
+            // Whatever the interface went through, it is the one its state describes.
+            let mut fresh = self::ui(build());
+            fresh.update();
+            let shape = |ui: &Ui| -> Vec<_> {
+                let nodes = ui.semantics().into_iter();
+                nodes.map(|n| (n.bounds, n.semantics.role)).collect()
+            };
+            assert_eq!(shape(&ui), shape(&fresh), "seed {seed}, step {step}");
+        }
+    }
+}

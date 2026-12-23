@@ -4317,7 +4317,11 @@ impl Context {
         })
     }
 
-    pub(crate) fn register_accesskit_parent(&self, id: Id, parent_id: Id) {
+    /// Put the accessibility node `id` under `parent_id`, for this pass.
+    ///
+    /// Only for nodes that are not widgets, such as those of an interface kept outside egui; call it
+    /// before [`Self::accesskit_node_builder`]. [`Ui`](crate::Ui) does it for widgets.
+    pub fn register_accesskit_parent(&self, id: Id, parent_id: Id) {
         self.write(|ctx| {
             if let Some(state) = ctx.viewport().this_pass.accesskit_state.as_mut() {
                 state.parent_map.insert(id, parent_id);

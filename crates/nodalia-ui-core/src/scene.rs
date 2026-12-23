@@ -1,0 +1,166 @@
+//! What elements draw: a list of commands, independent of who turns them into pixels.
+
+use alloc::rc::Rc;
+
+use crate::geometry::{Point, Rect, Size};
+
+/// An sRGB colour with separate (not premultiplied) opacity.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Color {
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+    pub a: u8,
+}
+
+impl Color {
+    pub const TRANSPARENT: Self = Self::rgba(0, 0, 0, 0);
+    pub const BLACK: Self = Self::rgb(0, 0, 0);
+    pub const WHITE: Self = Self::rgb(255, 255, 255);
+
+    pub const fn rgb(r: u8, g: u8, b: u8) -> Self {
+        Self::rgba(r, g, b, 255)
+    }
+
+    pub const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Self {
+        Self { r, g, b, a }
+    }
+}
+
+/// How a line is drawn.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Stroke {
+    pub width: f32,
+    pub color: Color,
+}
+
+/// How a run of text is set.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextStyle {
+    pub size: f32,
+    pub monospace: bool,
+}
+
+impl Default for TextStyle {
+    fn default() -> Self {
+        Self {
+            size: 14.0,
+            monospace: false,
+        }
+    }
+}
+
+/// One thing to draw, in the coordinates of the element that draws it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Command {
+    Rect {
+        rect: Rect,
+        radius: f32,
+        fill: Color,
+        stroke: Stroke,
+    },
+    /// Straight lines through the points.
+    Line { points: Rc<[Point]>, stroke: Stroke },
+    /// Text laid out from the top left corner of `rect`, wrapped at its width.
+    Text {
+        rect: Rect,
+        text: Rc<str>,
+        style: TextStyle,
+        color: Color,
+    },
+}
+
+impl Command {
+    /// A rectangle that holds everything the command draws.
+    pub fn bounds(&self) -> Rect {
+        match self {
+            Self::Rect { rect, stroke, .. } => rect.expand(stroke.width.max(0.0) / 2.0),
+            Self::Line { points, stroke } => {
+                let mut points = points.iter();
+                let Some(first) = points.next() else {
+                    return Rect::EMPTY;
+                };
+                let hull = points.fold(Rect::from_size(*first, Size::ZERO), |r, p| {
+                    Rect::new(
+                        r.min.x.min(p.x),
+                        r.min.y.min(p.y),
+                        r.max.x.max(p.x),
+                        r.max.y.max(p.y),
+                    )
+                });
+                // Joins of a thin angle reach further than half the width.
+                hull.expand(stroke.width.max(1.0) * 2.0)
+            }
+            Self::Text { rect, style, .. } => {
+                // Accents and slanted letters reach outside their line box.
+                rect.expand(style.size.max(0.0) * 0.25)
+            }
+        }
+    }
+}
+
+/// Collects the commands of one element.
+#[derive(Default)]
+pub struct Painter {
+    pub(crate) commands: Vec<Command>,
+}
+
+impl Painter {
+    pub fn push(&mut self, command: Command) {
+        self.commands.push(command);
+    }
+
+    pub fn fill(&mut self, rect: Rect, radius: f32, fill: Color) {
+        self.push(Command::Rect {
+            rect,
+            radius,
+            fill,
+            stroke: Stroke::default(),
+        });
+    }
+
+    pub fn line(&mut self, points: impl Into<Rc<[Point]>>, stroke: Stroke) {
+        self.push(Command::Line {
+            points: points.into(),
+            stroke,
+        });
+    }
+
+    pub fn text(&mut self, rect: Rect, text: impl Into<Rc<str>>, style: TextStyle, color: Color) {
+        self.push(Command::Text {
+            rect,
+            text: text.into(),
+            style,
+            color,
+        });
+    }
+}
+
+/// Measures text. The host supplies it, because the host has the fonts.
+pub trait TextMeasurer {
+    /// The size of `text` when wrapped at `max_width`, which may be infinite.
+    fn measure(&self, text: &str, style: TextStyle, max_width: f32) -> Size;
+}
+
+/// Every character is half as wide as the text size, and a line is 1.25 times as high.
+/// For tests and for hosts without fonts.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FixedMeasurer;
+
+impl TextMeasurer for FixedMeasurer {
+    fn measure(&self, text: &str, style: TextStyle, max_width: f32) -> Size {
+        let advance = style.size * 0.5;
+        let per_line = if advance > 0.0 && max_width.is_finite() {
+            ((max_width / advance).floor() as usize).max(1)
+        } else {
+            usize::MAX
+        };
+        let (mut widest, mut lines) = (0, 0);
+        for line in text.split('\n') {
+            let count = line.chars().count();
+            widest = widest.max(count.min(per_line));
+            lines += count.div_ceil(per_line).max(1);
+        }
+        Size::new(widest as f32 * advance, lines as f32 * style.size * 1.25)
+    }
+}

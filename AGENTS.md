@@ -19,6 +19,11 @@ icons) is not here: it is `nodalia-theme`, in getnodalia/nodalia-design, on top 
 `egui` (the library) → `egui-winit`, `egui-wgpu`, `egui_glow` (integrations) → `eframe` (the app
 framework). `egui_extras` and `egui_kittest` sit beside them.
 
+`crates/nodalia-ui-core` is Nodalia UI's own core, which will replace the derived engine step by step: state,
+element tree, layout, damage, components. It takes nothing from egui, has no dependencies, and must stay
+that way. `crates/nodalia-ui-egui` shows it inside egui apps. Design, maturity, roadmap, benchmarks and
+what is ours: `docs/framework/`.
+
 `winit/` is Nodalia's winit, a Cargo workspace of its own; its changes go in `winit/PATCHES.md`.
 
 ## Build and test
@@ -38,6 +43,9 @@ The snapshot tests need a Vulkan driver; on Linux without a GPU, `mesa-vulkan-dr
 
 - A change to the engine gets a row in `PATCHES.md` (what, why, upstream status, author) and a test
   that fails without it. Keep patches small and separate, so they survive the next upstream release.
+- The core never does more work than a change needs: tests count it (`Ui::work`) and compare partial
+  frames with whole ones. Claims about speed come with a benchmark, and `docs/framework/` says what each
+  part can do and what it cannot, never more than the tests show.
 - When you port someone else's commit, keep its author (`git am`, `git cherry-pick`) and credit new
   authors in `NOTICE`. Never rewrite where a change came from.
 - Keep the public API compatible with upstream's: third-party egui crates build against it.

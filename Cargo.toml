@@ -15,6 +15,8 @@ members = [
   "crates/emath",
   "crates/epaint",
   "crates/epaint_default_fonts",
+  "crates/nodalia-ui-core",
+  "crates/nodalia-ui-egui",
 
   "examples/*",
   "tests/*",
@@ -59,6 +61,7 @@ opt-level = 2
 
 
 [workspace.dependencies]
+nodalia-ui-core = { path = "crates/nodalia-ui-core", version = "0.1.0" }
 emath = { version = "0.37.0", path = "crates/emath", default-features = false }
 ecolor = { version = "0.37.0", path = "crates/ecolor", default-features = false }
 epaint = { version = "0.37.0", path = "crates/epaint", default-features = false }
