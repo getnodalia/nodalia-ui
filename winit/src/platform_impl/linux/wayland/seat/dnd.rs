@@ -3,6 +3,8 @@
 //! A drag that offers `text/uri-list` is accepted with the copy action. Its list is read as soon
 //! as it enters a window, so the window hears `HoveredFile` for each local file while the drag is
 //! over it, `HoveredFileCancelled` when it leaves, and `DroppedFile` for each file once dropped.
+//! The pointer's own events stop during a drag, so the window also hears `CursorEntered`,
+//! `CursorMoved` and `CursorLeft` from it, to know where the files are.
 
 use std::ffi::OsStr;
 use std::fs::File;
@@ -24,9 +26,14 @@ use sctk::reexports::client::protocol::wl_data_source::WlDataSource;
 use sctk::reexports::client::protocol::wl_surface::WlSurface;
 use sctk::reexports::client::{Connection, Proxy, QueueHandle};
 
+use crate::dpi::{LogicalPosition, PhysicalPosition};
 use crate::event::WindowEvent;
 use crate::platform_impl::wayland::state::WinitState;
-use crate::platform_impl::wayland::{make_wid, WindowId};
+use crate::platform_impl::wayland::{make_wid, DeviceId, WindowId};
+
+fn drag_device_id() -> crate::event::DeviceId {
+    crate::event::DeviceId(crate::platform_impl::DeviceId::Wayland(DeviceId))
+}
 
 const URI_LIST: &str = "text/uri-list";
 
@@ -59,6 +66,18 @@ impl WinitState {
         if drag.hovered {
             self.events_sink.push_window_event(WindowEvent::HoveredFileCancelled, drag.window_id);
         }
+        let left = WindowEvent::CursorLeft { device_id: drag_device_id() };
+        self.events_sink.push_window_event(left, drag.window_id);
+        self.dispatched_events = true;
+    }
+
+    /// Tells a window where a file drag is over it.
+    fn report_drag_position(&mut self, window_id: WindowId, x: f64, y: f64) {
+        let Some(window) = self.windows.get_mut().get(&window_id) else { return };
+        let scale_factor = window.lock().unwrap().scale_factor();
+        let position: PhysicalPosition<f64> = LogicalPosition::new(x, y).to_physical(scale_factor);
+        let moved = WindowEvent::CursorMoved { device_id: drag_device_id(), position };
+        self.events_sink.push_window_event(moved, window_id);
         self.dispatched_events = true;
     }
 
@@ -143,8 +162,8 @@ impl DataDeviceHandler for WinitState {
         conn: &Connection,
         _: &QueueHandle<Self>,
         data_device: &WlDataDevice,
-        _: f64,
-        _: f64,
+        x: f64,
+        y: f64,
         surface: &WlSurface,
     ) {
         let data = data_device.data::<DataDeviceData>().unwrap();
@@ -162,6 +181,9 @@ impl DataDeviceHandler for WinitState {
 
         offer.accept_mime_type(offer.serial, Some(URI_LIST.to_owned()));
         offer.set_actions(DndAction::Copy, DndAction::Copy);
+        let entered = WindowEvent::CursorEntered { device_id: drag_device_id() };
+        self.events_sink.push_window_event(entered, window_id);
+        self.report_drag_position(window_id, x, y);
         let pipe = match offer.receive(URI_LIST.to_owned()) {
             Ok(pipe) => pipe,
             Err(error) => {
@@ -217,8 +239,8 @@ impl DataDeviceHandler for WinitState {
         conn: &Connection,
         _: &QueueHandle<Self>,
         data_device: &WlDataDevice,
-        _: f64,
-        _: f64,
+        x: f64,
+        y: f64,
     ) {
         let seat = data_device.data::<DataDeviceData>().unwrap().seat().id();
         // Some compositors want the type accepted again as the drag moves. The actions are not
@@ -226,6 +248,8 @@ impl DataDeviceHandler for WinitState {
         if let Some(drag) = self.seats.get(&seat).and_then(|seat| seat.file_drag.as_ref()) {
             drag.offer.accept_mime_type(drag.offer.serial, Some(URI_LIST.to_owned()));
             let _ = conn.flush();
+            let window_id = drag.window_id;
+            self.report_drag_position(window_id, x, y);
         }
     }
 
@@ -286,7 +310,7 @@ impl DataOfferHandler for WinitState {
     }
 }
 
-// Winit offers data only for the clipboard.
+// Winit offers data for the clipboard and for files dragged out of its windows.
 impl DataSourceHandler for WinitState {
     fn accept_mime(
         &mut self,
@@ -305,16 +329,22 @@ impl DataSourceHandler for WinitState {
         mime: String,
         pipe: sctk::data_device_manager::WritePipe,
     ) {
-        self.clipboard.send(source, &mime, pipe);
+        if let Err(pipe) = self.clipboard.send_drag(source, &mime, pipe) {
+            self.clipboard.send(source, &mime, pipe);
+        }
     }
 
     fn cancelled(&mut self, _: &Connection, _: &QueueHandle<Self>, source: &WlDataSource) {
-        self.clipboard.source_cancelled(source);
+        if !self.clipboard.end_drag(source) {
+            self.clipboard.source_cancelled(source);
+        }
     }
 
     fn dnd_dropped(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataSource) {}
 
-    fn dnd_finished(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataSource) {}
+    fn dnd_finished(&mut self, _: &Connection, _: &QueueHandle<Self>, source: &WlDataSource) {
+        self.clipboard.end_drag(source);
+    }
 
     fn action(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataSource, _: DndAction) {}
 }
@@ -323,7 +353,7 @@ sctk::delegate_data_device!(WinitState);
 
 /// The local files in a `text/uri-list` (RFC 2483): one URI per line, `#` starting a comment.
 /// Only `file` URIs naming this machine (no host, or `localhost`) become paths.
-fn parse_uri_list(list: &[u8]) -> Vec<PathBuf> {
+pub(crate) fn parse_uri_list(list: &[u8]) -> Vec<PathBuf> {
     list.split(|&byte| byte == b'\n')
         .map(trim_ascii_whitespace)
         .filter(|line| !line.is_empty() && !line.starts_with(b"#"))
