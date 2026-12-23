@@ -48,6 +48,19 @@ The barrel buttons press the secondary or middle button everywhere; `Pen::barrel
 and X11, where the driver decides what they do. iOS and Android report pens as touches, whose force
 `PointerPathPoint::pressure` returns.
 
+## Decimal comma or point
+
+`DragValue`, `Slider` and `RangeSlider` write numbers with a point until the app says otherwise, once,
+on start:
+
+```rust
+ctx.options_mut(|o| o.decimal_separator = nodalia_region::system().decimal);
+```
+
+With `','` they show `1,5` and accept `1,5`, `1.234,5` and `1.5`. A custom formatter still returns
+`1.5` and a custom parser still receives it: the widget translates. Text that is not one plain number
+stays as it is. Numbers an app draws itself or reads from its own `TextEdit` need `nodalia-region`.
+
 ## The own core
 
 `crates/nodalia-ui-core` and `crates/nodalia-ui-egui` are the start of a framework that does not depend on

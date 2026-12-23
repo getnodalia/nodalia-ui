@@ -7,7 +7,7 @@ use crate::{
 use core::{cmp::Ordering, ops::RangeInclusive};
 use emath::Vec2;
 
-use super::value_format::{NumParser, ValueFormat};
+use super::value_format::{NumParser, ValueFormat, canonical_decimals, localize_decimals};
 
 // ----------------------------------------------------------------------------
 
@@ -519,6 +519,7 @@ impl Widget for DragValue<'_> {
             ui.data_mut(|data| data.remove::<EditState>(id));
         }
 
+        let separator = ui.ctx().options(|options| options.decimal_separator);
         let value_text = match custom_formatter {
             Some(custom_formatter) => custom_formatter(value, auto_decimals..=max_decimals),
             None => ui
@@ -526,6 +527,7 @@ impl Widget for DragValue<'_> {
                 .number_formatter
                 .format(value, auto_decimals..=max_decimals),
         };
+        let value_text = localize_decimals(value_text, separator);
 
         let text_style = ui.style().drag_value_text_style.clone();
 
@@ -539,7 +541,7 @@ impl Widget for DragValue<'_> {
             {
                 // We were editing the value as text last frame, but lost focus.
                 // Make sure we applied the last text value:
-                let parsed_value = parse(custom_parser.as_ref(), &value_text);
+                let parsed_value = parse(custom_parser.as_ref(), &value_text, separator);
                 if let Some(mut parsed_value) = parsed_value {
                     // User edits always clamps:
                     parsed_value = clamp_value_to_range(parsed_value, range.clone());
@@ -579,7 +581,7 @@ impl Widget for DragValue<'_> {
                 response.lost_focus() && !ui.input(|i| i.key_pressed(Key::Escape))
             };
             if update {
-                let parsed_value = parse(custom_parser.as_ref(), &value_text);
+                let parsed_value = parse(custom_parser.as_ref(), &value_text, separator);
                 if let Some(mut parsed_value) = parsed_value {
                     // User edits always clamps:
                     parsed_value = clamp_value_to_range(parsed_value, range.clone());
@@ -629,7 +631,8 @@ impl Widget for DragValue<'_> {
             if ui.style().explanation_tooltips {
                 response = response.on_hover_text(format!(
                     "{}\nDrag to edit or click to enter a value.\nPress 'Shift' while dragging for better control.",
-                    value as f32, // Show full precision value on-hover. TODO(emilk): figure out f64 vs f32
+                    // Show full precision value on-hover. TODO(emilk): figure out f64 vs f32
+                    localize_decimals((value as f32).to_string(), separator),
                 ));
             }
 
@@ -735,10 +738,11 @@ impl Widget for DragValue<'_> {
     }
 }
 
-fn parse(custom_parser: Option<&NumParser<'_>>, value_text: &str) -> Option<f64> {
+fn parse(custom_parser: Option<&NumParser<'_>>, value_text: &str, separator: char) -> Option<f64> {
+    let value_text = canonical_decimals(value_text, separator);
     match custom_parser {
-        Some(parser) => parser(value_text),
-        None => default_parser(value_text),
+        Some(parser) => parser(&value_text),
+        None => default_parser(&value_text),
     }
 }
 
