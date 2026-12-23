@@ -211,6 +211,16 @@ pub struct Options {
     /// Default: `ThemePreference::System`.
     pub theme_preference: ThemePreference,
 
+    /// What separates a number from its decimals in [`crate::DragValue`] and [`crate::Slider`]:
+    /// `'.'`, or `','` where the person's region writes `1,5`.
+    ///
+    /// Widgets show this mark and accept both it and `'.'`. Custom formatters and parsers keep
+    /// working with `'.'`. Not saved: the app sets it on start, from the system's region.
+    ///
+    /// Default: `'.'`.
+    #[cfg_attr(feature = "serde", serde(skip, default = "default_decimal_separator"))]
+    pub decimal_separator: char,
+
     /// Which theme to use in case [`Self::theme_preference`] is [`ThemePreference::System`]
     /// and egui fails to detect the system theme.
     ///
@@ -339,6 +349,10 @@ pub struct Options {
     pub reduce_texture_memory: bool,
 }
 
+fn default_decimal_separator() -> char {
+    '.'
+}
+
 impl Default for Options {
     fn default() -> Self {
         Self {
@@ -346,6 +360,7 @@ impl Default for Options {
             light_style: Arc::new(Theme::Light.default_style()),
             theme_preference: Default::default(),
             fallback_theme: Theme::Dark,
+            decimal_separator: default_decimal_separator(),
             system_theme: None,
             sync_window_theme: true,
             zoom_factor: 1.0,
@@ -411,6 +426,7 @@ impl Options {
             light_style,
             theme_preference,
             fallback_theme: _,
+            decimal_separator: _, // set by the app
             system_theme: _,
             sync_window_theme,
             zoom_factor,
