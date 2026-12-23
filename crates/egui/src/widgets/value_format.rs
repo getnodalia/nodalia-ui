@@ -2,6 +2,7 @@
 //!
 //! Used by [`crate::DragValue`], [`crate::Slider`], and [`crate::RangeSlider`].
 
+use alloc::borrow::Cow;
 use alloc::sync::Arc;
 use core::ops::RangeInclusive;
 
@@ -247,3 +248,99 @@ impl<'a> ValueFormat<'a> {
 }
 
 // ----------------------------------------------------------------------------
+
+fn between_digits(text: &str, at: usize) -> bool {
+    let (before, after) = (&text[..at], &text[at + 1..]);
+    before.ends_with(|c: char| c.is_ascii_digit())
+        && after.starts_with(|c: char| c.is_ascii_digit())
+}
+
+/// The position of `mark` in `text`, if it is there once, between two digits.
+fn single_mark(text: &str, mark: char) -> Option<usize> {
+    let at = text.find(mark)?;
+    (text.rfind(mark) == Some(at) && between_digits(text, at)).then_some(at)
+}
+
+/// Shows a number written with `.` with `separator` instead: `1.5 mm` becomes `1,5 mm`.
+///
+/// Text that is not one plain number, such as `1.2.3` or `(1.5, 2)`, stays as it is.
+pub(crate) fn localize_decimals(mut text: String, separator: char) -> String {
+    if separator != '.'
+        && !text.contains(separator)
+        && let Some(at) = single_mark(&text, '.')
+    {
+        text.replace_range(at..=at, separator.encode_utf8(&mut [0; 4]));
+    }
+    text
+}
+
+/// Turns what was typed where `separator` marks the decimals into the spelling with `.` that
+/// parsers read: `1,5` and `1.234,5` become `1.5` and `1234.5`. A `.` typed on its own is a
+/// decimal mark too, as number pads give it.
+pub(crate) fn canonical_decimals(text: &str, separator: char) -> Cow<'_, str> {
+    if separator == '.' || !separator.is_ascii() || text.contains(['(', ';']) {
+        return Cow::Borrowed(text);
+    }
+    let Some(at) = text
+        .find(separator)
+        .filter(|at| text.rfind(separator) == Some(*at))
+    else {
+        return Cow::Borrowed(text);
+    };
+    let (before, decimals) = (&text[..at], &text[at + 1..]);
+    let number_at = before
+        .rfind(|c: char| !c.is_ascii_digit() && c != '.')
+        .map_or(0, |i| {
+            i + before[i..].chars().next().map_or(1, char::len_utf8)
+        });
+    let (lead, whole) = before.split_at(number_at);
+    if lead.contains('.')
+        || decimals.contains('.')
+        || decimals.starts_with(' ')
+        || !is_grouped(whole)
+    {
+        return Cow::Borrowed(text);
+    }
+    Cow::Owned(format!("{lead}{}.{decimals}", whole.replace('.', "")))
+}
+
+/// Whether the points of a whole number, if any, set its thousands apart: `1.234.567`.
+fn is_grouped(whole: &str) -> bool {
+    let mut groups = whole.split('.');
+    let first = groups.next().unwrap_or_default().len();
+    let mut rest = groups.peekable();
+    rest.peek().is_none() || ((1..=3).contains(&first) && rest.all(|group| group.len() == 3))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{canonical_decimals, localize_decimals};
+
+    #[test]
+    fn decimals_are_shown_with_the_separator_of_the_region() {
+        let show = |text: &str| localize_decimals(text.to_owned(), ',');
+        assert_eq!(show("1.5"), "1,5");
+        assert_eq!(show("−0.25 mm"), "−0,25 mm");
+        assert_eq!(show("12"), "12");
+        assert_eq!(show("1.2.3"), "1.2.3");
+        assert_eq!(show("(1.5, 2)"), "(1.5, 2)");
+        assert_eq!(localize_decimals("1.5".to_owned(), '.'), "1.5");
+    }
+
+    #[test]
+    fn decimals_are_read_with_either_separator() {
+        let read = |text| canonical_decimals(text, ',').into_owned();
+        assert_eq!(read("1,5"), "1.5");
+        assert_eq!(read(",5"), ".5");
+        assert_eq!(read("1.5"), "1.5");
+        assert_eq!(read("1.234,5"), "1234.5");
+        assert_eq!(read("−1.234.567,5"), "−1234567.5");
+        assert_eq!(read("1,5 mm"), "1.5 mm");
+        // Never a different number: what is not clear stays as typed, for the parser to refuse.
+        assert_eq!(read("1.5,2"), "1.5,2");
+        assert_eq!(read("1.5+2,5"), "1.5+2,5");
+        assert_eq!(read("max(1,2)"), "max(1,2)");
+        assert_eq!(read("1,2,3"), "1,2,3");
+        assert_eq!(canonical_decimals("1,5", '.'), "1,5");
+    }
+}

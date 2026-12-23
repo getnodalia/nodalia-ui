@@ -942,6 +942,52 @@ pub fn drag_value_should_keep_text_while_typing() {
     assert_eq!(harness.state(), &1.25);
 }
 
+/// Where the region writes `1,5`, `DragValue` shows the comma and reads both marks,
+/// through custom parsers too.
+#[test]
+pub fn drag_value_uses_the_decimal_separator_of_the_region() {
+    for custom in [false, true] {
+        let mut harness = Harness::new_ui_state(
+            |ui, value: &mut f64| {
+                ui.ctx()
+                    .options_mut(|options| options.decimal_separator = ',');
+                let mut widget = egui::DragValue::new(value).max_decimals(3);
+                if custom {
+                    widget = widget
+                        .custom_formatter(|n, _| format!("{n} mm"))
+                        .custom_parser(|text| text.trim_end_matches("mm").trim().parse().ok());
+                }
+                ui.add(widget).on_hover_text("Value");
+            },
+            0.5,
+        );
+        let unit = if custom { " mm" } else { "" };
+        let shown = |harness: &Harness<'_, f64>| {
+            harness
+                .get_by_role(accesskit::Role::SpinButton)
+                .value()
+                .unwrap_or_default()
+        };
+        harness.run();
+        assert_eq!(shown(&harness), format!("0,5{unit}"));
+
+        for typed in ["1,25", "1.25"] {
+            harness.key_press(egui::Key::Tab);
+            harness.run();
+            harness
+                .get_by_role(accesskit::Role::SpinButton)
+                .type_text(typed);
+            harness.run();
+            harness.key_press(egui::Key::Enter);
+            harness.run();
+            assert_eq!(harness.state(), &1.25, "typed {typed}");
+            assert_eq!(shown(&harness), format!("1,25{unit}"));
+            *harness.state_mut() = 0.5;
+            harness.run();
+        }
+    }
+}
+
 /// An integer `DragValue` cannot represent everything the user types into it,
 /// but the text must still survive until the user is done typing.
 #[test]
