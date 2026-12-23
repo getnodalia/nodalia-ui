@@ -213,6 +213,7 @@ pub struct Ui {
     capture_yields: bool,
     /// The elements under the pointer, outermost first.
     hovered: Vec<NodeId>,
+    pointer: Option<Point>,
     /// From the first that was opened to the last, which is on top.
     overlays: Vec<NodeId>,
     /// Those that have not taken the keyboard yet.
@@ -267,6 +268,7 @@ impl Ui {
             capture: None,
             capture_yields: false,
             hovered: Vec::new(),
+            pointer: None,
             overlays: Vec::new(),
             opened: Vec::new(),
             returned: None,
@@ -593,7 +595,10 @@ impl Ui {
     pub fn update(&mut self) -> Region {
         self.work = Work::default();
         self.arrange();
-        if self.settle() {
+        // What moved may be under a pointer that did not.
+        let moved = self.work.laid_out + self.work.moved > 0;
+        let under = moved && self.hover(self.pointer);
+        if self.settle() || under {
             self.arrange();
         }
         self.paint();
@@ -1355,14 +1360,16 @@ impl Ui {
         out
     }
 
-    fn hover(&mut self, point: Option<Point>) {
+    /// Returns whether it is over something else than before.
+    fn hover(&mut self, point: Option<Point>) -> bool {
+        self.pointer = point;
         let target = point.and_then(|p| self.hit(p));
         let mut now = self.ancestors(target);
         now.reverse();
         now.extend(target);
         now.retain(|id| self.is_enabled(*id));
         if now == self.hovered {
-            return;
+            return false;
         }
         let before = core::mem::replace(&mut self.hovered, now.clone());
         for id in before.iter().rev().filter(|id| !now.contains(id)) {
@@ -1371,6 +1378,7 @@ impl Ui {
         for id in now.iter().filter(|id| !before.contains(id)) {
             self.send(*id, &Event::PointerEnter);
         }
+        true
     }
 
     fn bubble(&mut self, target: Option<NodeId>, event: &Event) -> bool {

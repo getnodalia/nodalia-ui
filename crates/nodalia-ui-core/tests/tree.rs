@@ -1304,3 +1304,33 @@ fn a_scroll_bar_opens_little_by_little_and_then_costs_nothing() {
     assert_eq!(width(&ui), 6.0);
     assert!(!ui.needs_update() && !ui.wants_frame());
 }
+
+#[test]
+fn what_comes_under_a_still_pointer_knows_it() {
+    let offset = Signal::new(0.0);
+    let mut ui = ui(list(100_usize, 20.0, offset.clone(), |i| {
+        button(
+            i.to_string(),
+            || {},
+            move |state| {
+                let hovered = state.hovered;
+                text(move || format!("{i}{}", if hovered.get() { " over" } else { "" }))
+            },
+        )
+    }));
+    let over = |ui: &Ui| {
+        let all = labels(ui).into_iter();
+        all.filter(|l| l.ends_with("over")).collect::<Vec<_>>()
+    };
+    ui.event(&Event::PointerMove(Pointer::mouse(5.0, 50.0)));
+    ui.update();
+    assert_eq!(
+        over(&ui),
+        ["2 over"],
+        "it was not there when the pointer came"
+    );
+    offset.set(60.0);
+    ui.update();
+    assert_eq!(over(&ui), ["5 over"]);
+    assert!(!ui.needs_update());
+}
