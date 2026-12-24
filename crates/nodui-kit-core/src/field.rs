@@ -1065,7 +1065,7 @@ impl Widget for CaretMark {
 /// take that back like anything else.
 ///
 /// ```
-/// use nodalia_ui_core::{field::TextField, reactive::Signal};
+/// use nodui_kit_core::{field::TextField, reactive::Signal};
 ///
 /// let name = Signal::new(String::new());
 /// let view = TextField::new(name.clone()).label("Name").hint("As in your papers").view();

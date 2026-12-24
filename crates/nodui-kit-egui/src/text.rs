@@ -11,8 +11,8 @@ use egui::text::{CCursor, CCursorRange, CharIndex};
 use egui::text_selection::accesskit_text::update_accesskit_for_text_widget;
 use egui::text_selection::text_cursor_state::{ccursor_next_word, ccursor_previous_word};
 use egui::{Context, Galley, Rangef};
-use nodalia_ui_core::geometry::{Point, Rect, Size};
-use nodalia_ui_core::text::{Caret, Motion, Selection, TextLayout};
+use nodui_kit_core::geometry::{Point, Rect, Size};
+use nodui_kit_core::text::{Caret, Motion, Selection, TextLayout};
 
 /// A galley, answering in bytes what egui answers in characters.
 pub struct Shaped {

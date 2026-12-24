@@ -1,7 +1,7 @@
 # Benchmarks
 
 ```bash
-cargo bench -p nodalia-ui-egui --bench compare
+cargo bench -p nodui-kit-egui --bench compare
 ```
 
 The same content is made with egui and with the core shown inside egui: a panel of 480 labels, all in

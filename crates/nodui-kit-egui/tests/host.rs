@@ -8,16 +8,16 @@ use egui::{
     Context, Event, Key, Modifiers, PointerButton, Pos2, RawInput, TouchDeviceId, TouchId,
     TouchPhase, pos2, vec2,
 };
-use nodalia_ui_core::field::TextField;
-use nodalia_ui_core::geometry::Point;
-use nodalia_ui_core::overlay::{OverlayKind, Placement};
-use nodalia_ui_core::reactive::Signal;
-use nodalia_ui_core::scene::{Color, Family, TextStyle};
-use nodalia_ui_core::view::{
+use nodui_kit_core::field::TextField;
+use nodui_kit_core::geometry::Point;
+use nodui_kit_core::overlay::{OverlayKind, Placement};
+use nodui_kit_core::reactive::Signal;
+use nodui_kit_core::scene::{Color, Family, TextStyle};
+use nodui_kit_core::view::{
     FrameStyle, Scroll, button, column, enabled, frame, list, menu_item, popup, sized, styled_text,
     text, toggle,
 };
-use nodalia_ui_egui::Host;
+use nodui_kit_egui::Host;
 
 struct App {
     ctx: Context,
@@ -284,7 +284,7 @@ fn a_line_that_does_not_fit_ends_in_an_ellipsis_and_faces_have_names() {
     assert!(!texts[3].galley.elided);
 }
 
-fn counter(label: &'static str, count: &Signal<i32>) -> nodalia_ui_core::view::View {
+fn counter(label: &'static str, count: &Signal<i32>) -> nodui_kit_core::view::View {
     let count = count.clone();
     button(
         label,
@@ -368,9 +368,9 @@ trait Wide {
     fn into_wide(self) -> Self;
 }
 
-impl Wide for nodalia_ui_core::view::View {
+impl Wide for nodui_kit_core::view::View {
     fn into_wide(self) -> Self {
-        nodalia_ui_core::view::sized(Some(200.0), Some(40.0), self)
+        nodui_kit_core::view::sized(Some(200.0), Some(40.0), self)
     }
 }
 

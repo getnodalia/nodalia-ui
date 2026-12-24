@@ -2,15 +2,15 @@
 
 use std::rc::Rc;
 
-use nodalia_ui_core::access::Role;
-use nodalia_ui_core::event::{Button, Event, Ime, Key, Modifiers, Pointer, PointerKind};
-use nodalia_ui_core::field::TextField;
-use nodalia_ui_core::geometry::{Point, Size};
-use nodalia_ui_core::reactive::Signal;
-use nodalia_ui_core::scene::{Command, FixedMeasurer, TextStyle};
-use nodalia_ui_core::text::Selection;
-use nodalia_ui_core::tree::{Blink, Ui};
-use nodalia_ui_core::view::{Scroll, View, button, column, enabled, scroll, sized, text};
+use nodui_kit_core::access::Role;
+use nodui_kit_core::event::{Button, Event, Ime, Key, Modifiers, Pointer, PointerKind};
+use nodui_kit_core::field::TextField;
+use nodui_kit_core::geometry::{Point, Size};
+use nodui_kit_core::reactive::Signal;
+use nodui_kit_core::scene::{Command, FixedMeasurer, TextStyle};
+use nodui_kit_core::text::Selection;
+use nodui_kit_core::tree::{Blink, Ui};
+use nodui_kit_core::view::{Scroll, View, button, column, enabled, scroll, sized, text};
 
 struct Form {
     ui: Ui,

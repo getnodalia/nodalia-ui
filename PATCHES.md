@@ -1,4 +1,4 @@
-# Nodalia UI: patches on egui 0.37.0
+# Nodui: patches on egui 0.37.0
 
 Base: upstream tag `0.37.0` (`841a328b`). The table lists each patch, who wrote it and where it stands
 upstream. The commit ids are those of the full history, which this repository does not carry (it starts
@@ -53,10 +53,10 @@ CAD app Torno's code began as (SolidCraft), over the same egui 0.37.0.
 | E35 | (this repository) | egui, egui-winit | pens: `Event::Pen` (which end, contact, pressure, tilt, rotation, barrel button) from winit's W32, `InputState::pen`, and `InputState::pointer_path`: every report of the pointer since the last pass with the pressure of its moment, and `InputState::pointer_press_path` from the press on. The Painting demo draws with it | not proposed | drawing tablets in the Creator and Office apps, the same on every platform | Nodalia |
 | E36 | (this repository) | eframe (web) | pens: every joined report of a `PointerEvent`, the eraser button, no second copy of the pen as a mouse or as a touch, and the hand that holds the pen does nothing | not proposed | the same on the web | Nodalia |
 | E37 | (this repository) | egui-winit | a held mouse button counts as held for E28 without `simulate_touch_screen` too | not proposed | E28 joined the points of a drag into the last one of each frame, so strokes lost their shape | Nodalia |
-| E38 | (this repository) | egui | `Context::register_accesskit_parent` is public | not proposed | accessibility nodes of an interface that is not made of egui widgets (`nodalia-ui-egui`) need their place in the tree | Nodalia |
+| E38 | (this repository) | egui | `Context::register_accesskit_parent` is public | not proposed | accessibility nodes of an interface that is not made of egui widgets (`nodui-kit-egui`) need their place in the tree | Nodalia |
 | E39 | (this repository) | egui | `Options::decimal_separator`: `DragValue`, `Slider` and `RangeSlider` show the decimal mark of the person's region and read both it and `.`; custom formatters and parsers keep working with `.` | not proposed | apps follow the system's regional format | Nodalia |
 | E40 | (this repository) | epaint | a face keeps the last 16 shape plans (script, direction, language, variation) instead of making one for every run of text | not proposed | making the plan was 41 % of laying out a label; the first frame of 480 labels takes a third less | Nodalia |
-| E41 | (this repository) | egui | text typed or composed in a `TextEdit` leaves the caret by what was written where the direction of the text changes, as pasting already did | not proposed | the caret jumped to the other side of a Hebrew or Arabic letter typed next to Latin ones; found comparing it with the field of `nodalia-ui-core` | Nodalia |
+| E41 | (this repository) | egui | text typed or composed in a `TextEdit` leaves the caret by what was written where the direction of the text changes, as pasting already did | not proposed | the caret jumped to the other side of a Hebrew or Arabic letter typed next to Latin ones; found comparing it with the field of `nodui-kit-core` | Nodalia |
 | E42 | (this repository) | egui | a shift-click or a drag starts a new column for up and down | not proposed | they went back to the column of before the mouse moved the caret; found the same way | Nodalia |
 
 E1 changes from `e7e37ad`: the hooks are installed in `init_native`, so `create_native` uses them too, and a

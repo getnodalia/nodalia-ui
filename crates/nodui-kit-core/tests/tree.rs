@@ -3,17 +3,17 @@
 use core::cell::RefCell;
 use std::rc::Rc;
 
-use nodalia_ui_core::access::Role;
-use nodalia_ui_core::event::{
+use nodui_kit_core::access::Role;
+use nodui_kit_core::event::{
     Button, Cursor, Event, Key, Modifiers, Pointer, PointerKind, WheelSource,
 };
-use nodalia_ui_core::geometry::{Point, Rect, Size};
-use nodalia_ui_core::overlay::{OverlayKind, Placement};
-use nodalia_ui_core::reactive::Signal;
-use nodalia_ui_core::region::Region;
-use nodalia_ui_core::scene::{Color, Command, FixedMeasurer, Stroke, TextStyle};
-use nodalia_ui_core::tree::{MAX_DEPTH, Ui, Work};
-use nodalia_ui_core::view::{
+use nodui_kit_core::geometry::{Point, Rect, Size};
+use nodui_kit_core::overlay::{OverlayKind, Placement};
+use nodui_kit_core::reactive::Signal;
+use nodui_kit_core::region::Region;
+use nodui_kit_core::scene::{Color, Command, FixedMeasurer, Stroke, TextStyle};
+use nodui_kit_core::tree::{MAX_DEPTH, Ui, Work};
+use nodui_kit_core::view::{
     Align, FrameStyle, Scroll, ScrollBarStyle, View, button, canvas, column, column_with, dynamic,
     empty, enabled, frame, list, list_with, menu_item, popup, row, row_with, scroll, scroll_bar,
     sized, stack, styled_text, text, toggle, with_cursor,

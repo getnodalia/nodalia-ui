@@ -3001,11 +3001,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "nodalia-ui-core"
+name = "nodui-kit-core"
 version = "0.1.0"
 
 [[package]]
-name = "nodalia-ui-egui"
+name = "nodui-kit-egui"
 version = "0.1.0"
 dependencies = [
  "criterion",
@@ -3013,7 +3013,7 @@ dependencies = [
  "egui",
  "egui_kittest",
  "image",
- "nodalia-ui-core",
+ "nodui-kit-core",
 ]
 
 [[package]]

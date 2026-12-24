@@ -19,7 +19,7 @@ jobs:
       contents: write
     uses: getnodalia/foundation/.github/workflows/release-tag.yml@a2e2354927431e62db7d67984d61c3987b257a8d # foundation main
     with:
-      name: Nodalia UI
+      name: Nodui
       manifest: VERSION
 
   publish:

@@ -1,8 +1,8 @@
 [package]
-name = "nodalia-ui-core"
+name = "nodui-kit-core"
 version = "0.1.0"
 authors = ["Nodalia"]
-description = "Nodalia UI's own core: reactive state, a retained element tree, incremental layout and precise repaint. No egui."
+description = "Nodui's own core: reactive state, a retained element tree, incremental layout and precise repaint. No egui."
 edition.workspace = true
 rust-version.workspace = true
 homepage = "https://github.com/getnodalia/nodalia-ui"
