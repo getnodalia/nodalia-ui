@@ -1,4 +1,4 @@
-use crate::{Pos2, Vec2};
+use crate::{Context, Id, Pos2, Vec2};
 
 use super::PointerButton;
 
@@ -114,5 +114,39 @@ impl PointerPathPoint {
     /// The point was drawn with the eraser end of a pen.
     pub fn is_eraser(&self) -> bool {
         self.pen.is_some_and(|pen| pen.tool == PenTool::Eraser)
+    }
+}
+
+fn wintab_id() -> Id {
+    Id::unique("nodalia_wintab_pens")
+}
+
+/// Ask the integration to read pens through `WinTab` 1.4.
+///
+/// For a tablet whose driver has Windows Ink turned off. Pens then arrive as [`crate::Event::Pen`]
+/// as with Windows Ink, and the driver moves the mouse. Off by default; only Windows acts on it.
+///
+/// An app usually sets this from a preference.
+pub fn set_wintab_pens(ctx: &Context, enabled: bool) {
+    ctx.data_mut(|data| data.insert_temp(wintab_id(), enabled));
+}
+
+/// What [`set_wintab_pens`] last asked for.
+pub fn wintab_pens(ctx: &Context) -> bool {
+    ctx.data(|data| data.get_temp(wintab_id()).unwrap_or(false))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wintab_pens_are_off_until_asked_for() {
+        let ctx = Context::default();
+        assert!(!wintab_pens(&ctx));
+        set_wintab_pens(&ctx, true);
+        assert!(wintab_pens(&ctx));
+        set_wintab_pens(&ctx, false);
+        assert!(!wintab_pens(&ctx));
     }
 }

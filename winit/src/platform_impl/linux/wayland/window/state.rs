@@ -47,6 +47,8 @@ use crate::platform_impl::wayland::seat::{
     WinitPointerData, WinitPointerDataExt, ZwpTextInputV3Ext,
 };
 use crate::platform_impl::wayland::state::{WindowCompositorUpdate, WinitState};
+use crate::platform_impl::wayland::types::xdg_foreign::{ForeignParent, XdgForeignState};
+use crate::platform_impl::wayland::ClipboardState;
 
 #[cfg(feature = "sctk-adwaita")]
 pub type WinitFrame = sctk_adwaita::AdwaitaFrame<WinitState>;
@@ -167,6 +169,15 @@ pub struct WindowState {
 
     // A shared pool where to allocate custom cursors.
     custom_cursor_pool: Arc<Mutex<SlotPool>>,
+
+    /// The clipboard, which also starts drags out of the window.
+    pub clipboard: Arc<ClipboardState>,
+
+    /// Importing another program's window as this one's parent.
+    xdg_foreign: Option<XdgForeignState>,
+
+    /// The other program's window this one belongs to.
+    foreign_parent: Option<ForeignParent>,
 
     /// The last received configure.
     pub last_configure: Option<WindowConfigure>,
@@ -339,6 +350,9 @@ impl WindowState {
             scale_factor: 1.,
             shm: winit_state.shm.wl_shm().clone(),
             custom_cursor_pool: winit_state.custom_cursor_pool.clone(),
+            clipboard: winit_state.clipboard.clone(),
+            xdg_foreign: winit_state.xdg_foreign.clone(),
+            foreign_parent: None,
             size: initial_size.to_logical(1.),
             stateless_size: initial_size.to_logical(1.),
             initial_size: Some(initial_size),
@@ -878,6 +892,30 @@ impl WindowState {
             // Set inner size without the borders.
             viewport.set_destination(self.size.width as _, self.size.height as _);
         }
+    }
+
+    /// Makes the window another program exported as `handle` this one's parent.
+    pub fn set_foreign_parent(&mut self, handle: String, modal: bool) -> std::io::Result<()> {
+        let foreign = self.xdg_foreign.as_ref().ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                "the compositor cannot import windows",
+            )
+        })?;
+        let parent = foreign.set_parent(
+            &self.queue_handle,
+            handle,
+            self.window.wl_surface(),
+            self.window.xdg_toplevel(),
+            modal,
+        );
+        self.foreign_parent = Some(parent);
+        Ok(())
+    }
+
+    /// Shared memory for small images, such as custom cursors and drag icons.
+    pub fn custom_cursor_pool(&self) -> Arc<Mutex<SlotPool>> {
+        self.custom_cursor_pool.clone()
     }
 
     /// Get the scale factor of the window.
@@ -1602,6 +1640,9 @@ impl WindowState {
 
 impl Drop for WindowState {
     fn drop(&mut self) {
+        // Before the window's own objects, which it refers to.
+        drop(self.foreign_parent.take());
+
         if let Some(blur) = self.blur.take() {
             blur.release();
         }
