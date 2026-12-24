@@ -26,9 +26,10 @@ use crate::window::{Window, WindowAttributes, WindowId};
 pub use crate::window::Theme;
 
 pub use crate::platform_impl::wayland::clipboard::{
-    ClipboardContent, ClipboardError, ImageClaimReservation, InputOriginToken, PngBytes,
-    PngBytesWriter, RegularTransferHandle, SelectionClaim, TransferHandle, TransferOptions,
-    TransferWaker, IMAGE_PNG_MIME, MAX_TOTAL_DEADLINE, MAX_TRANSFER_BYTES,
+    ClipboardContent, ClipboardError, ClipboardFiles, DragIcon, ImageClaimReservation,
+    InputOriginToken, PngBytes, PngBytesWriter, RegularTransferHandle, SelectionClaim,
+    TransferHandle, TransferOptions, TransferWaker, IMAGE_PNG_MIME, MAX_TOTAL_DEADLINE,
+    MAX_TRANSFER_BYTES,
 };
 
 /// Additional methods on [`ActiveEventLoop`] that are specific to Wayland.
@@ -180,6 +181,27 @@ impl Clipboard {
     /// most one second; an authoritative selection event for another owner ends it sooner.
     pub fn claim_text(&self, text: Arc<str>, claim: SelectionClaim) -> io::Result<()> {
         self.state()?.claim_text(text, claim)
+    }
+
+    /// Claims the regular clipboard with files, on the triggering input serial, as
+    /// [`Self::claim_text`] does with text.
+    ///
+    /// Any program can paste them: file managers get the URI list, with whether they were cut,
+    /// and text fields get the paths.
+    pub fn claim_files(&self, files: ClipboardFiles, claim: SelectionClaim) -> io::Result<()> {
+        self.state()?.claim_files(files, claim)
+    }
+
+    /// Asynchronously reads the files on the regular clipboard.
+    ///
+    /// The result is [`ClipboardContent::Text`], which [`ClipboardFiles::parse`] turns into
+    /// paths. The transfer fails with [`ClipboardError::NotOffered`] when the clipboard holds no
+    /// file list.
+    pub fn begin_load_files(
+        &self,
+        options: TransferOptions,
+    ) -> Result<RegularTransferHandle, ClipboardError> {
+        self.typed_state()?.begin_load_files(options)
     }
 
     /// Reserves the regular selection for a deferred PNG copy from the triggering input.
@@ -435,6 +457,26 @@ pub trait WindowExtWayland {
     ///
     /// [`Ime::Commit`]: crate::event::Ime::Commit
     fn take_ime_delete_surrounding(&self) -> Option<ImeDeleteSurrounding>;
+
+    /// Drags `files` out of the window, to be dropped on any program, `icon` following the
+    /// pointer with its top left corner.
+    ///
+    /// Call it while the left button is held down on the window, once the pointer has moved
+    /// enough to mean a drag, or has left the window. From then on the compositor owns the
+    /// pointer: the window gets a release of the button at once, and hears the files back
+    /// through `HoveredFile` and `DroppedFile` if they are dragged over one of its own windows.
+    /// Whoever takes them copies or moves them itself. Touch drags are not supported.
+    ///
+    /// Fails with [`std::io::ErrorKind::Unsupported`] on X11.
+    fn start_file_drag(&self, files: &ClipboardFiles, icon: Option<&DragIcon>) -> io::Result<()>;
+
+    /// Makes another program's window the parent of this one, from the handle that program
+    /// exported with `xdg_foreign`, the part after `wayland:` of a portal's `parent_window`.
+    /// The compositor then keeps this window over that one, and a `modal` one blocks it.
+    ///
+    /// Call it once the window is created, preferably before its first frame. Fails with
+    /// [`std::io::ErrorKind::Unsupported`] on X11 and on compositors without the protocol.
+    fn set_parent_from_handle(&self, handle: &str, modal: bool) -> io::Result<()>;
 }
 
 impl WindowExtWayland for Window {
@@ -463,6 +505,27 @@ impl WindowExtWayland for Window {
             crate::platform_impl::Window::Wayland(window) => window.clear_ime_surrounding_text(),
         }
     }
+
+    fn start_file_drag(&self, files: &ClipboardFiles, icon: Option<&DragIcon>) -> io::Result<()> {
+        match &self.window {
+            #[cfg(x11_platform)]
+            crate::platform_impl::Window::X(_) => Err(io::ErrorKind::Unsupported.into()),
+            #[cfg(wayland_platform)]
+            crate::platform_impl::Window::Wayland(window) => window.start_file_drag(files, icon),
+        }
+    }
+
+    fn set_parent_from_handle(&self, handle: &str, modal: bool) -> io::Result<()> {
+        match &self.window {
+            #[cfg(x11_platform)]
+            crate::platform_impl::Window::X(_) => Err(io::ErrorKind::Unsupported.into()),
+            #[cfg(wayland_platform)]
+            crate::platform_impl::Window::Wayland(window) => {
+                window.set_parent_from_handle(handle, modal)
+            },
+        }
+    }
+
     fn take_ime_delete_surrounding(&self) -> Option<ImeDeleteSurrounding> {
         match &self.window {
             #[cfg(x11_platform)]
