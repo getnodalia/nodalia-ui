@@ -47,7 +47,7 @@ fn open(window: HWND) -> Result<State, String> {
     let wintab = wintab::Wintab::load().map_err(|e| e.to_string())?;
     let device = wintab.device(0).ok_or("no WinTab digitizer")?;
     let pressure_axis = device.pressure.ok_or("the WinTab device has no pressure axis")?;
-    let options = wintab::ContextOptions::new().system(true).name("Nodalia UI");
+    let options = wintab::ContextOptions::new().system(true).name("Nodui");
     let backend = match device.orientation {
         Some(axes) => Backend::Oriented {
             context: wintab.open::<PenPacket>(window, &options).map_err(|e| e.to_string())?,
