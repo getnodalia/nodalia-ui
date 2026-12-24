@@ -9,12 +9,12 @@ use std::rc::Rc;
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use egui::{Context, Pos2, RawInput, Ui, vec2};
-use nodalia_ui_core::field::TextField;
-use nodalia_ui_core::geometry::Size;
-use nodalia_ui_core::reactive::Signal;
-use nodalia_ui_core::scene::FixedMeasurer;
-use nodalia_ui_core::view::{Align, View, column, list, row_with, sized, text};
-use nodalia_ui_egui::Host;
+use nodui_kit_core::field::TextField;
+use nodui_kit_core::geometry::Size;
+use nodui_kit_core::reactive::Signal;
+use nodui_kit_core::scene::FixedMeasurer;
+use nodui_kit_core::view::{Align, View, column, list, row_with, sized, text};
+use nodui_kit_egui::Host;
 
 const WINDOW: egui::Vec2 = vec2(1200.0, 800.0);
 /// All in view.
@@ -396,7 +396,7 @@ fn core_alone(c: &mut Criterion) {
         let cells: Vec<_> = (0..count).map(|i| Signal::new(format!("{i:05}"))).collect();
         let size = Size::new(WINDOW.x, WINDOW.y);
         let mut ui =
-            nodalia_ui_core::tree::Ui::new(core_panel(&cells), size, Rc::new(FixedMeasurer));
+            nodui_kit_core::tree::Ui::new(core_panel(&cells), size, Rc::new(FixedMeasurer));
         ui.update();
         let mut n = 0_u64;
         group.bench_function(count.to_string(), |b| {

@@ -3001,11 +3001,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "nodalia-ui-core"
+name = "nodui-kit-core"
 version = "0.1.0"
 
 [[package]]
-name = "nodalia-ui-egui"
+name = "nodui-kit-egui"
 version = "0.1.0"
 dependencies = [
  "criterion",
@@ -3013,7 +3013,7 @@ dependencies = [
  "egui",
  "egui_kittest",
  "image",
- "nodalia-ui-core",
+ "nodui-kit-core",
 ]
 
 [[package]]
@@ -6180,6 +6180,7 @@ dependencies = [
  "web-sys",
  "web-time",
  "windows-sys 0.52.0",
+ "wintab",
  "x11-dl",
  "x11rb",
  "xkbcommon-dl",
@@ -6192,6 +6193,25 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "23b97319f7b8343df12cc98938e5c3eb436064524c8d2b4e30a1d3a36eecdf81"
 dependencies = [
  "memchr",
+]
+
+[[package]]
+name = "wintab"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0f7169a6b3c6d97e01391376528e45022582441892696426c6cd286aaa308412"
+dependencies = [
+ "windows",
+ "wintab-sys",
+]
+
+[[package]]
+name = "wintab-sys"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2d3d0743ba07fe30ca1ccc1471ee50adf32bc70932b86a00c8f1051177950de2"
+dependencies = [
+ "windows",
 ]
 
 [[package]]

@@ -6,10 +6,10 @@ use egui::text::CCursorRange;
 use egui::{
     Context, Event, ImeEvent, Key, Modifiers, OutputCommand, PointerButton, Pos2, pos2, vec2,
 };
-use nodalia_ui_core::reactive::Signal;
-use nodalia_ui_core::scene::TextStyle;
-use nodalia_ui_core::text::Selection;
-use nodalia_ui_egui::Host;
+use nodui_kit_core::reactive::Signal;
+use nodui_kit_core::scene::TextStyle;
+use nodui_kit_core::text::Selection;
+use nodui_kit_egui::Host;
 
 const CORNER: Pos2 = pos2(20.0, 10.0);
 
@@ -207,7 +207,7 @@ impl Pair {
         };
         let text = Signal::new(start.to_owned());
         let selection = Signal::new(Selection::at(start.len()));
-        let field = nodalia_ui_core::field::TextField::new(text.clone())
+        let field = nodui_kit_core::field::TextField::new(text.clone())
             .style(TextStyle::new(14.0))
             .caret_width(0.0)
             .selection(selection.clone());
@@ -216,7 +216,7 @@ impl Pair {
         } else {
             field
         };
-        let view = nodalia_ui_core::view::column([field.view()]);
+        let view = nodui_kit_core::view::column([field.view()]);
         let mut pair = Self {
             theirs: Theirs {
                 ctx: ctx(),

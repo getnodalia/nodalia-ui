@@ -1,4 +1,4 @@
-//! Nodalia UI's own core.
+//! Nodui's own core.
 //!
 //! An interface is a tree of elements that stays in memory. Functions such as [`view::column`] and
 //! [`view::text`] describe it once; signals ([`reactive`]) change it. A change lays out and paints the
@@ -6,12 +6,12 @@
 //! that are different, which may be none.
 //!
 //! The core has no dependencies: a host gives it a [`scene::TextMeasurer`] and the input, and draws the
-//! [`scene::Command`]s. `nodalia-ui-egui` is a host inside an egui app.
+//! [`scene::Command`]s. `nodui-kit-egui` is a host inside an egui app.
 //!
 //! ```
 //! use std::rc::Rc;
-//! use nodalia_ui_core::{event::{Button, Event, Pointer}, geometry::Size, reactive::Signal};
-//! use nodalia_ui_core::{scene::FixedMeasurer, tree::Ui, view::{button, column, text}};
+//! use nodui_kit_core::{event::{Button, Event, Pointer}, geometry::Size, reactive::Signal};
+//! use nodui_kit_core::{scene::FixedMeasurer, tree::Ui, view::{button, column, text}};
 //!
 //! let count = Signal::new(0);
 //! let view = column([

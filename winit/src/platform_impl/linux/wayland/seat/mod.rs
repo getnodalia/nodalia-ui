@@ -25,6 +25,7 @@ use crate::platform_impl::wayland::window::state::TextInputLeft;
 use crate::platform_impl::wayland::WindowId;
 
 mod dnd;
+pub(crate) use dnd::parse_uri_list;
 mod keyboard;
 mod pointer;
 mod tablet;

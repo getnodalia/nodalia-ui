@@ -176,7 +176,7 @@ impl<T: 'static> Source for SignalInner<T> {
 /// A value that can change, and that tells its readers when it does.
 ///
 /// ```
-/// use nodalia_ui_core::reactive::{Memo, Signal};
+/// use nodui_kit_core::reactive::{Memo, Signal};
 /// let price = Signal::new(10);
 /// let double = Memo::new({
 ///     let price = price.clone();

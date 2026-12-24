@@ -1,6 +1,6 @@
-# nodalia-ui-core
+# nodui-kit-core
 
-Nodalia UI's own core, with no dependencies and nothing from egui in it.
+Nodui's own core, with no dependencies and nothing from egui in it.
 
 - **State** (`reactive`): signals, memos and trackers. Whoever reads a value goes stale when it changes.
 - **Tree** (`tree`): elements stay in memory. Each one tracks what its layout reads and what its painting
@@ -15,5 +15,5 @@ Nodalia UI's own core, with no dependencies and nothing from egui in it.
 - **Input and accessibility** (`event`, `access`): pointers, wheel, keys, focus, and the tree a screen
   reader needs.
 
-The crate's documentation has a small example, and `nodalia-ui-egui` has a catalogue in a window. What is
+The crate's documentation has a small example, and `nodui-kit-egui` has a catalogue in a window. What is
 missing is in `docs/framework/capabilities.md`; how it works and why, in `docs/framework/architecture.md`.

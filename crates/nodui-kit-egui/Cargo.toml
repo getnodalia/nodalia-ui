@@ -1,8 +1,8 @@
 [package]
-name = "nodalia-ui-egui"
+name = "nodui-kit-egui"
 version = "0.1.0"
 authors = ["Nodalia"]
-description = "Shows an interface made with nodalia-ui-core inside an egui app"
+description = "Shows an interface made with nodui-kit-core inside an egui app"
 edition.workspace = true
 rust-version.workspace = true
 homepage = "https://github.com/getnodalia/nodalia-ui"
@@ -19,7 +19,7 @@ workspace = true
 
 [dependencies]
 egui.workspace = true
-nodalia-ui-core.workspace = true
+nodui-kit-core.workspace = true
 
 [dev-dependencies]
 criterion.workspace = true

@@ -1,4 +1,4 @@
-# Nodalia UI: instructions for agents
+# Nodui: instructions for agents
 
 Engineering rules for every Nodalia repository: [getnodalia/foundation](https://github.com/getnodalia/foundation)
 ([engineering](https://github.com/getnodalia/foundation/blob/main/standards/engineering.md),
@@ -9,7 +9,7 @@ Engineering rules for every Nodalia repository: [getnodalia/foundation](https://
 
 ## What this is
 
-The immediate-mode UI engine of Nodalia's Rust apps, based on egui 0.37.0. Licence: MIT OR Apache-2.0,
+Nodui: a general UI framework in Rust that anyone can use, made by Nodalia and used by its apps. Its engine is based on egui 0.37.0. Licence: MIT OR Apache-2.0,
 upstream credited in `NOTICE`. `NODALIA.md` says how apps pin it. Nodalia's look (palette, widgets,
 icons) is not here: it is `nodalia-theme`, in getnodalia/nodalia-design, on top of this engine.
 
@@ -19,9 +19,9 @@ icons) is not here: it is `nodalia-theme`, in getnodalia/nodalia-design, on top 
 `egui` (the library) → `egui-winit`, `egui-wgpu`, `egui_glow` (integrations) → `eframe` (the app
 framework). `egui_extras` and `egui_kittest` sit beside them.
 
-`crates/nodalia-ui-core` is Nodalia UI's own core, which will replace the derived engine step by step: state,
+`crates/nodui-kit-core` is Nodui's own core, which will replace the derived engine step by step: state,
 element tree, layout, damage, components. It takes nothing from egui, has no dependencies, and must stay
-that way. `crates/nodalia-ui-egui` shows it inside egui apps. Design, maturity, roadmap, benchmarks and
+that way. `crates/nodui-kit-egui` shows it inside egui apps. Design, maturity, roadmap, benchmarks and
 what is ours: `docs/framework/`.
 
 `winit/` is Nodalia's winit, a Cargo workspace of its own; its changes go in `winit/PATCHES.md`.

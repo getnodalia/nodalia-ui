@@ -1,9 +1,9 @@
 # Technological independence
 
-What of Nodalia UI is ours, what is derived from someone else's code, and what is a dependency. Kept up
+What of Nodui is ours, what is derived from someone else's code, and what is a dependency. Kept up
 to date by whoever changes it.
 
-- **Own**: written for Nodalia UI, with nothing taken from another project.
+- **Own**: written for Nodui, with nothing taken from another project.
 - **Derived**: the code of egui or winit, with or without changes. Its licence and its authors are in
   `NOTICE`, and stay there for as long as any of it does.
 - **External**: a crate used as it is published.
@@ -18,9 +18,9 @@ always a line of ours: many are ports of other people's patches (`PATCHES.md`, `
 |---|--:|--:|--:|---|
 | `ecolor` | 1,845 | 1,845 | 0 | derived |
 | `eframe` | 16,025 | 11,761 | 4,264 | derived |
-| `egui` | 70,679 | 59,243 | 11,436 | derived |
+| `egui` | 70,713 | 59,243 | 11,470 | derived |
 | `egui-wgpu` | 4,748 | 3,325 | 1,423 | derived |
-| `egui-winit` | 15,285 | 3,515 | 11,770 | derived |
+| `egui-winit` | 15,301 | 3,515 | 11,786 | derived |
 | `egui_demo_app` | 2,972 | 2,972 | 0 | derived |
 | `egui_demo_lib` | 10,991 | 10,935 | 56 | derived |
 | `egui_extras` | 6,556 | 6,511 | 45 | derived |
@@ -31,23 +31,23 @@ always a line of ours: many are ports of other people's patches (`PATCHES.md`, `
 | `emath` | 5,056 | 5,056 | 0 | derived |
 | `epaint` | 23,457 | 18,741 | 4,716 | derived |
 | `epaint_default_fonts` | 114 | 114 | 0 | derived |
-| `nodalia-ui-core` | 8,919 | 0 | 8,919 | **own** |
-| `nodalia-ui-egui` | 3,274 | 0 | 3,274 | **own** |
-| `winit` | 82,059 | 59,931 | 22,128 | derived |
-| All | 263,286 | 195,158 | 68,128 | 12,193 own |
+| `nodui-kit-core` | 8,919 | 0 | 8,919 | **own** |
+| `nodui-kit-egui` | 3,274 | 0 | 3,274 | **own** |
+| `winit` | 83,108 | 59,929 | 23,179 | derived |
+| All | 264,385 | 195,156 | 69,229 | 12,193 own |
 
-74.1 % of the lines are as upstream wrote them; 4.6 % are in parts of our own.
+73.8 % of the lines are as upstream wrote them; 4.6 % are in parts of our own.
 <!-- /table -->
 
 ## By module
 
 | Module | Today | Origin | Next |
 |---|---|---|---|
-| State and reactivity | `nodalia-ui-core::reactive` | own | in use by the core |
-| Element tree, layout, composition | `nodalia-ui-core::tree`, `view`; egui for the apps | own / derived | tables and trees, more panels of real apps |
-| Events and interaction | `nodalia-ui-core::event`; egui for the apps | own / derived | gestures, drag and drop, shortcuts |
-| Accessibility tree | `nodalia-ui-core::access`; `accesskit` talks to the systems | own / external | keep `accesskit` |
-| Drawing commands and damage | `nodalia-ui-core::scene`, `region` | own | images, paths and gradients |
+| State and reactivity | `nodui-kit-core::reactive` | own | in use by the core |
+| Element tree, layout, composition | `nodui-kit-core::tree`, `view`; egui for the apps | own / derived | tables and trees, more panels of real apps |
+| Events and interaction | `nodui-kit-core::event`; egui for the apps | own / derived | gestures, drag and drop, shortcuts |
+| Accessibility tree | `nodui-kit-core::access`; `accesskit` talks to the systems | own / external | keep `accesskit` |
+| Drawing commands and damage | `nodui-kit-core::scene`, `region` | own | images, paths and gradients |
 | Tessellation and GPU renderer | `epaint`, `egui-wgpu`, `egui_glow` | derived | a renderer of our own over `wgpu` that keeps the last frame |
 | Text: shaping, fonts, line breaking | `epaint` over `harfrust`, `skrifa`, `unicode-*`, `vello_cpu` | derived / external | our own paragraph layout; keep the crates below it |
 | Windows and system integration | `winit/`, `egui-winit`, `eframe` | derived | last: it works, it is large, and changing it brings the least |
@@ -55,4 +55,4 @@ always a line of ours: many are ports of other people's patches (`PATCHES.md`, `
 | GPU access | `wgpu` | external | keep |
 
 "Keep" is a decision, not a pending task: replacing a solid crate that many projects test only to have
-written it ourselves would make Nodalia UI worse.
+written it ourselves would make Nodui worse.

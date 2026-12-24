@@ -1,6 +1,6 @@
-//! Shows a [`nodalia_ui_core`] interface inside an egui [`Ui`].
+//! Shows a [`nodui_kit_core`] interface inside an egui [`Ui`].
 //!
-//! This is how an app moves to Nodalia UI's own core one panel at a time: the panel keeps its place in
+//! This is how an app moves to Nodui's own core one panel at a time: the panel keeps its place in
 //! the egui layout, uses the app's fonts, and takes its turn with the pointer, the keyboard and the
 //! screen reader like any widget.
 //!
@@ -12,10 +12,10 @@
 //! keyboard the rest of the window gets no clicks.
 //!
 //! ```
-//! use nodalia_ui_core::{reactive::Signal, view::{column, text}};
+//! use nodui_kit_core::{reactive::Signal, view::{column, text}};
 //!
 //! let name = Signal::new("Ada".to_owned());
-//! let mut host = nodalia_ui_egui::Host::new(column([text("Name:"), text(name.clone())]));
+//! let mut host = nodui_kit_egui::Host::new(column([text("Name:"), text(name.clone())]));
 //! egui::__run_test_ui(|ui| {
 //!     host.show(ui, egui::vec2(200.0, 100.0));
 //! });
@@ -51,15 +51,15 @@ use egui::{
     Color32, Context, CursorIcon, EventFilter, FocusDirection, FontFamily, FontId, Galley,
     ImeEvent, LayerId, MouseWheelSource, Order, Sense, Shape, Ui, UiKind, accesskit,
 };
-use nodalia_ui_core::access::{Role, SemanticNode};
-use nodalia_ui_core::event::{
+use nodui_kit_core::access::{Role, SemanticNode};
+use nodui_kit_core::event::{
     Button, Cursor, Event, Ime, Key, Modifiers, Pointer, PointerKind, WheelSource,
 };
-use nodalia_ui_core::geometry::{Point, Rect, Size};
-use nodalia_ui_core::scene::{Color, Command, Family, Stroke, TextMeasurer, TextStyle, Wrap};
-use nodalia_ui_core::text::TextLayout;
-use nodalia_ui_core::tree::{self, Blink, NodeId, Work};
-use nodalia_ui_core::view::View;
+use nodui_kit_core::geometry::{Point, Rect, Size};
+use nodui_kit_core::scene::{Color, Command, Family, Stroke, TextMeasurer, TextStyle, Wrap};
+use nodui_kit_core::text::TextLayout;
+use nodui_kit_core::tree::{self, Blink, NodeId, Work};
+use nodui_kit_core::view::View;
 
 use crate::text::Shaped;
 
@@ -110,7 +110,7 @@ impl TextMeasurer for Measurer {
         let ctx = self.0.borrow();
         let Some(ctx) = ctx.as_ref() else {
             // Never shown: it is laid out again before that, with the fonts.
-            return nodalia_ui_core::scene::FixedMeasurer.shape(text, style, max_width);
+            return nodui_kit_core::scene::FixedMeasurer.shape(text, style, max_width);
         };
         Rc::new(ctx.fonts_mut(|f| {
             let font = to_font(f, style);

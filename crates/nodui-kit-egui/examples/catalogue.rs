@@ -1,21 +1,21 @@
-//! What the core can show today, in a window: `cargo run -p nodalia-ui-egui --example catalogue`.
+//! What the core can show today, in a window: `cargo run -p nodui-kit-egui --example catalogue`.
 //!
 //! With a path, it writes a picture of itself there instead and ends:
-//! `cargo run -p nodalia-ui-egui --example catalogue -- catalogue.png`.
+//! `cargo run -p nodui-kit-egui --example catalogue -- catalogue.png`.
 
 use std::rc::Rc;
 
-use nodalia_ui_core::field::{FieldColors, TextField};
-use nodalia_ui_core::geometry::{Point, Rect, Size};
-use nodalia_ui_core::overlay::{OverlayKind, Placement};
-use nodalia_ui_core::reactive::{Memo, Signal};
-use nodalia_ui_core::scene::{Color, Stroke, TextStyle};
-use nodalia_ui_core::view::{
+use nodui_kit_core::field::{FieldColors, TextField};
+use nodui_kit_core::geometry::{Point, Rect, Size};
+use nodui_kit_core::overlay::{OverlayKind, Placement};
+use nodui_kit_core::reactive::{Memo, Signal};
+use nodui_kit_core::scene::{Color, Stroke, TextStyle};
+use nodui_kit_core::view::{
     Align, FrameStyle, PressState, Scroll, ScrollBarStyle, View, button, canvas, column_with,
     dynamic, empty, enabled, frame, list, menu_item, popup, row_with, scroll_bar, sized,
     styled_text, text, toggle,
 };
-use nodalia_ui_egui::Host;
+use nodui_kit_egui::Host;
 
 const INK: Color = Color::rgb(0x1c, 0x1f, 0x26);
 const QUIET: Color = Color::rgb(0x6b, 0x72, 0x80);
@@ -323,7 +323,7 @@ fn catalogue(menu: &Signal<bool>) -> View {
         island("100,000 rows", sized(Some(380.0), Some(336.0), files)),
     ];
     let title = [
-        styled_text("Nodalia UI core", TextStyle::new(22.0), INK),
+        styled_text("Nodui core", TextStyle::new(22.0), INK),
         text("Elements stay in memory, and only what changes is laid out and painted."),
     ];
     let columns = [
@@ -364,6 +364,6 @@ fn main() -> Result<(), Box<dyn core::error::Error>> {
         viewport: egui::ViewportBuilder::default().with_inner_size([900.0, 760.0]),
         ..eframe::NativeOptions::default()
     };
-    eframe::run_ui_native("Nodalia UI core", options, move |ui, _| show(ui))?;
+    eframe::run_ui_native("Nodui core", options, move |ui, _| show(ui))?;
     Ok(())
 }

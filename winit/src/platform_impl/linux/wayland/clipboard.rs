@@ -61,6 +61,11 @@ use sctk::reexports::protocols::wp::primary_selection::zv1::client::zwp_primary_
 use crate::platform_impl::wayland::state::WinitState;
 use crate::window::WindowId;
 
+mod files;
+pub(crate) use files::{premultiplied_argb, DragImage};
+pub use files::{ClipboardFiles, DragIcon};
+use files::{FilePayload, OutgoingDrag, GNOME_FILES_MIME, URI_LIST_MIME};
+
 /// The text types winit offers, and accepts in this order of preference.
 const TEXT_MIME_TYPES: [&str; 5] =
     ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "TEXT", "STRING"];
@@ -1478,6 +1483,8 @@ enum ReadPreference {
     TextOnly,
     /// The combined regular read: text in the existing order, else exact `image/png`.
     TextThenImage,
+    /// A file list: the GNOME one, which says whether it was cut, else `text/uri-list`.
+    Files,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -1536,13 +1543,28 @@ enum SourcePhase {
 enum OwnedPayload {
     Text(Arc<str>),
     Png(PngBytes),
+    Files(Arc<FilePayload>),
 }
 
 impl OwnedPayload {
+    /// What reading our own selection gives for `preference`.
+    fn self_read(&self, preference: ReadPreference) -> Result<OfferRead, ClipboardError> {
+        let content = match (self, preference) {
+            (Self::Files(files), ReadPreference::Files) => Self::Text(files.gnome.clone()),
+            (_, ReadPreference::Files) | (Self::Png(_), ReadPreference::TextOnly) => {
+                return Err(ClipboardError::NotOffered);
+            },
+            (Self::Files(files), _) => Self::Text(files.text.clone()),
+            (Self::Text(_) | Self::Png(_), _) => self.clone(),
+        };
+        Ok(OfferRead::SelfContent(content))
+    }
+
     fn len(&self) -> usize {
         match self {
             Self::Text(text) => text.len(),
             Self::Png(png) => png.len(),
+            Self::Files(files) => files.len(),
         }
     }
 
@@ -1550,6 +1572,7 @@ impl OwnedPayload {
         match self {
             Self::Text(_) => TEXT_MIME_TYPES.contains(&mime_type),
             Self::Png(_) => mime_type == IMAGE_PNG_MIME,
+            Self::Files(files) => files.serves(mime_type),
         }
     }
 
@@ -1557,7 +1580,7 @@ impl OwnedPayload {
     fn as_text(&self) -> Option<&Arc<str>> {
         match self {
             Self::Text(text) => Some(text),
-            Self::Png(_) => None,
+            Self::Png(_) | Self::Files(_) => None,
         }
     }
 
@@ -1565,6 +1588,8 @@ impl OwnedPayload {
         match self {
             Self::Text(text) => text.as_bytes(),
             Self::Png(png) => png.as_bytes(),
+            // A file list is turned into the text of the asked type before it is written.
+            Self::Files(files) => files.uri_list.as_bytes(),
         }
     }
 }
@@ -1574,6 +1599,7 @@ impl fmt::Debug for OwnedPayload {
         match self {
             Self::Text(text) => f.debug_tuple("Text").field(&text.len()).finish(),
             Self::Png(png) => f.debug_tuple("Png").field(png).finish(),
+            Self::Files(files) => f.debug_tuple("Files").field(&files.len()).finish(),
         }
     }
 }
@@ -1583,6 +1609,7 @@ impl PartialEq for OwnedPayload {
         match (self, other) {
             (Self::Text(left), Self::Text(right)) => left == right,
             (Self::Png(left), Self::Png(right)) => left.as_bytes() == right.as_bytes(),
+            (Self::Files(left), Self::Files(right)) => left == right,
             _ => false,
         }
     }
@@ -1696,30 +1723,12 @@ impl SeatFamily {
     ) -> Result<OfferRead, ClipboardError> {
         if let Some(owned) = &self.owned {
             match &owned.phase {
-                SourcePhase::Pending { .. } => {
-                    return match (&owned.payload, preference) {
-                        (OwnedPayload::Text(_), _)
-                        | (OwnedPayload::Png(_), ReadPreference::TextThenImage) => {
-                            Ok(OfferRead::SelfContent(owned.payload.clone()))
-                        },
-                        (OwnedPayload::Png(_), ReadPreference::TextOnly) => {
-                            Err(ClipboardError::NotOffered)
-                        },
-                    };
-                },
+                SourcePhase::Pending { .. } => return owned.payload.self_read(preference),
                 SourcePhase::Echoed => {
                     if self.offer.as_ref().and_then(|offer| offer.marker.as_deref())
                         == Some(owned.marker.as_str())
                     {
-                        return match (&owned.payload, preference) {
-                            (OwnedPayload::Text(_), _)
-                            | (OwnedPayload::Png(_), ReadPreference::TextThenImage) => {
-                                Ok(OfferRead::SelfContent(owned.payload.clone()))
-                            },
-                            (OwnedPayload::Png(_), ReadPreference::TextOnly) => {
-                                Err(ClipboardError::NotOffered)
-                            },
-                        };
+                        return owned.payload.self_read(preference);
                     }
                 },
             }
@@ -1731,6 +1740,14 @@ impl SeatFamily {
 
         if offer.marker.as_deref().is_some_and(|marker| identity.owns(marker)) {
             return Err(ClipboardError::StaleSelfSource);
+        }
+
+        if preference == ReadPreference::Files {
+            return [GNOME_FILES_MIME, URI_LIST_MIME]
+                .iter()
+                .find(|mime| offer.mime_types.iter().any(|offered| offered == *mime))
+                .map(|mime| OfferRead::Request((*mime).to_owned()))
+                .ok_or(ClipboardError::NotOffered);
         }
 
         if let Some(mime) = TEXT_MIME_TYPES
@@ -3409,6 +3426,9 @@ fn checked_self_content(
 ) -> Result<ClipboardContent, ClipboardError> {
     match payload {
         OwnedPayload::Text(text) => checked_self_text(text, max_bytes).map(ClipboardContent::Text),
+        OwnedPayload::Files(files) => {
+            checked_self_text(files.text.clone(), max_bytes).map(ClipboardContent::Text)
+        },
         OwnedPayload::Png(png) => {
             if png.len() > max_bytes {
                 Err(ClipboardError::TooLarge)
@@ -3577,6 +3597,8 @@ pub struct ClipboardState {
     /// Shared with transfer slots so `try_take` can validate its frozen route. Slots hold a
     /// `Weak` reference, so this does not create a cycle.
     inner: Arc<Mutex<Inner>>,
+    /// The files being dragged out of one of our windows.
+    drag: Mutex<Option<OutgoingDrag>>,
 }
 
 /// Every live clipboard, so one can be found from the display handle a toolkit is given.
@@ -3598,6 +3620,7 @@ impl ClipboardState {
             display,
             workers: Workers::default(),
             inner: Arc::new(Mutex::new(Inner::default())),
+            drag: Mutex::new(None),
         });
 
         let mut clipboards = CLIPBOARDS.lock().unwrap();
@@ -3734,6 +3757,10 @@ impl ClipboardState {
         if !payload.serves(mime_type) {
             return;
         }
+        let payload = match payload {
+            OwnedPayload::Files(files) => OwnedPayload::Text(files.representation(mime_type)),
+            other => other,
+        };
         self.serve_source(serving, payload, source_bytes, pipe);
     }
 
@@ -8338,6 +8365,29 @@ mod tests {
             ErrorKind::WouldBlock,
             "the source/worker budget keeps its legacy WouldBlock mapping"
         );
+    }
+
+    #[test]
+    fn a_file_read_takes_the_gnome_list_then_the_uri_list() {
+        let target = wid(71);
+        let (mut inner, _) = focused_inner(target);
+        let identity = inner.marker_identity.clone();
+        let read = |inner: &Inner| {
+            inner.seats[0].regular.classify_with(
+                SelectionKind::Regular,
+                &identity,
+                ReadPreference::Files,
+            )
+        };
+
+        set_regular_offer(&mut inner, &["text/plain", URI_LIST_MIME, GNOME_FILES_MIME]);
+        assert_eq!(read(&inner).unwrap(), OfferRead::Request(GNOME_FILES_MIME.to_owned()));
+
+        set_regular_offer(&mut inner, &["text/plain", URI_LIST_MIME]);
+        assert_eq!(read(&inner).unwrap(), OfferRead::Request(URI_LIST_MIME.to_owned()));
+
+        set_regular_offer(&mut inner, &["text/plain"]);
+        assert!(matches!(read(&inner), Err(ClipboardError::NotOffered)));
     }
 
     #[test]

@@ -1,6 +1,6 @@
-# Nodalia UI
+# Nodui
 
-Nodalia UI is the immediate-mode UI engine behind Nodalia's Rust apps, maintained by Nodalia. It is
+Nodui's engine is an immediate-mode UI engine maintained by Nodalia. It is
 based on `egui` 0.37.0. `PATCHES.md` lists every change relative to upstream and who wrote it;
 `NOTICE` credits the authors.
 
@@ -63,12 +63,12 @@ stays as it is. Numbers an app draws itself or reads from its own `TextEdit` nee
 
 ## The own core
 
-`crates/nodalia-ui-core` and `crates/nodalia-ui-egui` are the start of a framework that does not depend on
+`crates/nodui-kit-core` and `crates/nodui-kit-egui` are the start of a framework that does not depend on
 egui. No app uses them yet: see `docs/framework/capabilities.md` for what they can do.
 
 ## Versions
 
-`VERSION` is Nodalia UI's own version, separate from the crates' (they stay on upstream's, `0.37.0`, so
+`VERSION` is Nodui's own version, separate from the crates' (they stay on upstream's, `0.37.0`, so
 that `egui = "0.37"` resolves to them).
 
 ## Upstream
