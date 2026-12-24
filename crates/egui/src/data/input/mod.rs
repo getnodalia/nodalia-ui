@@ -28,7 +28,7 @@ pub use self::{
     modifiers::Modifiers,
     mouse_wheel_source::MouseWheelSource,
     mouse_wheel_unit::MouseWheelUnit,
-    pen::{Pen, PenTool, PointerPathKind, PointerPathPoint},
+    pen::{Pen, PenTool, PointerPathKind, PointerPathPoint, set_wintab_pens, wintab_pens},
     pointer_button::{NUM_POINTER_BUTTONS, PointerButton},
     raw_input::RawInput,
     safe_area_insets::SafeAreaInsets,

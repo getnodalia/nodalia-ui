@@ -76,7 +76,8 @@ impl PenState {
             tool: self.tool,
             in_contact: raw.buttons & TIP != 0 || pressure > 0.0,
             pressure: Some(pressure),
-            tilt: self.tilts.then(|| (degrees(x), degrees(y))),
+            // AppKit's +y leans away from the person; `Pen::tilt` is positive toward the bottom.
+            tilt: self.tilts.then(|| (degrees(x), degrees(0.0 - y))),
             // `0.0 - r`, not `-r`: 0 stays 0 and not −0.
             rotation: self.turns.then(|| (0.0 - rotation).rem_euclid(360.0)),
             barrel: raw.buttons & SIDES != 0,
@@ -144,7 +145,7 @@ mod tests {
         assert_eq!((upright.tilt, upright.rotation), (None, None));
         let leaning =
             pen(&mut state, RawPoint { tilt: (0.5, -2.0), rotation: 90.0, ..RawPoint::default() });
-        assert_eq!((leaning.tilt, leaning.rotation), (Some((30.0, -60.0)), Some(270.0)));
+        assert_eq!((leaning.tilt, leaning.rotation), (Some((30.0, 60.0)), Some(270.0)));
         let upright = pen(&mut state, RawPoint::default());
         assert_eq!((upright.tilt, upright.rotation), (Some((0.0, 0.0)), Some(0.0)));
         state.proximity(true, 1);

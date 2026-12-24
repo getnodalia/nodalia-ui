@@ -223,6 +223,8 @@ features = [
 
 [target.'cfg(target_os = "windows")'.dependencies]
 unicode-segmentation = "1.7.1"
+# WinTab 1.4 pens; loads the driver's wintab32.dll at run time, only once asked for.
+wintab = "0.2.0"
 
 [target.'cfg(target_os = "windows")'.dependencies.windows-sys]
 version = "0.52.0"
