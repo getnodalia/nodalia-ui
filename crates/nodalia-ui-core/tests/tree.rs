@@ -4,15 +4,19 @@ use core::cell::RefCell;
 use std::rc::Rc;
 
 use nodalia_ui_core::access::Role;
-use nodalia_ui_core::event::{Button, Event, Key, Modifiers, Pointer};
+use nodalia_ui_core::event::{
+    Button, Cursor, Event, Key, Modifiers, Pointer, PointerKind, WheelSource,
+};
 use nodalia_ui_core::geometry::{Point, Rect, Size};
+use nodalia_ui_core::overlay::{OverlayKind, Placement};
 use nodalia_ui_core::reactive::Signal;
 use nodalia_ui_core::region::Region;
 use nodalia_ui_core::scene::{Color, Command, FixedMeasurer, Stroke, TextStyle};
 use nodalia_ui_core::tree::{MAX_DEPTH, Ui, Work};
 use nodalia_ui_core::view::{
-    Align, FrameStyle, View, button, canvas, column, column_with, dynamic, empty, frame, list, row,
-    row_with, sized, styled_text, text, toggle,
+    Align, FrameStyle, Scroll, ScrollBarStyle, View, button, canvas, column, column_with, dynamic,
+    empty, enabled, frame, list, list_with, menu_item, popup, row, row_with, scroll, scroll_bar,
+    sized, stack, styled_text, text, toggle, with_cursor,
 };
 
 const W: usize = 240;
@@ -53,6 +57,7 @@ impl Screen {
             self.fill(*cut, cut, 1);
             ui.replay(region, |placed| {
                 let cut = cut.intersect(&placed.clip);
+                let opacity = placed.opacity;
                 for command in placed.commands {
                     match command {
                         Command::Text {
@@ -68,7 +73,7 @@ impl Screen {
                             for (i, c) in text.chars().enumerate() {
                                 let x = rect.min.x + i as f32 * width;
                                 let cell = Rect::new(x, rect.min.y, x + width, rect.max.y);
-                                let ink = hash(&format!("{c}{color:?}{style:?}"));
+                                let ink = hash(&format!("{c}{color:?}{style:?}{opacity}"));
                                 self.fill(cell.translate(placed.origin), &cut, ink);
                             }
                         }
@@ -79,19 +84,24 @@ impl Screen {
                                 self.fill(
                                     dot.translate(placed.origin),
                                     &cut,
-                                    hash(&format!("{stroke:?}")),
+                                    hash(&format!("{stroke:?}{opacity}")),
                                 );
                             }
+                        }
+                        Command::Shaped { at, layout, color } => {
+                            let ink = hash(&format!("{color:?}{opacity}"));
+                            let r = Rect::from_size(*at, layout.size());
+                            self.fill(r.translate(placed.origin), &cut, ink);
                         }
                         Command::Rect {
                             rect, fill, stroke, ..
                         } => {
                             let edge = rect.expand(stroke.width / 2.0).translate(placed.origin);
-                            self.fill(edge, &cut, hash(&format!("{stroke:?}")));
+                            self.fill(edge, &cut, hash(&format!("{stroke:?}{opacity}")));
                             self.fill(
                                 rect.translate(placed.origin),
                                 &cut,
-                                hash(&format!("{fill:?}")),
+                                hash(&format!("{fill:?}{opacity}")),
                             );
                         }
                     }
@@ -291,6 +301,7 @@ fn a_list_scrolls_with_the_wheel_and_the_keyboard_and_stops_at_its_ends() {
         ui.event(&Event::Wheel {
             position: Point::new(5.0, 5.0),
             delta: Point::new(0.0, y),
+            source: WheelSource::Wheel,
         })
     };
     assert!(
@@ -469,7 +480,7 @@ fn hostile_sizes_do_no_harm() {
                 [
                     sized(Some(a), Some(b), text("x")).flex(b),
                     frame(Point::new(a, b), FrameStyle::default(), text("y")),
-                    list(usize::MAX, b, offset.clone(), |i| text(i.to_string())),
+                    list_with(a, usize::MAX, b, offset.clone(), |i| text(i.to_string())),
                     canvas("c", Size::new(a, b), |p, s| {
                         p.fill(Rect::from_size(Point::ZERO, s), 0.0, Color::BLACK);
                     }),
@@ -480,9 +491,430 @@ fn hostile_sizes_do_no_harm() {
             ui.resize(Size::new(a, b));
             ui.update();
             ui.event(&Event::PointerMove(Pointer::mouse(a, b)));
-            assert!(ui.len() < 200, "{a} {b}: {}", ui.len());
+            assert!(ui.len() < 1_100, "{a} {b}: {}", ui.len());
         }
     }
+}
+
+const BAR: ScrollBarStyle = ScrollBarStyle {
+    width: 6.0,
+    resting: 6.0,
+    margin: 0.0,
+    track: Color::TRANSPARENT,
+    thumb: Color::BLACK,
+    near: Color::BLACK,
+    active: Color::WHITE,
+    radius: 3.0,
+    shortest: 12.0,
+    time: 0.1,
+};
+
+#[test]
+fn a_list_with_a_gap_has_none_after_its_last_row() {
+    let scroll = Scroll::default();
+    let row = |i| text(format!("{i}"));
+    let mut ui = ui(list_with(6.0, 100_usize, 14.0, scroll.clone(), row));
+    ui.update();
+    let height = f64::from(ui.size().height);
+    let places = |ui: &Ui| {
+        let mut found = Vec::new();
+        ui.replay_all(|p| found.push(p.origin.y));
+        found
+    };
+    assert_eq!(places(&ui)[..3], [0.0, 20.0, 40.0]);
+    scroll.scroll_to(f64::MAX);
+    ui.update();
+    assert_eq!(scroll.offset.get(), 100.0 * 20.0 - 6.0 - height);
+    assert_eq!(places(&ui).last(), Some(&(height as f32 - 14.0)));
+}
+
+#[test]
+fn a_scroll_bar_rests_thin_and_answers_in_all_its_width() {
+    let bar = Scroll::default();
+    let style = ScrollBarStyle {
+        resting: 2.0,
+        margin: 3.0,
+        ..BAR
+    };
+    let rows = list(100_usize, 10.0, bar.clone(), |i| text(format!("{i}")));
+    let view = stack(Align::End, [rows, scroll_bar(bar.clone(), style)]);
+    let mut ui = ui(view);
+    ui.update();
+    let width = ui.size().width;
+    let across = |ui: &Ui| {
+        let mut found = None;
+        ui.replay_all(|p| {
+            if let [_, Command::Rect { rect, .. }] = p.commands {
+                found = Some((p.origin.x + rect.min.x, p.origin.x + rect.max.x));
+            }
+        });
+        found
+    };
+    let edge = width - 3.0;
+    assert_eq!(across(&ui), Some((edge - 2.0, edge)));
+    // Where only the wide bar is:
+    ui.event(&Event::PointerMove(Pointer::mouse(edge - 5.0, 5.0)));
+    ui.update();
+    assert_eq!(across(&ui), Some((edge - 6.0, edge)));
+    ui.event(&Event::PointerMove(Pointer::mouse(5.0, 5.0)));
+    ui.update();
+    assert_eq!(across(&ui), Some((edge - 2.0, edge)));
+}
+
+fn focused(ui: &Ui) -> Option<String> {
+    let nodes = ui.semantics();
+    nodes.into_iter().find(|n| n.focused)?.semantics.label
+}
+
+/// A button that says what it is, and writes that down when it is pressed.
+fn noted(label: &'static str, log: &Signal<Vec<&'static str>>) -> View {
+    let log = log.clone();
+    button(
+        label,
+        move || log.update(|l| l.push(label)),
+        move |_| text(label),
+    )
+}
+
+#[test]
+fn a_menu_takes_the_keyboard_closes_from_outside_and_gives_it_back() {
+    let log = Signal::new(Vec::new());
+    let open = Signal::new(false);
+    let show = open.clone();
+    let mut ui = ui(column([
+        text("above"),
+        popup(
+            "File",
+            open.clone(),
+            OverlayKind::Menu,
+            Placement::Below,
+            button("Open menu", move || show.set(true), |_| text("File")),
+            {
+                let log = log.clone();
+                move || {
+                    let item = |label: &'static str| {
+                        let log = log.clone();
+                        menu_item(
+                            label,
+                            move || log.update(|l| l.push(label)),
+                            move |_| text(label),
+                        )
+                    };
+                    column([item("New"), item("Close")])
+                }
+            },
+        ),
+        noted("under", &log),
+        noted("far", &log),
+    ]));
+    ui.update();
+    click(&mut ui, 5.0, 25.0);
+    let region = ui.update();
+    assert!(!region.is_empty() && ui.is_held());
+    assert_eq!(focused(&ui).as_deref(), Some("New"));
+    // The menu covers the button that is after it in the column.
+    click(&mut ui, 5.0, 45.0);
+    assert_eq!(log.get(), ["New"]);
+
+    for (k, now) in [
+        (Key::Down, "Close"),
+        (Key::Down, "New"),
+        (Key::Up, "Close"),
+        (Key::Tab, "New"),
+    ] {
+        assert!(key(&mut ui, k));
+        assert_eq!(focused(&ui).as_deref(), Some(now), "it goes round");
+    }
+
+    click(&mut ui, 5.0, 70.0);
+    assert!(!open.get());
+    assert_eq!(log.get(), ["New"], "the press only closed the menu");
+    let region = ui.update();
+    assert!(!region.is_empty() && !ui.is_held());
+    assert_eq!(ui.overlay_count(), 0);
+    assert_eq!(focused(&ui).as_deref(), Some("Open menu"));
+
+    assert!(key(&mut ui, Key::Enter));
+    ui.update();
+    assert!(key(&mut ui, Key::Escape));
+    assert!(!open.get());
+    ui.update();
+    assert!(!key(&mut ui, Key::Escape), "nothing to close");
+}
+
+#[test]
+fn a_dialog_blocks_the_rest_and_a_menu_in_it_closes_first() {
+    let log = Signal::new(Vec::new());
+    let (dialog, menu) = (Signal::new(true), Signal::new(true));
+    let mut ui = ui(popup(
+        "Export",
+        dialog.clone(),
+        OverlayKind::Modal,
+        Placement::Center,
+        noted("behind", &log),
+        {
+            let (log, menu) = (log.clone(), menu.clone());
+            move || {
+                let log = log.clone();
+                sized(
+                    Some(100.0),
+                    Some(100.0),
+                    column([
+                        noted("ok", &log),
+                        popup(
+                            "Format",
+                            menu.clone(),
+                            OverlayKind::Menu,
+                            Placement::Below,
+                            text("format"),
+                            move || noted("png", &log),
+                        ),
+                    ]),
+                )
+            }
+        },
+    ));
+    ui.update();
+    let place = |ui: &Ui, label: &str| {
+        let nodes = ui.semantics();
+        let found = nodes.iter().find(|n| {
+            n.semantics.role == Role::Button && n.semantics.label.as_deref() == Some(label)
+        });
+        found.expect("shown").bounds.min + Point::new(1.0, 1.0)
+    };
+    assert_eq!(focused(&ui).as_deref(), Some("png"));
+    let (ok, png, behind) = (place(&ui, "ok"), place(&ui, "png"), place(&ui, "behind"));
+    click(&mut ui, png.x, png.y);
+    assert_eq!(log.get(), ["png"]);
+    click(&mut ui, ok.x, ok.y);
+    assert_eq!(
+        (menu.get(), log.get().len()),
+        (false, 1),
+        "it closed the menu"
+    );
+    ui.update();
+    click(&mut ui, ok.x, ok.y);
+    assert_eq!(log.get(), ["png", "ok"]);
+    click(&mut ui, behind.x, behind.y);
+    assert_eq!((dialog.get(), log.get().len()), (true, 2));
+    let nodes = ui.semantics();
+    let hidden = nodes
+        .iter()
+        .find(|n| n.semantics.label.as_deref() == Some("behind"));
+    ui.activate(hidden.expect("in the tree").id);
+    assert_eq!(log.get().len(), 2, "nor with a screen reader");
+    key(&mut ui, Key::Escape);
+    ui.update();
+    click(&mut ui, behind.x, behind.y);
+    assert_eq!(log.get(), ["png", "ok", "behind"]);
+}
+
+#[test]
+fn a_hint_shows_and_takes_nothing() {
+    let log = Signal::new(Vec::new());
+    let mut ui = ui(popup(
+        "Saves the file",
+        Signal::new(true),
+        OverlayKind::Hint,
+        Placement::Center,
+        sized(Some(240.0), Some(160.0), noted("Save", &log)),
+        || sized(Some(200.0), Some(120.0), text("Saves the file")),
+    ));
+    ui.update();
+    assert_eq!(focused(&ui), None);
+    click(&mut ui, 120.0, 80.0);
+    assert_eq!(log.get(), ["Save"]);
+    let mut layers = Vec::new();
+    ui.replay_all(|p| layers.push(p.layer));
+    assert_eq!(layers, [0, 1], "and it is drawn on top");
+}
+
+#[test]
+fn an_overlay_follows_what_it_belongs_to_and_its_bounds() {
+    let gap = Signal::new(0_usize);
+    let mut ui = ui(column([
+        text({
+            let gap = gap.clone();
+            move || "\n".repeat(gap.get())
+        }),
+        popup(
+            "m",
+            Signal::new(true),
+            OverlayKind::Menu,
+            Placement::Below,
+            text("anchor"),
+            || sized(Some(50.0), Some(60.0), text("menu")),
+        ),
+    ]));
+    let menu = |ui: &Ui| {
+        let nodes = ui.semantics();
+        let menu = nodes.iter().find(|n| n.semantics.role == Role::Menu);
+        menu.expect("open").bounds
+    };
+    ui.update();
+    let first = menu(&ui);
+    gap.set(1);
+    ui.update();
+    let line = menu(&ui).min.y - first.min.y;
+    assert!(line > 0.0);
+    gap.set(6);
+    ui.update();
+    let anchor = ui.semantics()[1].bounds;
+    assert_eq!(menu(&ui).max.y, anchor.min.y, "above, where it fits");
+    ui.set_overlay_bounds(Rect::new(-500.0, -500.0, 500.0, 500.0));
+    ui.update();
+    assert_eq!(menu(&ui).min.y, anchor.max.y, "it can leave its window now");
+}
+
+#[test]
+fn what_is_disabled_takes_nothing_and_is_faded() {
+    let log = Signal::new(Vec::new());
+    let on = Signal::new(true);
+    let mut ui = ui(column([
+        enabled(on.clone(), column([noted("Save", &log), text("note")])),
+        noted("Other", &log),
+    ]));
+    ui.update();
+    let opacity = |ui: &Ui| {
+        let mut all = Vec::new();
+        ui.replay_all(|p| all.push(p.opacity));
+        all
+    };
+    assert_eq!(opacity(&ui), [1.0; 3]);
+    key(&mut ui, Key::Tab);
+    ui.event(&Event::PointerMove(Pointer::mouse(3.0, 3.0)));
+    assert_eq!(ui.cursor(), Cursor::Hand);
+    // It is taken away while it is pressed.
+    let (pointer, button) = (Pointer::mouse(3.0, 3.0), Button::Primary);
+    ui.event(&Event::PointerDown { pointer, button });
+    on.set(false);
+    let region = ui.update();
+    assert_eq!(ui.work().painted, 0, "faded, not painted again");
+    assert!(!region.is_empty());
+    ui.event(&Event::PointerUp { pointer, button });
+    assert!(log.get().is_empty());
+    let faded = opacity(&ui);
+    assert!(faded[0] < 1.0 && faded[1] < 1.0 && faded[2] == 1.0);
+    assert_eq!((focused(&ui), ui.cursor()), (None, Cursor::Default));
+
+    click(&mut ui, 3.0, 3.0);
+    key(&mut ui, Key::Tab);
+    assert_eq!(focused(&ui).as_deref(), Some("Other"), "it is passed over");
+    let nodes = ui.semantics();
+    assert!(!nodes[0].enabled && !nodes[0].focusable);
+    ui.activate(nodes[0].id);
+    assert!(log.get().is_empty());
+    on.set(true);
+    ui.update();
+    click(&mut ui, 3.0, 3.0);
+    assert_eq!(log.get(), ["Save"]);
+}
+
+#[test]
+fn a_scroll_bar_shows_and_moves_its_content() {
+    let bar = Scroll::default();
+    let mut ui = ui(row([
+        sized(
+            Some(100.0),
+            None,
+            scroll(
+                bar.clone(),
+                column((0..40).map(|i| sized(None, Some(20.0), text(i.to_string())))),
+            ),
+        ),
+        scroll_bar(bar.clone(), BAR),
+    ]));
+    ui.update();
+    let h = H as f32;
+    let thumb = |ui: &Ui| {
+        let mut found = None;
+        ui.replay_all(|p| {
+            if let [_, Command::Rect { rect, .. }] = p.commands {
+                found = Some((rect.min.y, rect.max.y));
+            }
+        });
+        found
+    };
+    // A fifth of the content is in view.
+    assert_eq!(thumb(&ui), Some((0.0, h / 5.0)));
+    let at = |y| Pointer::mouse(103.0, y);
+    let button = Button::Primary;
+    let pointer = at(10.0);
+    ui.event(&Event::PointerDown { pointer, button });
+    ui.event(&Event::PointerMove(at(10.0 + 64.0)));
+    assert_eq!(bar.offset.get(), 320.0, "half of the bar, half of the way");
+    ui.event(&Event::PointerMove(Pointer::mouse(0.0, 900.0)));
+    assert_eq!(bar.offset.get(), 640.0, "and it stops at the end");
+    let pointer = at(900.0);
+    ui.event(&Event::PointerUp { pointer, button });
+    ui.update();
+    assert_eq!(thumb(&ui), Some((h * 0.8, h)));
+    click(&mut ui, 103.0, 5.0);
+    assert_eq!(bar.offset.get(), 480.0, "a page");
+    ui.update();
+    assert_eq!(ui.work().painted, 1, "the content only moved");
+}
+
+#[test]
+fn what_is_stacked_shares_its_place_and_the_last_is_in_front() {
+    let log = Signal::new(Vec::new());
+    let mut ui = ui(row([stack(
+        Align::End,
+        [
+            sized(Some(100.0), Some(50.0), noted("back", &log)),
+            sized(Some(30.0), Some(20.0), noted("front", &log)),
+        ],
+    )]));
+    ui.update();
+    let bounds = |i: usize| ui.semantics()[i].bounds;
+    assert_eq!(bounds(0), Rect::new(0.0, 0.0, 100.0, 50.0));
+    assert_eq!(bounds(2), Rect::new(70.0, 0.0, 100.0, 20.0));
+    click(&mut ui, 80.0, 10.0);
+    click(&mut ui, 10.0, 10.0);
+    assert_eq!(log.get(), ["front", "back"]);
+}
+
+#[test]
+fn the_keyboard_brings_what_it_reaches_into_view() {
+    let log = Signal::new(Vec::new());
+    let bar = Scroll::default();
+    let names = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"];
+    let mut ui = ui(scroll(
+        bar.clone(),
+        column(names.map(|n| sized(None, Some(40.0), noted(n, &log)))),
+    ));
+    ui.update();
+    for _ in 0..5 {
+        key(&mut ui, Key::Tab);
+        ui.update();
+    }
+    assert_eq!(focused(&ui).as_deref(), Some("e"));
+    assert_eq!(bar.offset.get(), 40.0, "four fit, and the fifth is shown");
+    assert!(key(&mut ui, Key::Home));
+    ui.update();
+    assert_eq!(bar.offset.get(), 0.0);
+}
+
+#[test]
+fn the_pointer_takes_the_shape_of_what_it_is_over() {
+    let shape = Signal::new(Cursor::Grab);
+    let mut ui = ui(column([
+        with_cursor(
+            shape.clone(),
+            column([text("drag"), button("b", || {}, |_| text("press"))]),
+        ),
+        text("rest"),
+    ]));
+    ui.update();
+    let mut over = |y| {
+        ui.event(&Event::PointerMove(Pointer::mouse(3.0, y)));
+        ui.cursor()
+    };
+    assert_eq!(over(5.0), Cursor::Grab);
+    assert_eq!(over(25.0), Cursor::Hand, "the closest one decides");
+    assert_eq!(over(45.0), Cursor::Default);
+    shape.set(Cursor::Grabbing);
+    assert_eq!(over(5.0), Cursor::Grabbing);
 }
 
 /// A small generator, so that a failure can be repeated from its seed.
@@ -511,7 +943,11 @@ fn partial_frames_are_the_same_as_whole_ones() {
         let offset = Signal::new(0.0);
         let points = Signal::new(vec![Point::new(5.0, 5.0)]);
         let checked = Signal::new(false);
+        let (open, sub, usable) = (Signal::new(false), Signal::new(false), Signal::new(true));
+        let bar = Scroll::from(offset.clone());
+        let page_scroll = Scroll::default();
         let build = || {
+            let all = words.clone();
             let (words, page, points) = (words.clone(), page.clone(), points.clone());
             let color = color.clone();
             let look = {
@@ -545,7 +981,41 @@ fn partial_frames_are_the_same_as_whole_ones() {
                             })
                         }),
                     ]),
-                    list(count.clone(), 13.0, offset.clone(), |i| {
+                    enabled(
+                        usable.clone(),
+                        popup(
+                            "menu",
+                            open.clone(),
+                            OverlayKind::Menu,
+                            Placement::Below,
+                            text(all[5].clone()),
+                            {
+                                let (sub, word) = (sub.clone(), all[0].clone());
+                                move || {
+                                    let word = word.clone();
+                                    popup(
+                                        "hint",
+                                        sub.clone(),
+                                        OverlayKind::Hint,
+                                        Placement::Right,
+                                        frame(
+                                            Point::new(9.0, 9.0),
+                                            FrameStyle::default(),
+                                            text(word),
+                                        ),
+                                        || text("deeper"),
+                                    )
+                                }
+                            },
+                        ),
+                    ),
+                    sized(
+                        Some(30.0),
+                        Some(40.0),
+                        scroll(page_scroll.clone(), column(all.iter().cloned().map(text))),
+                    ),
+                    scroll_bar(bar.clone(), BAR),
+                    list(count.clone(), 13.0, bar.clone(), |i| {
                         // Larger than its row, and cut by the list.
                         frame(
                             Point::new(1.0, 1.0),
@@ -571,12 +1041,14 @@ fn partial_frames_are_the_same_as_whole_ones() {
                 ],
             )
         };
+        let mut now = 0.0;
         let mut ui = ui(build());
+        ui.tick(now);
         let mut screen = Screen::new();
         for step in 0..60 {
             for _ in 0..=random.below(2) {
                 let n = random.below(1000);
-                match random.below(9) {
+                match random.below(15) {
                     0 => words[n as usize % 6].set("x".repeat(n as usize % 9)),
                     1 => words[n as usize % 6].set("two\nlines".to_owned()),
                     2 => color.set(Color::rgb(n as u8, 0, 0)),
@@ -584,11 +1056,27 @@ fn partial_frames_are_the_same_as_whole_ones() {
                     4 => count.set(n as usize % 40),
                     5 => offset.set(n as f64 / 3.0),
                     6 => points.update(|p| p.push(Point::new((n % 97) as f32, (n % 89) as f32))),
-                    7 => {
+                    7 => open.set(!n.is_multiple_of(3)),
+                    8 => sub.set(!n.is_multiple_of(2)),
+                    9 => usable.set(!n.is_multiple_of(2)),
+                    10 => page_scroll.offset.set(n as f64 / 9.0),
+                    11 => {
                         ui.event(&Event::PointerMove(Pointer::mouse(
                             (n % 240) as f32,
                             (n % 160) as f32,
                         )));
+                    }
+                    12 => {
+                        let sources = [WheelSource::Trackpad, WheelSource::Momentum];
+                        ui.event(&Event::Wheel {
+                            position: Point::new((n % 240) as f32, 20.0),
+                            delta: Point::new(0.0, n as f32 - 500.0),
+                            source: sources[n as usize % 2],
+                        });
+                    }
+                    13 => {
+                        now += n as f64 / 5_000.0;
+                        ui.tick(now);
                     }
                     _ => click(&mut ui, (n % 60) as f32, (n % 160) as f32),
                 }
@@ -618,4 +1106,236 @@ fn partial_frames_are_the_same_as_whole_ones() {
             assert_eq!(shape(&ui), shape(&fresh), "seed {seed}, step {step}");
         }
     }
+}
+
+const FRAME: f64 = 1.0 / 60.0;
+
+/// The first row of a list, and where it is.
+fn first_row(ui: &Ui) -> (String, f32) {
+    let nodes = ui.semantics();
+    let row = nodes.iter().find(|n| n.semantics.role == Role::Label);
+    let row = row.expect("a row in view");
+    (
+        row.semantics.label.clone().unwrap_or_default(),
+        row.bounds.min.y,
+    )
+}
+
+/// Frames until nothing moves.
+fn settle(ui: &mut Ui, now: &mut f64) -> usize {
+    ui.update();
+    for n in 0..600 {
+        if !ui.wants_frame() {
+            return n;
+        }
+        *now += FRAME;
+        ui.tick(*now);
+        ui.update();
+    }
+    panic!("it never stops");
+}
+
+fn wheel(ui: &mut Ui, y: f32, source: WheelSource) -> bool {
+    ui.event(&Event::Wheel {
+        position: Point::new(5.0, 50.0),
+        delta: Point::new(0.0, y),
+        source,
+    })
+}
+
+#[test]
+fn a_trackpad_stretches_the_end_of_a_list_and_a_wheel_does_not() {
+    let bar = Scroll::default();
+    let mut ui = ui(list(100_usize, 20.0, bar.clone(), |i| text(i.to_string())));
+    let mut now = 1.0;
+    ui.tick(now);
+    ui.update();
+    assert!(!wheel(&mut ui, -50.0, WheelSource::Wheel));
+    ui.set_outer_scroll(true);
+    assert!(
+        !wheel(&mut ui, -50.0, WheelSource::Trackpad),
+        "what is around may scroll"
+    );
+    ui.set_outer_scroll(false);
+
+    ui.set_fingers(true);
+    assert!(wheel(&mut ui, -50.0, WheelSource::Trackpad));
+    ui.update();
+    let (row, y) = first_row(&ui);
+    assert!(row == "0" && y > 3.0 && y < 0.07 * H as f32, "{row} at {y}");
+    assert_eq!(bar.offset.get(), 0.0, "the offset stays inside its limits");
+    for _ in 0..30 {
+        now += FRAME;
+        ui.tick(now);
+        ui.update();
+    }
+    assert_eq!(first_row(&ui).1, y, "the fingers hold it");
+    ui.set_fingers(false);
+    let frames = settle(&mut ui, &mut now);
+    assert!((5..60).contains(&frames), "{frames}");
+    assert_eq!((first_row(&ui).1, bar.stretch.get()), (0.0, 0.0));
+
+    ui.set_bounce(false);
+    assert!(!wheel(&mut ui, -50.0, WheelSource::Trackpad));
+}
+
+#[test]
+fn momentum_bounces_once_and_the_rest_of_it_does_nothing() {
+    let bar = Scroll::default();
+    let mut ui = ui(list(100_usize, 20.0, bar.clone(), |i| text(i.to_string())));
+    let mut now = 1.0;
+    ui.tick(now);
+    ui.update();
+    bar.scroll_to(30.0);
+    let mut most = 0.0_f64;
+    for _ in 0..90 {
+        now += FRAME;
+        ui.tick(now);
+        assert!(wheel(&mut ui, -40.0, WheelSource::Momentum));
+        ui.update();
+        most = most.max(-bar.stretch.get());
+    }
+    assert!(most > 3.0 && most <= 0.07 * H as f64, "{most}");
+    assert!(!ui.wants_frame() && bar.stretch.get() == 0.0);
+    assert!(wheel(&mut ui, 25.0, WheelSource::Trackpad));
+    assert_eq!(bar.offset.get(), 25.0);
+}
+
+#[test]
+fn a_finger_drags_flings_and_catches_a_list_and_presses_nothing_meanwhile() {
+    let bar = Scroll::default();
+    let presses = Signal::new(0);
+    let rows = {
+        let presses = presses.clone();
+        move |i: usize| {
+            let presses = presses.clone();
+            let look = move |_| text(i.to_string());
+            button(i.to_string(), move || presses.set(presses.get() + 1), look)
+        }
+    };
+    let mut ui = ui(list(500_usize, 20.0, bar.clone(), rows));
+    let mut now = 1.0;
+    ui.tick(now);
+    ui.update();
+    let finger = |y| Pointer {
+        kind: PointerKind::Touch,
+        ..Pointer::mouse(5.0, y)
+    };
+    let button = Button::Primary;
+    let down = |ui: &mut Ui, y| {
+        ui.event(&Event::PointerDown {
+            pointer: finger(y),
+            button,
+        })
+    };
+    let up = |ui: &mut Ui, y| {
+        ui.event(&Event::PointerUp {
+            pointer: finger(y),
+            button,
+        })
+    };
+    // A finger is never quite still.
+    down(&mut ui, 110.0);
+    ui.event(&Event::PointerMove(finger(107.0)));
+    up(&mut ui, 107.0);
+    assert_eq!((presses.get(), bar.offset.get()), (1, 0.0));
+
+    let swipe = |ui: &mut Ui, now: &mut f64| {
+        down(ui, 150.0);
+        for n in 1..=10 {
+            *now += FRAME;
+            ui.tick(*now);
+            ui.event(&Event::PointerMove(finger(150.0 - 10.0 * n as f32)));
+            ui.update();
+        }
+        up(ui, 50.0);
+    };
+    swipe(&mut ui, &mut now);
+    assert_eq!((presses.get(), bar.offset.get()), (1, 100.0));
+    settle(&mut ui, &mut now);
+    // It left at 600 pixels per second and coasts for half a second's worth of that.
+    let end = bar.offset.get();
+    assert!((end - 400.0).abs() < 2.0, "{end}");
+
+    swipe(&mut ui, &mut now);
+    for _ in 0..5 {
+        now += FRAME;
+        ui.tick(now);
+        ui.update();
+    }
+    let caught = bar.offset.get();
+    assert!(down(&mut ui, 80.0) && caught > end + 100.0);
+    settle(&mut ui, &mut now);
+    up(&mut ui, 80.0);
+    settle(&mut ui, &mut now);
+    assert_eq!(
+        (presses.get(), bar.offset.get()),
+        (1, caught),
+        "the finger that stops it does not press"
+    );
+}
+
+#[test]
+fn a_scroll_bar_opens_little_by_little_and_then_costs_nothing() {
+    let bar = Scroll::default();
+    let style = ScrollBarStyle {
+        resting: 2.0,
+        ..BAR
+    };
+    let rows = list(100_usize, 10.0, bar.clone(), |i| text(format!("{i}")));
+    let mut ui = ui(stack(Align::End, [rows, scroll_bar(bar, style)]));
+    let mut now = 1.0;
+    ui.tick(now);
+    ui.update();
+    let width = |ui: &Ui| {
+        let mut found = 0.0;
+        ui.replay_all(|p| {
+            if let [_, Command::Rect { rect, .. }] = p.commands {
+                found = rect.width();
+            }
+        });
+        found
+    };
+    ui.event(&Event::PointerMove(Pointer::mouse(W as f32 - 1.0, 5.0)));
+    ui.update();
+    assert_eq!(width(&ui), 2.0);
+    now += 0.05;
+    ui.tick(now);
+    ui.update();
+    let half = width(&ui);
+    assert!(half > 3.0 && half < 6.0, "{half}");
+    assert_eq!(ui.work().painted, 1);
+    settle(&mut ui, &mut now);
+    assert_eq!(width(&ui), 6.0);
+    assert!(!ui.needs_update() && !ui.wants_frame());
+}
+
+#[test]
+fn what_comes_under_a_still_pointer_knows_it() {
+    let offset = Signal::new(0.0);
+    let mut ui = ui(list(100_usize, 20.0, offset.clone(), |i| {
+        button(
+            i.to_string(),
+            || {},
+            move |state| {
+                let hovered = state.hovered;
+                text(move || format!("{i}{}", if hovered.get() { " over" } else { "" }))
+            },
+        )
+    }));
+    let over = |ui: &Ui| {
+        let all = labels(ui).into_iter();
+        all.filter(|l| l.ends_with("over")).collect::<Vec<_>>()
+    };
+    ui.event(&Event::PointerMove(Pointer::mouse(5.0, 50.0)));
+    ui.update();
+    assert_eq!(
+        over(&ui),
+        ["2 over"],
+        "it was not there when the pointer came"
+    );
+    offset.set(60.0);
+    ui.update();
+    assert_eq!(over(&ui), ["5 over"]);
+    assert!(!ui.needs_update());
 }

@@ -46,9 +46,14 @@ extern crate alloc;
 
 pub mod access;
 pub mod event;
+pub mod field;
 pub mod geometry;
+mod history;
+mod motion;
+pub mod overlay;
 pub mod reactive;
 pub mod region;
 pub mod scene;
+pub mod text;
 pub mod tree;
 pub mod view;

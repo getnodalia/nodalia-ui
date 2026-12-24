@@ -15,15 +15,20 @@ use core::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
 
 use crate::access::{SemanticNode, Semantics};
-use crate::event::{Event, Key};
+use crate::event::{Button, Cursor, Event, Key, PointerKind, WheelSource};
 use crate::geometry::{Constraints, Point, Rect, Size};
+use crate::overlay::{Overlay, OverlayKind};
 use crate::reactive::{Tracker, untracked};
 use crate::region::Region;
 use crate::scene::{Command, Painter, TextMeasurer, TextStyle};
+use crate::text::{Selection, TextLayout};
 use crate::view::View;
 
 /// Elements nested deeper than this are left out: layout recurses, and the stack is finite.
 pub const MAX_DEPTH: u32 = 256;
+
+/// How much of what is disabled is seen.
+const DISABLED_OPACITY: f32 = 0.4;
 
 /// Rounds of layout in one update. Layout that keeps setting what it reads goes on in the next one.
 const MAX_ROUNDS: usize = 8;
@@ -71,6 +76,54 @@ pub trait Widget: 'static {
     fn focusable(&self) -> bool {
         false
     }
+
+    /// Whether the element and everything in it can be used. Asked after each layout.
+    fn enabled(&self) -> bool {
+        true
+    }
+
+    /// The shape of the pointer over the element, or that of its parent.
+    fn cursor(&self) -> Option<Cursor> {
+        None
+    }
+
+    /// What an input method and a screen reader have to know, for an element that edits text.
+    fn text_input(&self) -> Option<TextInput> {
+        None
+    }
+
+    /// How the element is shown on top of the rest, if it is. Asked once, when it is made. Its parent
+    /// lays it out like any child, and has no say in its limits, its place or what cuts it.
+    fn overlay(&self) -> Option<Overlay> {
+        None
+    }
+}
+
+/// The text that has the keyboard. See [`Ui::text_input`].
+#[derive(Clone)]
+pub struct TextInput {
+    /// The element it is in.
+    pub id: Option<NodeId>,
+    pub bounds: Rect,
+    /// Where the text begins, which is outside of `bounds` when it is scrolled.
+    pub origin: Point,
+    pub caret: Rect,
+    /// Without what is being composed.
+    pub text: Rc<String>,
+    pub selection: Selection,
+    /// As it is shown, with what is being composed.
+    pub layout: Rc<dyn TextLayout>,
+    pub shown_selection: Selection,
+    pub read_only: bool,
+    /// Whether the last change came from the input method.
+    pub by_input_method: bool,
+}
+
+/// How long a caret is shown and then hidden, in seconds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Blink {
+    pub on: f64,
+    pub off: f64,
 }
 
 struct Node {
@@ -81,8 +134,9 @@ struct Node {
     flex: f32,
     /// Absent only while one of its methods runs.
     widget: Option<Box<dyn Widget>>,
-    layout_reads: Tracker,
-    paint_reads: Tracker,
+    /// Made the first time there is something to remember.
+    layout_reads: Option<Tracker>,
+    paint_reads: Option<Tracker>,
     needs_layout: bool,
     needs_paint: bool,
     constraints: Option<Constraints>,
@@ -95,7 +149,13 @@ struct Node {
     clip: Rect,
     child_clip: Rect,
     positioned: bool,
-    /// Placed somewhere else, or cut differently, since it was last painted.
+    overlay: Option<Overlay>,
+    /// What had the keyboard before this overlay took it.
+    restore: Option<NodeId>,
+    /// What the element says of itself, and that together with what it is in.
+    own_enabled: bool,
+    enabled: bool,
+    /// Placed somewhere else, or cut differently or disabled, since it was last painted.
     displaced: bool,
     commands: Vec<Command>,
     revision: u64,
@@ -160,6 +220,10 @@ pub struct Placed<'a> {
     pub commands: &'a [Command],
     /// Different whenever the commands of this element are, so that a renderer can keep what it made.
     pub revision: u64,
+    /// How much of it is seen, from 0 to 1.
+    pub opacity: f32,
+    /// 0 for the interface itself, and from 1 for what is on top of it.
+    pub layer: usize,
 }
 
 /// A window's worth of interface.
@@ -179,9 +243,60 @@ pub struct Ui {
     built: usize,
     focus: Option<NodeId>,
     capture: Option<NodeId>,
+    /// Whether a finger that has it may scroll instead.
+    capture_yields: bool,
     /// The elements under the pointer, outermost first.
     hovered: Vec<NodeId>,
+    pointer: Option<Point>,
+    /// From the first that was opened to the last, which is on top.
+    overlays: Vec<NodeId>,
+    /// Those that have not taken the keyboard yet.
+    opened: Vec<NodeId>,
+    /// Who gets the keyboard back from an overlay that was closed.
+    returned: Option<NodeId>,
+    overlay_bounds: Option<Rect>,
+    /// In seconds, if the host ever said.
+    now: Option<f64>,
+    /// How long the last frame took, or 0 without a clock.
+    frame: f64,
+    /// Who asked for a frame.
+    waiting: Vec<Waiting>,
+    blink: Option<Blink>,
+    apple: bool,
+    /// How many times the fonts may have changed.
+    fonts: u64,
+    copied: Option<String>,
+    drops_composition: bool,
+    /// Parts of elements to bring into view once everything has its place.
+    reveals: Vec<(NodeId, Rect)>,
+    fingers: bool,
+    bounce: bool,
+    outer_scroll: bool,
+    touch: Option<Touch>,
 }
+
+struct Waiting {
+    id: NodeId,
+    asked: f64,
+    /// Not before this time.
+    due: f64,
+}
+
+/// A finger on the screen that may scroll.
+struct Touch {
+    /// Where it was put down, until it scrolls something, and then that.
+    target: Option<NodeId>,
+    scrolls: bool,
+    last: Point,
+    /// Where it was lately, and when.
+    trail: Vec<(f64, Point)>,
+}
+
+/// A finger that moves less than this is pressing.
+const TOUCH_SLOP: f32 = 6.0;
+
+/// The speed of a finger is the one it had in this time before it left, in seconds.
+const TOUCH_TRAIL: f64 = 0.1;
 
 impl Ui {
     /// Build `view` in a window of `size`.
@@ -200,7 +315,26 @@ impl Ui {
             built: 0,
             focus: None,
             capture: None,
+            capture_yields: false,
             hovered: Vec::new(),
+            pointer: None,
+            overlays: Vec::new(),
+            opened: Vec::new(),
+            returned: None,
+            overlay_bounds: None,
+            now: None,
+            frame: 0.0,
+            waiting: Vec::new(),
+            blink: None,
+            apple: cfg!(target_os = "macos"),
+            fonts: 0,
+            copied: None,
+            drops_composition: false,
+            reveals: Vec::new(),
+            fingers: false,
+            bounce: true,
+            outer_scroll: false,
+            touch: None,
         };
         ui.root = ui.build(view, None, 0);
         ui.unplaced.extend(ui.root);
@@ -225,6 +359,131 @@ impl Ui {
             .is_some_and(|n| n.needs_layout)
     }
 
+    /// Say what time it is, in seconds from any moment, at the start of each frame and before its events.
+    ///
+    /// Without it nothing moves by itself: scrolls stop at once, and what would change little by little changes
+    /// at once.
+    pub fn tick(&mut self, now: f64) {
+        if !now.is_finite() {
+            return;
+        }
+        let Some(last) = self.now.replace(now) else {
+            self.frame = 1.0 / 60.0;
+            return;
+        };
+        if now <= last {
+            // Another pass of the same frame, or a clock that was set back.
+            for w in &mut self.waiting {
+                let wait = w.due - w.asked;
+                w.asked = w.asked.min(now);
+                w.due = w.due.min(now + wait);
+            }
+            return;
+        }
+        self.frame = (now - last).clamp(0.001, 0.1);
+        let (due, later) = core::mem::take(&mut self.waiting)
+            .into_iter()
+            .partition(|w: &Waiting| w.due <= now);
+        self.waiting = later;
+        for w in due {
+            self.send(w.id, &Event::Frame(now - w.asked));
+        }
+    }
+
+    /// Whether something is moving, so that the host has to go on giving it frames.
+    pub fn wants_frame(&self) -> bool {
+        self.next_frame() == Some(0.0)
+    }
+
+    /// In how many seconds something will change by itself, if it will: 0 while something is moving.
+    pub fn next_frame(&self) -> Option<f64> {
+        let now = self.now?;
+        let waits = self.waiting.iter().map(|w| (w.due - now).max(0.0));
+        waits.reduce(f64::min)
+    }
+
+    fn request_frame(&mut self, id: NodeId, wait: f64) {
+        if !wait.is_finite() {
+            self.waiting.retain(|w| w.id != id);
+            return;
+        }
+        let Some(now) = self.now else {
+            return;
+        };
+        let due = now + wait;
+        if let Some(waiting) = self.waiting.iter_mut().find(|w| w.id == id) {
+            waiting.due = due;
+        } else {
+            self.waiting.push(Waiting {
+                id,
+                asked: now,
+                due,
+            });
+        }
+    }
+
+    /// How carets blink. They do not without it, nor should they in a window that does not have the keyboard.
+    pub fn set_blink(&mut self, blink: Option<Blink>) {
+        let blink = blink.filter(|b| b.on > 0.0 && b.off > 0.0);
+        if self.blink != blink {
+            self.blink = blink;
+            if let Some(id) = self.text_input().and_then(|input| input.id) {
+                self.send(id, &Event::Frame(0.0));
+            }
+        }
+    }
+
+    /// Whether the keys that move a caret are those of a Mac. Where this crate was built for one, they are.
+    pub fn set_apple_keys(&mut self, on: bool) {
+        self.apple = on;
+    }
+
+    /// What was copied or cut since the last time, for the clipboard of the system.
+    pub fn take_copied(&mut self) -> Option<String> {
+        self.copied.take()
+    }
+
+    /// Whether the input method has to forget what it was composing: the caret went elsewhere.
+    pub fn take_drops_composition(&mut self) -> bool {
+        core::mem::take(&mut self.drops_composition)
+    }
+
+    /// The text that has the keyboard, in the coordinates of the window.
+    pub fn text_input(&self) -> Option<TextInput> {
+        let id = self.focus?;
+        let node = self.node(id)?;
+        let widget = node.widget.as_ref()?;
+        let mut input = untracked(|| widget.text_input())?;
+        input.id = Some(id);
+        input.bounds = input.bounds.translate(node.origin);
+        input.origin = input.origin + node.origin;
+        input.caret = input.caret.translate(node.origin);
+        Some(input)
+    }
+
+    /// Give an event to one element, from something that is not the person's hands. Returns whether it was
+    /// used, which it is not if the element is disabled or behind a dialog.
+    pub fn tell(&mut self, id: NodeId, event: &Event) -> bool {
+        self.is_reached(id) && self.send(id, event)
+    }
+
+    /// Say whether there are fingers on the trackpad. What they hold past its end does not come back until they
+    /// leave.
+    pub fn set_fingers(&mut self, down: bool) {
+        self.fingers = down;
+    }
+
+    /// Whether scrolls give way past their ends. They do unless told otherwise.
+    pub fn set_bounce(&mut self, on: bool) {
+        self.bounce = on;
+    }
+
+    /// Say whether this interface is inside something of the host that scrolls. Then a gesture that starts at
+    /// the end of a scroll is left to it.
+    pub fn set_outer_scroll(&mut self, there: bool) {
+        self.outer_scroll = there;
+    }
+
     pub fn size(&self) -> Size {
         self.size
     }
@@ -237,17 +496,55 @@ impl Ui {
             if let Some(root) = self.root {
                 self.request_layout(root);
             }
+            self.refit_overlays();
+        }
+    }
+
+    /// Let overlays use `bounds`, in the coordinates of the window, instead of the window alone: for a host
+    /// that shows this interface in a part of a larger window.
+    pub fn set_overlay_bounds(&mut self, bounds: Rect) {
+        if self.overlay_bounds != Some(bounds) {
+            self.overlay_bounds = Some(bounds);
+            self.refit_overlays();
+        }
+    }
+
+    fn overlay_bounds(&self) -> Rect {
+        self.overlay_bounds
+            .unwrap_or_else(|| Rect::from_size(Point::ZERO, self.size))
+    }
+
+    fn overlay_limits(&self) -> Constraints {
+        let bounds = self.overlay_bounds();
+        Constraints::loose(Size::new(bounds.width(), bounds.height()))
+    }
+
+    fn refit_overlays(&mut self) {
+        let limits = self.overlay_limits();
+        for id in self.overlays.clone() {
+            if let Some(node) = self.node_mut(id)
+                && node.constraints.is_some()
+            {
+                node.constraints = Some(limits);
+                self.request_layout(id);
+                self.unplaced.push(id);
+            }
         }
     }
 
     /// Lay out and paint everything again: the fonts or the scale changed.
     pub fn invalidate_all(&mut self) {
+        self.fonts += 1;
         let ids: Vec<NodeId> = self.ids().collect();
         for id in ids {
             self.request_layout(id);
             self.request_paint(id);
         }
-        self.damage.add(Rect::from_size(Point::ZERO, self.size));
+        self.damage.add(self.everything());
+    }
+
+    fn everything(&self) -> Rect {
+        Rect::from_size(Point::ZERO, self.size).union(&self.overlay_bounds())
     }
 
     /// How many elements there are.
@@ -310,15 +607,11 @@ impl Ui {
             index,
             generation: self.slots.get(index as usize)?.generation,
         };
-        let tracker = |layout: bool| {
-            let queue = Rc::downgrade(&self.queue);
-            Tracker::new(move || {
-                if let Some(queue) = queue.upgrade() {
-                    let list = if layout { &queue.layout } else { &queue.paint };
-                    queue.push(list, id);
-                }
-            })
-        };
+        let overlay = view.widget.overlay();
+        if overlay.is_some() {
+            self.overlays.push(id);
+            self.opened.push(id);
+        }
         let node = Node {
             parent,
             depth,
@@ -326,8 +619,8 @@ impl Ui {
             key: view.key,
             flex: view.flex,
             widget: Some(view.widget),
-            layout_reads: tracker(true),
-            paint_reads: tracker(false),
+            layout_reads: None,
+            paint_reads: None,
             needs_layout: true,
             needs_paint: true,
             constraints: None,
@@ -337,6 +630,10 @@ impl Ui {
             clip: Rect::EMPTY,
             child_clip: Rect::EMPTY,
             positioned: false,
+            overlay,
+            restore: None,
+            own_enabled: true,
+            enabled: true,
             displaced: false,
             commands: Vec::new(),
             revision: 0,
@@ -379,6 +676,14 @@ impl Ui {
             self.focus = self.focus.filter(|f| *f != id);
             self.capture = self.capture.filter(|c| *c != id);
             self.hovered.retain(|h| *h != id);
+            if node.overlay.is_some() {
+                self.overlays.retain(|o| *o != id);
+                self.opened.retain(|o| *o != id);
+                if node.overlay.is_some_and(|o| o.kind != OverlayKind::Hint) {
+                    // Of a menu and its submenus, the menu is the first to go.
+                    self.returned = self.returned.or(node.restore);
+                }
+            }
         }
     }
 
@@ -406,16 +711,75 @@ impl Ui {
     /// already shows the right thing.
     pub fn update(&mut self) -> Region {
         self.work = Work::default();
+        self.arrange();
+        // What moved may be under a pointer that did not.
+        let moved = self.work.laid_out + self.work.moved > 0;
+        let under = moved && self.hover(self.pointer);
+        let mut again = self.settle() || under;
+        for (id, part) in core::mem::take(&mut self.reveals) {
+            if let Some(origin) = self.node(id).map(|n| n.origin) {
+                self.reveal_part(Some(id), part.translate(origin));
+                again = true;
+            }
+        }
+        if again {
+            self.arrange();
+        }
+        self.paint();
+        // The constructor builds before the first update.
+        self.work.built = core::mem::take(&mut self.built);
+        core::mem::take(&mut self.damage)
+    }
+
+    fn arrange(&mut self) {
         for _ in 0..MAX_ROUNDS {
             if !self.layout_round() {
                 break;
             }
         }
         self.place();
-        self.paint();
-        // The constructor builds before the first update.
-        self.work.built = core::mem::take(&mut self.built);
-        core::mem::take(&mut self.damage)
+    }
+
+    /// Give the keyboard to an overlay that was opened, or back to who had it, and take it and the
+    /// pointer from what was disabled. Returns whether any element was told.
+    fn settle(&mut self) -> bool {
+        let back = self.returned.take();
+        let mut told = self.focus.is_none() && back.is_some();
+        if told {
+            self.set_focus(back);
+        }
+        for id in core::mem::take(&mut self.opened) {
+            let holds = self
+                .node(id)
+                .is_some_and(|n| n.overlay.is_some_and(|o| o.kind != OverlayKind::Hint));
+            if holds {
+                let before = self.focus;
+                if let Some(node) = self.node_mut(id) {
+                    node.restore = before;
+                }
+                let first = self.focus_order(id).first().copied();
+                self.set_focus(first);
+                told = true;
+            }
+        }
+        if self.focus.is_some_and(|id| !self.is_focusable(id)) {
+            self.set_focus(None);
+            told = true;
+        }
+        if let Some(id) = self.capture.filter(|id| !self.is_enabled(*id)) {
+            self.capture = None;
+            self.send(id, &Event::PointerCancel);
+            told = true;
+        }
+        let (kept, lost): (Vec<_>, Vec<_>) = core::mem::take(&mut self.hovered)
+            .into_iter()
+            .partition(|id| self.is_enabled(*id));
+        self.hovered = kept;
+        for id in lost.into_iter().rev() {
+            self.send(id, &Event::PointerLeave);
+            told = true;
+        }
+        told
     }
 
     /// Lay out what needs it. Returns whether it did anything.
@@ -426,7 +790,7 @@ impl Ui {
         let queued = self.queue.layout.take();
         for id in queued.into_iter().chain(self.root) {
             if let Some(node) = self.node_mut(id) {
-                node.needs_layout |= node.layout_reads.changed();
+                node.needs_layout |= node.layout_reads.as_ref().is_some_and(Tracker::changed);
                 if node.needs_layout {
                     pending.push(Reverse((node.depth, id)));
                 }
@@ -454,7 +818,22 @@ impl Ui {
         any
     }
 
+    /// What tells the queue that an element has to be laid out, or painted, again.
+    fn on_stale(queue: &Rc<Queue>, id: NodeId, layout: bool) -> impl Fn() + 'static {
+        let queue = Rc::downgrade(queue);
+        move || {
+            if let Some(queue) = queue.upgrade() {
+                let list = if layout { &queue.layout } else { &queue.paint };
+                queue.push(list, id);
+            }
+        }
+    }
+
     fn layout_node(&mut self, id: NodeId, constraints: Constraints) -> Size {
+        let constraints = match self.node(id) {
+            Some(node) if node.overlay.is_some() => self.overlay_limits(),
+            _ => constraints,
+        };
         let Some(node) = self.node_mut(id) else {
             return Size::ZERO;
         };
@@ -466,18 +845,37 @@ impl Ui {
         };
         node.needs_layout = false;
         node.constraints = Some(constraints);
-        let reads = node.layout_reads.clone();
+        let mut reads = node.layout_reads.take();
         self.work.laid_out += 1;
+        let queue = Rc::clone(&self.queue);
         let mut cx = LayoutCx { ui: self, id };
-        let size = reads.observe(|| widget.layout(&mut cx, constraints));
+        let size = Tracker::observe_in(
+            &mut reads,
+            || Self::on_stale(&queue, id, true),
+            || widget.layout(&mut cx, constraints),
+        );
         let size = constraints.constrain(size);
+        let enabled = widget.enabled();
         if let Some(node) = self.node_mut(id) {
             node.widget = Some(widget);
-            if node.size != size {
+            node.layout_reads = reads;
+            let resized = node.size != size;
+            if resized {
                 node.size = size;
                 node.needs_paint = true;
-                self.touched.push(id);
+            }
+            if resized || node.own_enabled != enabled {
+                node.own_enabled = enabled;
                 self.unplaced.push(id);
+            }
+            if resized {
+                self.touched.push(id);
+            }
+            if resized && !self.overlays.is_empty() {
+                // Overlays go by the size of their parent as well as by its place.
+                let children = self.node(id).map_or_else(Vec::new, |n| n.children.clone());
+                let overlays = children.into_iter().filter(|c| self.overlays.contains(c));
+                self.unplaced.extend(overlays.collect::<Vec<_>>());
             }
         }
         size
@@ -485,6 +883,7 @@ impl Ui {
 
     /// Work out where the elements that moved are now.
     fn place(&mut self) {
+        let bounds = self.overlay_bounds();
         let mut unplaced = core::mem::take(&mut self.unplaced);
         unplaced.sort_by_key(|id| self.node(*id).map_or(u32::MAX, |n| n.depth));
         let mut pending = Vec::new();
@@ -492,21 +891,31 @@ impl Ui {
             pending.push(start);
             while let Some(id) = pending.pop() {
                 let Some(node) = self.node(id) else { continue };
-                let (origin, clip) = match node.parent {
-                    None => (Point::ZERO, Rect::from_size(Point::ZERO, self.size)),
+                let (origin, clip, enabled) = match node.parent {
+                    None => (Point::ZERO, Rect::from_size(Point::ZERO, self.size), true),
                     // A parent that was never placed places its children when it is.
                     Some(parent) => match self.node(parent) {
-                        Some(p) if p.positioned => (p.origin + node.offset, p.child_clip),
+                        Some(p) if p.positioned => {
+                            if let Some(overlay) = node.overlay {
+                                let anchor = Rect::from_size(p.origin, p.size);
+                                let at = overlay.placement.corner(anchor, node.size, bounds);
+                                (at, bounds, p.enabled)
+                            } else {
+                                (p.origin + node.offset, p.child_clip, p.enabled)
+                            }
+                        }
                         _ => continue,
                     },
                 };
+                let enabled = enabled && node.own_enabled;
                 let child_clip = if node.widget.as_ref().is_some_and(|w| w.clips()) {
                     clip.intersect(&Rect::from_size(origin, node.size))
                 } else {
                     clip
                 };
                 let same = node.positioned && node.origin == origin && node.clip == clip;
-                if same && node.child_clip == child_clip {
+                let switched = node.enabled != enabled;
+                if same && !switched && node.child_clip == child_clip {
                     continue;
                 }
                 pending.extend_from_slice(&node.children);
@@ -516,10 +925,11 @@ impl Ui {
                     node.origin = origin;
                     node.clip = clip;
                     node.child_clip = child_clip;
-                    if !same {
+                    node.enabled = enabled;
+                    if !same || switched {
                         node.displaced = true;
                         self.touched.push(id);
-                        self.work.moved += usize::from(!first);
+                        self.work.moved += usize::from(!first && !same);
                     }
                 }
             }
@@ -527,10 +937,12 @@ impl Ui {
     }
 
     fn paint(&mut self) {
+        let clock = self.now.is_some();
+        let queue = Rc::clone(&self.queue);
         let mut touched = core::mem::take(&mut self.touched);
         for id in self.queue.paint.take() {
             if let Some(node) = self.node_mut(id) {
-                node.needs_paint |= node.paint_reads.changed();
+                node.needs_paint |= node.paint_reads.as_ref().is_some_and(Tracker::changed);
                 if node.needs_paint {
                     touched.push(id);
                 }
@@ -544,14 +956,21 @@ impl Ui {
                 // Not on the window. It is painted when its parent places it.
                 continue;
             }
-            let mut redrawn = false;
+            let (mut redrawn, mut frame) = (false, false);
             if core::mem::take(&mut node.needs_paint)
                 && let Some(widget) = &node.widget
             {
-                let mut painter = Painter::default();
+                let mut painter = Painter {
+                    clock,
+                    ..Painter::default()
+                };
                 let size = node.size;
-                node.paint_reads
-                    .observe(|| widget.paint(&mut painter, size));
+                Tracker::observe_in(
+                    &mut node.paint_reads,
+                    || Self::on_stale(&queue, id, false),
+                    || widget.paint(&mut painter, size),
+                );
+                frame = painter.frame;
                 if painter.commands != node.commands {
                     node.commands = painter.commands;
                     node.revision += 1;
@@ -562,6 +981,9 @@ impl Ui {
                     redrawn = true;
                 }
                 self.work.painted += 1;
+            }
+            if frame {
+                self.request_frame(id, 0.0);
             }
             let Some(node) = self.node_mut(id) else {
                 continue;
@@ -585,7 +1007,7 @@ impl Ui {
     /// Painting a frame is: fill the rectangles of the region with the window's background, then draw
     /// these, cut to `clip` and to the region.
     pub fn replay(&self, region: &Region, mut draw: impl FnMut(Placed<'_>)) {
-        self.visit(|id, node| {
+        self.visit(|id, node, layer| {
             if !node.commands.is_empty() && region.intersects(&node.painted) {
                 draw(Placed {
                     id,
@@ -593,6 +1015,8 @@ impl Ui {
                     clip: node.clip,
                     commands: &node.commands,
                     revision: node.revision,
+                    opacity: if node.enabled { 1.0 } else { DISABLED_OPACITY },
+                    layer,
                 });
             }
         });
@@ -601,16 +1025,26 @@ impl Ui {
     /// Everything, for a renderer that keeps nothing.
     pub fn replay_all(&self, draw: impl FnMut(Placed<'_>)) {
         let mut region = Region::default();
-        region.add(Rect::from_size(Point::ZERO, self.size));
+        region.add(self.everything());
         self.replay(&region, draw);
     }
 
-    /// Parents before children, and children in order.
-    fn visit<'a>(&'a self, mut f: impl FnMut(NodeId, &'a Node)) {
-        let mut pending: Vec<NodeId> = self.root.into_iter().collect();
+    /// Everything in painting order, with its layer.
+    fn visit<'a>(&'a self, mut f: impl FnMut(NodeId, &'a Node, usize)) {
+        let layers = self.root.iter().chain(&self.overlays);
+        for (layer, start) in layers.enumerate() {
+            self.walk(*start, |id, node| f(id, node, layer));
+        }
+    }
+
+    /// An element and what is in it, without the overlays: parents before children, and children in
+    /// order.
+    fn walk<'a>(&'a self, start: NodeId, mut f: impl FnMut(NodeId, &'a Node)) {
+        let mut pending = vec![start];
         while let Some(id) = pending.pop() {
             if let Some(node) = self.node(id)
                 && node.positioned
+                && (node.overlay.is_none() || id == start)
             {
                 f(id, node);
                 pending.extend(node.children.iter().rev());
@@ -618,11 +1052,63 @@ impl Ui {
         }
     }
 
+    /// Whether an element, or something it is in, is not disabled.
+    fn is_enabled(&self, id: NodeId) -> bool {
+        self.node(id).is_some_and(|n| n.enabled)
+    }
+
+    /// The overlay an element is in or is, if any.
+    fn overlay_of(&self, id: NodeId) -> Option<(NodeId, Overlay)> {
+        let mut at = Some(id);
+        while let Some(id) = at {
+            let node = self.node(id)?;
+            if let Some(overlay) = node.overlay {
+                return Some((id, overlay));
+            }
+            at = node.parent;
+        }
+        None
+    }
+
+    /// The overlays that can be used, the one on top first: a menu with the menus it came from, down to a
+    /// dialog. When there are any, nothing else can.
+    fn holding(&self) -> Vec<(NodeId, OverlayKind)> {
+        let mut out = Vec::new();
+        let kind = |id: NodeId| self.node(id).and_then(|n| n.overlay).map(|o| o.kind);
+        let top = self
+            .overlays
+            .iter()
+            .rev()
+            .find(|id| kind(**id).is_some_and(|k| k != OverlayKind::Hint));
+        let mut at = top.copied();
+        while let Some((id, overlay)) = at.and_then(|id| self.overlay_of(id)) {
+            if overlay.kind != OverlayKind::Hint {
+                out.push((id, overlay.kind));
+            }
+            if overlay.kind == OverlayKind::Modal {
+                break;
+            }
+            at = self.node(id).and_then(|n| n.parent);
+        }
+        out
+    }
+
+    /// Whether an overlay has the pointer and the keyboard, so that a host with more in its window should
+    /// not let the rest of it have them.
+    pub fn is_held(&self) -> bool {
+        !self.holding().is_empty()
+    }
+
+    /// How many overlays are open.
+    pub fn overlay_count(&self) -> usize {
+        self.overlays.len()
+    }
+
     /// The accessibility tree.
     pub fn semantics(&self) -> Vec<SemanticNode> {
         let mut nodes = Vec::new();
         let mut inside: HashMap<NodeId, NodeId> = HashMap::new();
-        self.visit(|id, node| {
+        self.visit(|id, node, _| {
             let above = node.parent.and_then(|p| inside.get(&p).copied());
             let widget = node.widget.as_ref();
             if let Some(semantics) = widget.and_then(|w| untracked(|| w.semantics())) {
@@ -631,7 +1117,8 @@ impl Ui {
                     parent: above,
                     bounds: Rect::from_size(node.origin, node.size).intersect(&node.clip),
                     focused: self.focus == Some(id),
-                    focusable: widget.is_some_and(|w| w.focusable()),
+                    focusable: node.enabled && widget.is_some_and(|w| w.focusable()),
+                    enabled: node.enabled,
                     semantics,
                 });
                 inside.insert(id, id);
@@ -646,7 +1133,7 @@ impl Ui {
     pub fn dump(&self) -> String {
         use core::fmt::Write as _;
         let mut out = String::new();
-        self.visit(|id, node| {
+        self.visit(|id, node, _| {
             let r = Rect::from_size(node.origin, node.size);
             let what = node
                 .widget
@@ -674,11 +1161,22 @@ impl Ui {
 
     // ---------------------------------------------------------------- events
 
-    /// The topmost element at a point of the window.
+    /// The topmost element at a point of the window, of those that can be reached: under a menu or a dialog
+    /// there is none.
     pub fn hit(&self, point: Point) -> Option<NodeId> {
+        let holding = self.holding();
+        if holding.is_empty() {
+            return self.hit_in(self.root?, point);
+        }
+        holding
+            .into_iter()
+            .find_map(|(id, _)| self.hit_in(id, point))
+    }
+
+    fn hit_in(&self, start: NodeId, point: Point) -> Option<NodeId> {
         let mut found = None;
         // The last one in painting order is on top.
-        self.visit(|id, node| {
+        self.walk(start, |id, node| {
             if node.clip.contains(point) && Rect::from_size(node.origin, node.size).contains(point)
             {
                 found = Some(id);
@@ -706,18 +1204,43 @@ impl Ui {
 
     fn is_focusable(&self, id: NodeId) -> bool {
         self.node(id)
+            .filter(|n| n.enabled)
             .and_then(|n| n.widget.as_ref())
             .is_some_and(|w| w.focusable())
     }
 
-    /// Returns whether there was a next one.
-    fn move_focus(&mut self, back: bool) -> bool {
+    /// What can have the keyboard in an element, without the overlays, in order.
+    fn focus_order(&self, start: NodeId) -> Vec<NodeId> {
         let mut order = Vec::new();
-        self.visit(|id, node| {
-            if node.widget.as_ref().is_some_and(|w| w.focusable()) {
+        self.walk(start, |id, node| {
+            if node.enabled && node.widget.as_ref().is_some_and(|w| w.focusable()) {
                 order.push(id);
             }
         });
+        order
+    }
+
+    /// The shape the pointer should have where it is.
+    pub fn cursor(&self) -> Cursor {
+        let captured = self.capture;
+        let over = self.hovered.iter().rev().copied();
+        let path: Vec<NodeId> = match captured {
+            Some(id) => core::iter::once(id)
+                .chain(self.ancestors(captured))
+                .collect(),
+            None => over.collect(),
+        };
+        path.into_iter()
+            .find_map(|id| self.node(id)?.widget.as_ref()?.cursor())
+            .unwrap_or_default()
+    }
+
+    /// Returns whether there was a next one. In an overlay there always is: it starts over.
+    fn move_focus(&mut self, back: bool) -> bool {
+        let held = self.holding().first().map(|(id, _)| *id);
+        let order = held
+            .or(self.root)
+            .map_or_else(Vec::new, |start| self.focus_order(start));
         let at = order.iter().position(|id| Some(*id) == self.focus);
         let next = match (at, back) {
             (Some(i), false) => i.checked_add(1),
@@ -725,12 +1248,64 @@ impl Ui {
             (Some(i), true) => i.checked_sub(1),
             (None, true) => order.len().checked_sub(1),
         };
-        self.set_focus(next.and_then(|i| order.get(i)).copied());
+        let mut next = next.and_then(|i| order.get(i)).copied();
+        if held.is_some() {
+            let around = if back { order.last() } else { order.first() };
+            next = next.or_else(|| around.copied());
+        }
+        self.set_focus(next);
+        self.reveal(next);
         self.focus.is_some()
+    }
+
+    /// To the next element of a menu whose name begins with a letter.
+    fn focus_letter(&mut self, menu: NodeId, letter: char) -> bool {
+        let named = |id: &NodeId| {
+            let widget = self.node(*id).and_then(|n| n.widget.as_ref());
+            let label = widget.and_then(|w| untracked(|| w.semantics())?.label);
+            let first = label.and_then(|l| l.chars().next());
+            first.is_some_and(|c| c.to_lowercase().eq(letter.to_lowercase()))
+        };
+        let order = self.focus_order(menu);
+        let at = order.iter().position(|id| Some(*id) == self.focus);
+        let (before, after) = order.split_at(at.map_or(0, |i| i + 1));
+        let Some(next) = after.iter().chain(before).copied().find(named) else {
+            return false;
+        };
+        self.set_focus(Some(next));
+        self.reveal(Some(next));
+        true
+    }
+
+    /// Tell what an element is in to bring it into view.
+    fn reveal(&mut self, id: Option<NodeId>) {
+        if let Some(bounds) = id.and_then(|id| self.bounds(id)) {
+            self.reveal_part(id, bounds);
+        }
+    }
+
+    fn reveal_part(&mut self, id: Option<NodeId>, bounds: Rect) {
+        for above in self.ancestors(id) {
+            if let Some(origin) = self.node(above).map(|n| n.origin) {
+                let place = bounds.translate(Point::ZERO - origin);
+                self.send(above, &Event::Reveal(place));
+            }
+        }
+    }
+
+    /// Whether an element is enabled, and no dialog is in front of it.
+    fn is_reached(&self, id: NodeId) -> bool {
+        let holding = self.holding();
+        let within = self.overlay_of(id).map(|(id, _)| id);
+        let reached = holding.is_empty() || holding.iter().any(|(id, _)| Some(*id) == within);
+        reached && self.is_enabled(id)
     }
 
     /// Press an element as an assistive technology does, without a pointer.
     pub fn activate(&mut self, id: NodeId) {
+        if !self.is_reached(id) {
+            return;
+        }
         self.set_focus(Some(id));
         self.send(
             id,
@@ -748,9 +1323,18 @@ impl Ui {
     /// over.
     pub fn event(&mut self, event: &Event) -> bool {
         match event {
-            Event::PointerDown { pointer, .. } => {
+            Event::PointerDown { pointer, button } => {
                 self.hover(Some(pointer.position));
                 let target = self.hit(pointer.position);
+                if pointer.kind == PointerKind::Touch
+                    && *button == Button::Primary
+                    && self.touch_down(target, pointer.position)
+                {
+                    return true;
+                }
+                if self.press_closes(target) {
+                    return true;
+                }
                 // The closest focusable element gets the keyboard, or none does.
                 let focus = target
                     .into_iter()
@@ -760,11 +1344,18 @@ impl Ui {
                 self.bubble(target, event)
             }
             Event::PointerMove(pointer) => {
+                if self.touch_move(pointer.position) {
+                    return true;
+                }
                 self.hover(Some(pointer.position));
                 let target = self.capture.or_else(|| self.hit(pointer.position));
                 self.bubble(target, event)
             }
             Event::PointerUp { pointer, .. } => {
+                if self.touch_up(true) {
+                    self.hover(Some(pointer.position));
+                    return true;
+                }
                 let captured = self.capture.take();
                 let target = captured.or_else(|| self.hit(pointer.position));
                 let used = self.bubble(target, event);
@@ -772,44 +1363,195 @@ impl Ui {
                 used
             }
             Event::PointerLeave | Event::PointerCancel => {
+                self.touch_up(false);
                 let captured = self.capture.take();
                 let used = captured.is_some_and(|id| self.send(id, &Event::PointerCancel));
                 self.hover(None);
                 used
             }
-            Event::Wheel { position, .. } => {
+            Event::Wheel {
+                position,
+                delta,
+                source,
+            } => {
                 let target = self.hit(*position);
+                let (delta, source) = (*delta, *source);
                 self.bubble(target, event)
+                    || source != WheelSource::Wheel
+                        && !self.outer_scroll
+                        && self.bubble(target, &Event::Overscroll { delta, source })
             }
             Event::Key { key, modifiers } => {
-                let target = self.focus.or(self.root);
-                let used = self.bubble(target, event);
-                if !used && *key == Key::Tab {
-                    return self.move_focus(modifiers.shift);
+                let held = self.holding().first().copied();
+                let held_id = held.map(|(id, _)| id);
+                let target = self.focus.or(held_id).or(self.root);
+                if self.bubble(target, event) {
+                    return true;
                 }
-                used
+                match (key, held) {
+                    (Key::Tab, _) => self.move_focus(modifiers.shift),
+                    (Key::Escape, Some((id, _))) => self.send(id, &Event::Dismiss),
+                    (Key::Up | Key::Down, Some((_, OverlayKind::Menu))) => {
+                        self.move_focus(*key == Key::Up)
+                    }
+                    (Key::Character(letter), Some((menu, OverlayKind::Menu)))
+                        if !modifiers.control && !modifiers.command && !modifiers.alt =>
+                    {
+                        self.focus_letter(menu, *letter)
+                    }
+                    _ => false,
+                }
             }
-            Event::PointerEnter | Event::Focus(_) => false,
+            Event::Text(_) | Event::Ime(_) | Event::Copy | Event::Cut | Event::Paste(_) => {
+                self.bubble(self.focus, event)
+            }
+            Event::PointerEnter
+            | Event::Focus(_)
+            | Event::SetText(_)
+            | Event::Select(_)
+            | Event::Dismiss
+            | Event::Reveal(_)
+            | Event::Overscroll { .. }
+            | Event::Catch
+            | Event::Fling(_)
+            | Event::Frame(_) => false,
         }
     }
 
+    /// Returns whether the finger stopped something, which is all it does then.
+    fn touch_down(&mut self, target: Option<NodeId>, at: Point) -> bool {
+        let caught = self.first_to_use(target, &Event::Catch);
+        self.touch = Some(Touch {
+            target: caught.or(target),
+            scrolls: caught.is_some(),
+            last: at,
+            trail: self.now.map(|now| (now, at)).into_iter().collect(),
+        });
+        caught.is_some()
+    }
+
+    /// Returns whether the finger is scrolling.
+    fn touch_move(&mut self, at: Point) -> bool {
+        let Some(mut touch) = self.touch.take() else {
+            return false;
+        };
+        let moved = at - touch.last;
+        if !(at.x.is_finite() && at.y.is_finite()) {
+            self.touch = Some(touch);
+            return false;
+        }
+        if let Some(now) = self.now {
+            touch.trail.retain(|(then, _)| now - then <= TOUCH_TRAIL);
+            touch.trail.push((now, at));
+        }
+        if !touch.scrolls {
+            // Something that follows the pointer, like the thumb of a scroll bar, keeps it.
+            let kept = self.capture.is_some() && !self.capture_yields;
+            let (across, along) = (moved.x.abs(), moved.y.abs());
+            if kept || across > TOUCH_SLOP && across > along {
+                return false;
+            }
+            if along <= TOUCH_SLOP {
+                self.touch = Some(touch);
+                return false;
+            }
+        }
+        let delta = Point::new(-moved.x, -moved.y);
+        let source = WheelSource::Touch;
+        let wheel = Event::Wheel {
+            position: at,
+            delta,
+            source,
+        };
+        let over = Event::Overscroll { delta, source };
+        if touch.scrolls {
+            if let Some(id) = touch.target
+                && !self.send(id, &wheel)
+            {
+                self.send(id, &over);
+            }
+        } else {
+            let mut found = self.first_to_use(touch.target, &wheel);
+            if found.is_none() && !self.outer_scroll {
+                found = self.first_to_use(touch.target, &over);
+            }
+            if found.is_none() {
+                return false;
+            }
+            (touch.target, touch.scrolls) = (found, true);
+            if let Some(pressed) = self.capture.take() {
+                self.send(pressed, &Event::PointerCancel);
+            }
+        }
+        touch.last = at;
+        self.touch = Some(touch);
+        true
+    }
+
+    /// The finger left, or was taken away. Returns whether it was scrolling.
+    fn touch_up(&mut self, flings: bool) -> bool {
+        let Some(touch) = self.touch.take().filter(|t| t.scrolls) else {
+            return false;
+        };
+        let now = self.now.unwrap_or_default();
+        let lately = |(then, _): &&(f64, Point)| now - then <= TOUCH_TRAIL;
+        let first = touch.trail.iter().find(lately);
+        let speed = match (first, touch.trail.last()) {
+            (Some((from, start)), Some((to, end))) if flings && to - from > 0.001 => {
+                let time = (to - from) as f32;
+                Point::new((start.x - end.x) / time, (start.y - end.y) / time)
+            }
+            _ => Point::ZERO,
+        };
+        if let Some(id) = touch.target {
+            self.send(id, &Event::Fling(speed));
+        }
+        true
+    }
+
+    /// Close the menus that a press on `target` is outside of. Returns whether that is all it does.
+    fn press_closes(&mut self, target: Option<NodeId>) -> bool {
+        let holding = self.holding();
+        if holding.is_empty() {
+            return false;
+        }
+        let home = target.and_then(|id| self.overlay_of(id));
+        let mut closed = false;
+        for (id, kind) in holding {
+            if home.is_some_and(|(home, _)| home == id) {
+                break;
+            }
+            if kind == OverlayKind::Menu {
+                self.send(id, &Event::Dismiss);
+                closed = true;
+            }
+        }
+        // From a menu to the one it came from, the press goes on.
+        home.is_none_or(|(_, o)| closed && o.kind != OverlayKind::Menu)
+    }
+
+    /// What an element is in, the closest first, up to the overlay it is in.
     fn ancestors(&self, id: Option<NodeId>) -> Vec<NodeId> {
         let mut out = Vec::new();
-        let mut at = id.and_then(|id| self.node(id)).and_then(|n| n.parent);
+        let above = |id: NodeId| self.node(id).filter(|n| n.overlay.is_none())?.parent;
+        let mut at = id.and_then(above);
         while let Some(id) = at {
             out.push(id);
-            at = self.node(id).and_then(|n| n.parent);
+            at = above(id);
         }
         out
     }
 
-    fn hover(&mut self, point: Option<Point>) {
+    /// Returns whether it is over something else than before.
+    fn hover(&mut self, point: Option<Point>) -> bool {
+        self.pointer = point;
         let target = point.and_then(|p| self.hit(p));
         let mut now = self.ancestors(target);
         now.reverse();
         now.extend(target);
+        now.retain(|id| self.is_enabled(*id));
         if now == self.hovered {
-            return;
+            return false;
         }
         let before = core::mem::replace(&mut self.hovered, now.clone());
         for id in before.iter().rev().filter(|id| !now.contains(id)) {
@@ -818,17 +1560,19 @@ impl Ui {
         for id in now.iter().filter(|id| !before.contains(id)) {
             self.send(*id, &Event::PointerEnter);
         }
+        true
     }
 
     fn bubble(&mut self, target: Option<NodeId>, event: &Event) -> bool {
+        self.first_to_use(target, event).is_some()
+    }
+
+    fn first_to_use(&mut self, target: Option<NodeId>, event: &Event) -> Option<NodeId> {
         // Listed first: a handler may change the tree.
         let path = target.into_iter().chain(self.ancestors(target));
-        for id in path.collect::<Vec<_>>() {
-            if self.send(id, event) {
-                return true;
-            }
-        }
-        false
+        let path: Vec<NodeId> = path.collect();
+        path.into_iter()
+            .find(|id| self.is_enabled(*id) && self.send(*id, event))
     }
 
     /// Give an event to one element, with positions in its own coordinates.
@@ -852,15 +1596,38 @@ impl Ui {
             size,
             layout: false,
             paint: false,
-            capture: false,
+            capture: None,
+            frame: None,
+            frame_time: self.frame,
+            fingers: self.fingers,
+            bounce: self.bounce,
+            now: self.now,
+            blink: self.blink,
+            apple: self.apple,
+            fonts: self.fonts,
+            measurer: Rc::clone(&self.measurer),
+            copied: None,
+            drops_composition: false,
+            reveal: None,
         };
         let used = untracked(|| widget.event(&mut cx, &event));
         let EventCx {
             layout,
             paint,
             capture,
+            frame,
+            copied,
+            drops_composition,
+            reveal,
             ..
         } = cx;
+        self.copied = copied.or_else(|| self.copied.take());
+        self.drops_composition |= drops_composition;
+        if let Some(part) = reveal {
+            // Only where it is now matters.
+            self.reveals.retain(|(of, _)| *of != id);
+            self.reveals.push((id, part));
+        }
         if let Some(node) = self.node_mut(id) {
             node.widget = Some(widget);
         }
@@ -870,8 +1637,11 @@ impl Ui {
         if paint {
             self.request_paint(id);
         }
-        if capture {
-            self.capture = Some(id);
+        if let Some(yields) = capture {
+            (self.capture, self.capture_yields) = (Some(id), yields);
+        }
+        if let Some(wait) = frame {
+            self.request_frame(id, wait);
         }
         used
     }
@@ -981,6 +1751,22 @@ impl LayoutCx<'_> {
         self.ui.work.measured += 1;
         self.ui.measurer.measure(text, style, max_width)
     }
+
+    /// Another number whenever the fonts may have changed.
+    pub(crate) fn fonts(&self) -> u64 {
+        self.ui.fonts
+    }
+
+    /// Lay out a text to edit it.
+    pub fn shape_text(
+        &mut self,
+        text: &str,
+        style: TextStyle,
+        max_width: f32,
+    ) -> Rc<dyn TextLayout> {
+        self.ui.work.measured += 1;
+        self.ui.measurer.shape(text, style, max_width)
+    }
 }
 
 impl Ui {
@@ -1001,7 +1787,21 @@ pub struct EventCx {
     size: Size,
     layout: bool,
     paint: bool,
-    capture: bool,
+    /// Whether it lets go of the pointer for a scroll.
+    capture: Option<bool>,
+    /// In how many seconds.
+    frame: Option<f64>,
+    frame_time: f64,
+    fingers: bool,
+    bounce: bool,
+    now: Option<f64>,
+    blink: Option<Blink>,
+    apple: bool,
+    fonts: u64,
+    measurer: Rc<dyn TextMeasurer>,
+    copied: Option<String>,
+    drops_composition: bool,
+    reveal: Option<Rect>,
 }
 
 impl EventCx {
@@ -1022,6 +1822,84 @@ impl EventCx {
 
     /// Get the pointer's events until it is released, wherever it goes.
     pub fn capture_pointer(&mut self) {
-        self.capture = true;
+        self.capture = Some(false);
+    }
+
+    /// Like [`Self::capture_pointer`], but a finger that moves away scrolls what the element is in, and the
+    /// element gets [`Event::PointerCancel`].
+    pub fn capture_press(&mut self) {
+        self.capture = Some(true);
+    }
+
+    /// Get an [`Event::Frame`] before the next frame, for something that is on its way. Without a clock it does
+    /// not come; see [`Self::frame_time`].
+    pub fn request_frame(&mut self) {
+        self.frame = Some(0.0);
+    }
+
+    /// Get an [`Event::Frame`] in this many seconds, instead of any that this element asked for before.
+    pub fn request_frame_in(&mut self, seconds: f64) {
+        if seconds.is_finite() {
+            self.frame = Some(seconds.max(0.0));
+        }
+    }
+
+    /// No longer wait for the [`Event::Frame`] this element asked for.
+    pub fn forget_frame(&mut self) {
+        self.frame = Some(f64::INFINITY);
+    }
+
+    /// What time it is in seconds, if the host says.
+    pub fn now(&self) -> Option<f64> {
+        self.now
+    }
+
+    /// How a caret blinks, if it does.
+    pub fn blink(&self) -> Option<Blink> {
+        self.blink
+    }
+
+    pub fn has_apple_keys(&self) -> bool {
+        self.apple
+    }
+
+    /// Another number whenever the fonts may have changed.
+    pub(crate) fn fonts(&self) -> u64 {
+        self.fonts
+    }
+
+    /// Lay out a text to edit it.
+    pub fn shape_text(&self, text: &str, style: TextStyle, max_width: f32) -> Rc<dyn TextLayout> {
+        self.measurer.shape(text, style, max_width)
+    }
+
+    /// Put this on the clipboard.
+    pub fn copy(&mut self, text: impl Into<String>) {
+        self.copied = Some(text.into());
+    }
+
+    /// Have the input method forget what it is composing.
+    pub fn drop_composition(&mut self) {
+        self.drops_composition = true;
+    }
+
+    /// Have what this element is in bring a part of it into view, once everything has its new place.
+    pub fn reveal(&mut self, part: Rect) {
+        self.reveal = Some(part);
+    }
+
+    /// How long the last frame took in seconds, or 0 if the host does not call [`Ui::tick`].
+    pub fn frame_time(&self) -> f64 {
+        self.frame_time
+    }
+
+    /// Whether there are fingers on the trackpad.
+    pub fn has_fingers(&self) -> bool {
+        self.fingers
+    }
+
+    /// Whether what scrolls may give way past its ends.
+    pub fn bounces(&self) -> bool {
+        self.bounce && self.frame_time > 0.0
     }
 }

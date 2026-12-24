@@ -15,22 +15,37 @@ No row goes up without its evidence.
 | Reactive state | 1 | `reactive::tests` | a bridge for work done in other threads |
 | Incremental layout | 1 | `a_change_costs_the_same_in_a_small_and_in_a_large_interface` | grids, wrapping rows |
 | Exact repaint region | 1 | `partial_frames_are_the_same_as_whole_ones` | a renderer that uses it |
-| Text shown | 1 | host tests | styles inside a text, ellipsis, selection |
-| Text editing, IME | 0 | | all of it |
-| Lists with only the rows in view | 1 | `a_list_of_millions_holds_only_the_rows_in_view` | rows of different heights, scroll bar, touch scrolling and inertia |
+| Text shown | 1 | host tests | styles inside a text, ellipsis, selecting text that is not a field |
+| Text editing: selection, undo, clipboard, mouse and keys, both directions of writing | 1 | `tests/field.rs`; key by key against egui's own field: `tests/text_field.rs`, 150 random sessions in each run and 3,000 (180,000 steps) once by hand | passwords, a menu of its own, the primary selection of X11, tabs written with the Tab key, styles inside the text |
+| Input methods (IME) | 1 | host tests of a composition shown, committed and dropped | a session with a real input method on each system |
+| Lists with only the rows in view | 1 | `a_list_of_millions_holds_only_the_rows_in_view`, `a_list_with_a_gap_has_none_after_its_last_row` | rows of different heights |
+| Scrolling anything, scroll bars | 1 | `a_scroll_bar_shows_and_moves_its_content`, `a_scroll_bar_rests_thin_and_answers_in_all_its_width`, `the_keyboard_brings_what_it_reaches_into_view` | horizontal bars |
+| Inertia and the bounce at an end | 1 | `motion::tests`, `a_trackpad_stretches_the_end_of_a_list_and_a_wheel_does_not`, `momentum_bounces_once_…`, `a_finger_drags_flings_and_catches_a_list_…`, and next to egui's: `a_list_moves_like_a_scroll_area_of_egui` | a real trackpad and a real touch screen |
 | Tables, trees, spreadsheets | 0 | | all of it |
-| Buttons, check boxes | 1 | `a_button_works_with_the_pointer_and_the_keyboard` | disabled state, pointer shape |
-| Menus, dialogs, tooltips, popups | 0 | | overlays |
+| Buttons, check boxes | 1 | `a_button_works_with_the_pointer_and_the_keyboard` | a look taken from nodalia-design |
+| Disabled parts, pointer shapes | 1 | `what_is_disabled_takes_nothing_and_is_faded`, `the_pointer_takes_the_shape_of_what_it_is_over` | |
+| Menus, dialogs, popups | 1 | `a_menu_takes_the_keyboard_…`, `a_dialog_blocks_the_rest_…`, `a_menu_covers_the_rest_of_the_window_…` | submenus that open on hover, menus of the system |
+| Hints on hover | 0 | they can be shown (`a_hint_shows_and_takes_nothing`), but nothing opens them after a while | that something opens them; the clock is there |
 | Docking, tabs, ribbon | 0 | | |
 | Canvas | 1 | the catalogue | paths, images, zoom and pan |
 | Timelines, node editors, plots, colour pickers | 0 | | |
-| Keyboard navigation | 1 | `the_keyboard_goes_round_…`, `tab_comes_in_goes_through_and_goes_out_on_both_sides` | arrow keys inside groups, visible focus rules |
-| Screen readers | 1 | `a_screen_reader_finds_and_works_it` | a session with a real reader on each system |
-| Mouse and wheel | 1 | host tests | double clicks, drag and drop |
-| Touch, pens | 0 | the types exist; the host does not fill them | gestures, pressure, tilt |
+| Keyboard navigation | 1 | `the_keyboard_goes_round_…`, `tab_comes_in_goes_through_and_goes_out_on_both_sides` | arrow keys in groups other than menus, visible focus rules |
+| Screen readers | 1 | `a_screen_reader_finds_and_works_it`; reading, selecting and writing in the field that has the focus | a session with a real reader on each system |
+| Mouse and wheel | 1 | host tests; double and triple clicks in text | double clicks elsewhere, drag and drop |
+| Touch, pens | 1 | a finger presses, scrolls and flings: `a_finger_on_the_screen_flings_a_list_…` | gestures with more fingers, pressure, tilt |
 | Themes, high contrast, scaling | 0 | scaling follows the host | tokens from nodalia-design |
-| Animation | 0 | | a clock in the core |
+| Animation | 1 | `Ui::tick` and `request_frame`; the scroll bar uses them: `a_scroll_bar_opens_little_by_little_and_then_costs_nothing` | animations for whoever writes an app, and the setting of the system for less motion |
 | Own renderer | 0 | | |
 | Own window | 0 | | |
 | WebAssembly | 1 | compiles for `wasm32-unknown-unknown` (checked by hand, 2026-12-22) | the check in CI, the catalogue in a browser |
 | Inspector and profiler | 0 | `Ui::dump` and `Ui::work` say what there is and what an update did | a panel that shows them |
+
+## Where the text field differs from egui's on purpose
+
+- Ctrl+H, K, U and W are left to the app outside macOS.
+- Up and Down in a field of one line go on to what holds it. Enter there submits and keeps the focus.
+- Tab always moves the focus.
+- A selection is kept, but not shown, while the field has no focus.
+- Three clicks select the line with its end. Two clicks after the last word never select the end of the line.
+- Command+Backspace with a selection erases the selection only.
+- A drag selects from its first point, and a press scrolls the field in the same frame.

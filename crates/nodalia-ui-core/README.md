@@ -10,6 +10,8 @@ Nodalia UI's own core, with no dependencies and nothing from egui in it.
 - **Building blocks** (`view`): text, frames, rows and columns, structure that changes, lists that only
   hold the rows in view, a canvas drawn by hand, and buttons and check boxes that know how to behave and
   leave the look to a function.
+- **Text that is written** (`field`, `history`): caret, selection, undo, clipboard, input methods and text in
+  both directions. The host lays the text out (`text`); the look is a function here too.
 - **Input and accessibility** (`event`, `access`): pointers, wheel, keys, focus, and the tree a screen
   reader needs.
 

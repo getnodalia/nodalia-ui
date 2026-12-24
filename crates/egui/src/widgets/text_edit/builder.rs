@@ -1374,6 +1374,8 @@ fn events(
                     let mut ccursor = text.delete_selected(&cursor_range);
 
                     text.insert_text_at(&mut ccursor, text_to_insert, char_limit);
+                    // Where the direction changes, stay where the next char typed in that direction goes.
+                    ccursor.prefer_next_row = false;
 
                     Some(CursorMutation::Selection(CCursorRange::one(ccursor)))
                 } else {
@@ -1392,6 +1394,7 @@ fn events(
                     text.decrease_indentation(&mut ccursor);
                 } else {
                     text.insert_text_at(&mut ccursor, "\t", char_limit);
+                    ccursor.prefer_next_row = false;
                 }
                 Some(CursorMutation::Selection(CCursorRange::one(ccursor)))
             }
@@ -1407,6 +1410,7 @@ fn events(
                 if multiline {
                     let mut ccursor = text.delete_selected(&cursor_range);
                     text.insert_text_at(&mut ccursor, "\n", char_limit);
+                    ccursor.prefer_next_row = false;
                     // TODO(emilk): if code editor, auto-indent by same leading tabs, + one if the lines end on an opening bracket
                     Some(CursorMutation::Selection(CCursorRange::one(ccursor)))
                 } else {
@@ -1562,6 +1566,7 @@ fn events(
 
                         if !commit_text.is_empty() {
                             text.insert_text_at(&mut ccursor, commit_text, char_limit);
+                            ccursor.prefer_next_row = false;
                         }
 
                         Some(CursorMutation::Selection(CCursorRange::one(ccursor)))

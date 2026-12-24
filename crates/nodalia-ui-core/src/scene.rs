@@ -3,6 +3,7 @@
 use alloc::rc::Rc;
 
 use crate::geometry::{Point, Rect, Size};
+use crate::text::{Caret, FixedLayout, TextLayout};
 
 /// An sRGB colour with separate (not premultiplied) opacity.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -25,6 +26,34 @@ impl Color {
     pub const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Self {
         Self { r, g, b, a }
     }
+
+    /// From this colour at 0 to `other` at 1.
+    pub fn mix(self, other: Self, share: f32) -> Self {
+        let share = if share.is_nan() {
+            0.0
+        } else {
+            share.clamp(0.0, 1.0)
+        };
+        let (from, to) = (
+            f32::from(self.a) * (1.0 - share),
+            f32::from(other.a) * share,
+        );
+        let a = from + to;
+        // Something transparent has no say in the colour.
+        let part = |x: u8, y: u8| {
+            if a > 0.0 {
+                ((f32::from(x) * from + f32::from(y) * to) / a).round() as u8
+            } else {
+                x
+            }
+        };
+        Self::rgba(
+            part(self.r, other.r),
+            part(self.g, other.g),
+            part(self.b, other.b),
+            a.round() as u8,
+        )
+    }
 }
 
 /// How a line is drawn.
@@ -34,24 +63,63 @@ pub struct Stroke {
     pub color: Color,
 }
 
+/// The face of a text.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Family {
+    /// The face of the interface.
+    #[default]
+    Body,
+    Monospace,
+    /// A face the host knows by this name. One that does not is free to use another.
+    Named(&'static str),
+}
+
+/// What happens to a text wider than its place.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Wrap {
+    /// It goes on in the next line, between words.
+    #[default]
+    Words,
+    /// It is always one line, and what does not fit is replaced by an ellipsis.
+    Line,
+}
+
 /// How a run of text is set.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TextStyle {
     pub size: f32,
-    pub monospace: bool,
+    pub family: Family,
+    pub wrap: Wrap,
 }
 
 impl Default for TextStyle {
     fn default() -> Self {
+        Self::new(14.0)
+    }
+}
+
+impl TextStyle {
+    pub const fn new(size: f32) -> Self {
         Self {
-            size: 14.0,
-            monospace: false,
+            size,
+            family: Family::Body,
+            wrap: Wrap::Words,
         }
+    }
+
+    pub const fn family(mut self, family: Family) -> Self {
+        self.family = family;
+        self
+    }
+
+    pub const fn one_line(mut self) -> Self {
+        self.wrap = Wrap::Line;
+        self
     }
 }
 
 /// One thing to draw, in the coordinates of the element that draws it.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone)]
 pub enum Command {
     Rect {
         rect: Rect,
@@ -61,13 +129,81 @@ pub enum Command {
     },
     /// Straight lines through the points.
     Line { points: Rc<[Point]>, stroke: Stroke },
-    /// Text laid out from the top left corner of `rect`, wrapped at its width.
+    /// Text laid out from the top left corner of `rect`, wrapped or cut at its width.
     Text {
         rect: Rect,
         text: Rc<str>,
         style: TextStyle,
         color: Color,
     },
+    /// Text that is laid out already, from `at`.
+    Shaped {
+        at: Point,
+        layout: Rc<dyn TextLayout>,
+        color: Color,
+    },
+}
+
+impl PartialEq for Command {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (
+                Self::Rect {
+                    rect,
+                    radius,
+                    fill,
+                    stroke,
+                },
+                Self::Rect {
+                    rect: r,
+                    radius: a,
+                    fill: f,
+                    stroke: s,
+                },
+            ) => (rect, radius, fill, stroke) == (r, a, f, s),
+            (
+                Self::Line { points, stroke },
+                Self::Line {
+                    points: p,
+                    stroke: s,
+                },
+            ) => (points, stroke) == (p, s),
+            (
+                Self::Text {
+                    rect,
+                    text,
+                    style,
+                    color,
+                },
+                Self::Text {
+                    rect: r,
+                    text: t,
+                    style: s,
+                    color: c,
+                },
+            ) => (rect, text, style, color) == (r, t, s, c),
+            (
+                Self::Shaped { at, layout, color },
+                Self::Shaped {
+                    at: a,
+                    layout: l,
+                    color: c,
+                },
+            ) => (at, color) == (a, c) && Rc::ptr_eq(layout, l),
+            _ => false,
+        }
+    }
+}
+
+impl core::fmt::Debug for Command {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Rect { rect, fill, .. } => write!(f, "Rect({rect:?}, {fill:?})"),
+            Self::Line { points, stroke } => write!(f, "Line({points:?}, {stroke:?})"),
+            Self::Text { rect, text, .. } => write!(f, "Text({rect:?}, {text:?})"),
+            Self::Shaped { at, layout, .. } => write!(f, "Shaped({at:?}, {:?})", layout.size()),
+        }
+    }
 }
 
 impl Command {
@@ -95,6 +231,10 @@ impl Command {
                 // Accents and slanted letters reach outside their line box.
                 rect.expand(style.size.max(0.0) * 0.25)
             }
+            Self::Shaped { at, layout, .. } => {
+                let row = layout.caret_rect(Caret::default()).height();
+                Rect::from_size(*at, layout.size()).expand(row * 0.25)
+            }
         }
     }
 }
@@ -103,9 +243,20 @@ impl Command {
 #[derive(Default)]
 pub struct Painter {
     pub(crate) commands: Vec<Command>,
+    /// Whether the host says what time it is.
+    pub(crate) clock: bool,
+    pub(crate) frame: bool,
 }
 
 impl Painter {
+    /// Give the element an [`Event::Frame`](crate::event::Event::Frame) before the next frame, for something
+    /// that is on its way. Returns whether it will come: without a clock it does not, and what is painted now
+    /// has to be the end of the way.
+    pub fn request_frame(&mut self) -> bool {
+        self.frame = self.clock;
+        self.clock
+    }
+
     pub fn push(&mut self, command: Command) {
         self.commands.push(command);
     }
@@ -138,8 +289,12 @@ impl Painter {
 
 /// Measures text. The host supplies it, because the host has the fonts.
 pub trait TextMeasurer {
-    /// The size of `text` when wrapped at `max_width`, which may be infinite.
+    /// The size of `text` in at most `max_width`, which may be infinite, wrapped or cut as `style` says.
     fn measure(&self, text: &str, style: TextStyle, max_width: f32) -> Size;
+
+    /// Lay out `text` to edit it. With [`Wrap::Line`] all of it is in one row, whatever its width and whatever
+    /// ends of line it has.
+    fn shape(&self, text: &str, style: TextStyle, max_width: f32) -> Rc<dyn TextLayout>;
 }
 
 /// Every character is half as wide as the text size, and a line is 1.25 times as high.
@@ -155,6 +310,10 @@ impl TextMeasurer for FixedMeasurer {
         } else {
             usize::MAX
         };
+        if style.wrap == Wrap::Line {
+            let count = text.chars().count().min(per_line);
+            return Size::new(count as f32 * advance, style.size * 1.25);
+        }
         let (mut widest, mut lines) = (0, 0);
         for line in text.split('\n') {
             let count = line.chars().count();
@@ -162,5 +321,9 @@ impl TextMeasurer for FixedMeasurer {
             lines += count.div_ceil(per_line).max(1);
         }
         Size::new(widest as f32 * advance, lines as f32 * style.size * 1.25)
+    }
+
+    fn shape(&self, text: &str, style: TextStyle, max_width: f32) -> Rc<dyn TextLayout> {
+        Rc::new(FixedLayout::new(text, style, max_width))
     }
 }

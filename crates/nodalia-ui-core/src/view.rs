@@ -10,8 +10,10 @@ use alloc::rc::Rc;
 use core::cell::{Cell, RefCell};
 
 use crate::access::{Role, Semantics};
-use crate::event::{Button, Event, Key};
+use crate::event::{Button, Cursor, Event, Key, WheelSource};
 use crate::geometry::{Constraints, Point, Rect, Size};
+use crate::motion::{self, Fade, Give, Moving};
+use crate::overlay::{Overlay, OverlayKind, Placement};
 use crate::reactive::{Memo, Signal, Tracker};
 use crate::scene::{Color, Command, Painter, Stroke, TextStyle};
 use crate::tree::{EventCx, LayoutCx, Widget};
@@ -348,6 +350,42 @@ pub fn row_with(gap: f32, align: Align, children: impl IntoIterator<Item = View>
     View::new(widget, children.into_iter().collect())
 }
 
+struct Stack {
+    align: Align,
+}
+
+impl Widget for Stack {
+    fn layout(&mut self, cx: &mut LayoutCx<'_>, constraints: Constraints) -> Size {
+        let stretch = self.align == Align::Stretch;
+        let inner = Constraints {
+            min: Size::ZERO,
+            max: constraints.max,
+        };
+        let limits = if stretch { constraints } else { inner };
+        let sizes: Vec<Size> = (0..cx.child_count())
+            .map(|i| cx.layout_child(i, limits))
+            .collect();
+        let size = sizes.iter().fold(constraints.min, |a, b| {
+            Size::new(a.width.max(b.width), a.height.max(b.height))
+        });
+        for (i, child) in sizes.iter().enumerate() {
+            let side = match self.align {
+                Align::Start | Align::Stretch => 0.0,
+                Align::Center => (size.width - child.width) / 2.0,
+                Align::End => size.width - child.width,
+            };
+            cx.place_child(i, Point::new(side, 0.0));
+        }
+        size
+    }
+}
+
+/// Children one over the other from the top, each after the first in front of the one before, and
+/// aligned across the widest: a scroll bar over a list, a badge over a picture.
+pub fn stack(align: Align, children: impl IntoIterator<Item = View>) -> View {
+    View::new(Stack { align }, children.into_iter().collect())
+}
+
 // -------------------------------------------------------------------- structure that changes
 
 struct Dynamic {
@@ -399,75 +437,233 @@ pub fn empty() -> View {
 
 // -------------------------------------------------------------------- lists
 
-struct List {
-    count: Prop<usize>,
-    row_height: f32,
-    row: Box<dyn Fn(usize) -> View>,
-    offset: Signal<f64>,
-    view_height: Rc<Cell<f32>>,
+/// How far something is scrolled, and how far it can be. A list or [`scroll`] keeps the sizes up to
+/// date, and [`scroll_bar`] shows them. Clones are the same scroll.
+#[derive(Clone)]
+pub struct Scroll {
+    /// From the start, in pixels.
+    pub offset: Signal<f64>,
+    /// The size of what is scrolled, and of the part in view.
+    pub content: Signal<f64>,
+    pub view: Signal<f64>,
+    /// How far past its end it is held or on its way back, and negative before its start. The offset stays
+    /// inside the limits meanwhile.
+    pub stretch: Signal<f64>,
+    /// Whether the pointer is over what is scrolled.
+    pub hovered: Signal<bool>,
+    drive: Rc<Cell<Drive>>,
 }
 
-/// Rows kept beyond each edge, so that a small scroll builds none.
-const OVERSCAN: usize = 4;
+/// What moves a [`Scroll`] when nobody does.
+#[derive(Clone, Copy, Default)]
+struct Drive {
+    speed: f64,
+    /// A finger on the screen has it.
+    held: bool,
+    /// The momentum of the system took it to an end, and the rest of it does not count.
+    bounced: bool,
+    give: Option<Give>,
+}
 
-impl List {
-    fn scroll_to(&self, offset: f64) -> bool {
-        let content = self.count.get() as f64 * f64::from(self.row_height);
-        let end = (content - f64::from(self.view_height.get())).max(0.0);
+impl Default for Scroll {
+    fn default() -> Self {
+        Signal::new(0.0).into()
+    }
+}
+
+impl From<Signal<f64>> for Scroll {
+    fn from(offset: Signal<f64>) -> Self {
+        Self {
+            offset,
+            content: Signal::new(0.0),
+            view: Signal::new(0.0),
+            stretch: Signal::new(0.0),
+            hovered: Signal::new(false),
+            drive: Rc::default(),
+        }
+    }
+}
+
+impl Scroll {
+    fn end(&self) -> f64 {
+        (self.content.get() - self.view.get()).max(0.0)
+    }
+
+    /// Where it is shown: the offset, inside the limits.
+    fn at(&self) -> f64 {
+        let offset = self.offset.get();
+        if offset.is_nan() {
+            0.0
+        } else {
+            offset.clamp(0.0, self.end())
+        }
+    }
+
+    /// Where its content is, past the ends too.
+    fn shown(&self) -> f64 {
+        let stretch = self.stretch.get();
+        self.at() + if stretch.is_finite() { stretch } else { 0.0 }
+    }
+
+    /// Go to `offset` or as near as it can, and stay there. Returns whether it moved.
+    pub fn scroll_to(&self, offset: f64) -> bool {
+        self.drive.take();
+        self.stretch.set(0.0);
+        self.go(offset)
+    }
+
+    fn go(&self, offset: f64) -> bool {
         let before = self.offset.get();
-        let to = if offset.is_finite() { offset } else { before };
-        self.offset.set(to.clamp(0.0, end));
+        let to = if offset.is_nan() { before } else { offset };
+        if to.is_nan() {
+            return false;
+        }
+        self.offset.set(to.clamp(0.0, self.end()));
         self.offset.get() != before
     }
-}
 
-impl Widget for List {
-    fn layout(&mut self, cx: &mut LayoutCx<'_>, constraints: Constraints) -> Size {
-        let count = self.count.get();
-        let height = f64::from(self.row_height);
-        let content = count as f64 * height;
-        // Without a limit of its own, a list would build every row; it shows a screenful instead.
-        let limit = if constraints.max.height.is_finite() {
-            constraints.max.height
+    /// Move as little as it takes to show from `top` to `bottom`, measured in the part in view.
+    fn reveal(&self, top: f32, bottom: f32) -> bool {
+        let at = self.at();
+        let (top, bottom) = (f64::from(top), f64::from(bottom));
+        let below = bottom - self.view.get();
+        if top < 0.0 {
+            self.scroll_to(at + top)
+        } else if below > 0.0 {
+            // Of something taller than the view, the start is what matters.
+            self.scroll_to(at + below.min(top))
         } else {
-            constraints.min.height.max(self.row_height * 32.0)
-        };
-        let width = if constraints.max.width.is_finite() {
-            constraints.max.width
-        } else {
-            constraints.min.width
-        };
-        self.view_height.set(limit);
-        // Fewer rows than before may leave the list scrolled past its end.
-        let offset = self
-            .offset
-            .get()
-            .clamp(0.0, (content - f64::from(limit)).max(0.0));
-        let first = ((offset / height) as usize).saturating_sub(OVERSCAN);
-        let last = (((offset + f64::from(limit)) / height).ceil() as usize)
-            .saturating_add(OVERSCAN)
-            .min(count);
-        let keys: Vec<u64> = (first..last).map(|i| i as u64).collect();
-        cx.set_children(&keys, |key| (self.row)(key as usize));
-        let row = Constraints::tight(Size::new(width, self.row_height));
-        for (child, key) in keys.iter().enumerate() {
-            cx.layout_child(child, row);
-            // In f64 until the last step: in f32, row a million would be some pixels off.
-            let y = (*key as f64 * height - offset) as f32;
-            cx.place_child(child, Point::new(0.0, y));
+            false
         }
-        Size::new(width, limit)
     }
 
-    fn event(&mut self, _cx: &mut EventCx, event: &Event) -> bool {
-        let page = f64::from(self.view_height.get());
-        let row = f64::from(self.row_height);
-        let at = self.offset.get();
+    /// Fingers, on the screen or on a trackpad, and the momentum they leave.
+    fn pull(&self, cx: &mut EventCx, delta: f64, source: WheelSource, over: bool) -> bool {
+        let mut drive = self.drive.get();
+        let momentum = source == WheelSource::Momentum;
+        if momentum && drive.bounced {
+            return true;
+        }
+        if delta == 0.0 || !delta.is_finite() {
+            return false;
+        }
+        let (at, end, view) = (self.at(), self.end(), self.view.get());
+        let give = if source == WheelSource::Touch {
+            motion::FINGER
+        } else {
+            motion::TRACKPAD
+        };
+        let stretch = self.stretch.get();
+        let moves = stretch != 0.0 || (at + delta).clamp(0.0, end) != at;
+        // Where all is in view there is nothing to give way.
+        if !(moves || over && cx.bounces() && end > 0.0) {
+            return false;
+        }
+        drive = Drive {
+            held: source == WheelSource::Touch,
+            give: Some(give),
+            ..Drive::default()
+        };
+        let back = stretch * delta < 0.0;
+        let mut rest = delta;
+        if stretch == 0.0 || back && stretch.abs() <= delta.abs() {
+            let to = at + stretch + delta;
+            let there = to.clamp(0.0, end);
+            self.go(there);
+            self.stretch.set(0.0);
+            rest = to - there;
+        } else if back {
+            self.stretch.set(stretch + delta);
+            rest = 0.0;
+        }
+        if rest != 0.0 && cx.bounces() {
+            if momentum {
+                let speed = delta / cx.frame_time();
+                drive.speed = give.bounce(self.stretch.get(), speed, view);
+                drive.bounced = true;
+            } else {
+                self.stretch
+                    .set(give.pull(self.stretch.get(), rest, view).0);
+            }
+        }
+        self.drive.set(drive);
+        if drive.speed != 0.0 || self.stretch.get() != 0.0 {
+            cx.request_frame();
+        }
+        true
+    }
+
+    /// Let `time` pass.
+    fn step(&self, cx: &mut EventCx, time: f64) {
+        let mut drive = self.drive.get();
+        let mut moving = Moving {
+            at: self.at(),
+            stretch: self.stretch.get(),
+            speed: drive.speed,
+        };
+        if drive.held || moving.is_still() {
+            return;
+        }
+        if !(cx.has_fingers() && moving.stretch != 0.0) {
+            let give = drive.give.filter(|_| cx.bounces());
+            moving.step(time, self.end(), self.view.get(), give);
+            self.go(moving.at);
+            self.stretch.set(moving.stretch);
+            drive.speed = moving.speed;
+            self.drive.set(drive);
+        }
+        if !moving.is_still() {
+            cx.request_frame();
+        }
+    }
+
+    /// The wheel, the fingers and the keys. `line` is what an arrow moves.
+    fn event(&self, cx: &mut EventCx, event: &Event, line: f64) -> bool {
+        let (at, page) = (self.at(), self.view.get());
         match event {
-            Event::Wheel { delta, .. } => self.scroll_to(at + f64::from(delta.y)),
+            Event::Wheel { delta, source, .. } => match source {
+                // Its end is only the end for a wheel, and what is beyond may scroll.
+                WheelSource::Wheel => self.scroll_to(at + f64::from(delta.y)),
+                source => self.pull(cx, f64::from(delta.y), *source, false),
+            },
+            Event::Overscroll { delta, source } => self.pull(cx, f64::from(delta.y), *source, true),
+            Event::Catch => {
+                let mut drive = self.drive.get();
+                let moving = drive.speed != 0.0 || self.stretch.get() != 0.0;
+                if moving {
+                    (drive.speed, drive.held) = (0.0, true);
+                    self.drive.set(drive);
+                }
+                moving
+            }
+            Event::Fling(speed) => {
+                let mut drive = self.drive.get();
+                drive.held = false;
+                // From past an end it only comes back.
+                if self.stretch.get() == 0.0 && speed.y.is_finite() && cx.frame_time() > 0.0 {
+                    drive.speed = f64::from(speed.y);
+                }
+                self.drive.set(drive);
+                cx.request_frame();
+                true
+            }
+            Event::Frame(time) => {
+                self.step(cx, *time);
+                true
+            }
+            // Those outside are told as well.
+            Event::PointerEnter => {
+                self.hovered.set(true);
+                false
+            }
+            Event::PointerLeave => {
+                self.hovered.set(false);
+                false
+            }
+            Event::Reveal(place) => self.reveal(place.min.y, place.max.y),
             Event::Key { key, .. } => match key {
-                Key::Up => self.scroll_to(at - row),
-                Key::Down => self.scroll_to(at + row),
+                Key::Up => self.scroll_to(at - line),
+                Key::Down => self.scroll_to(at + line),
                 Key::PageUp => self.scroll_to(at - page),
                 Key::PageDown => self.scroll_to(at + page),
                 Key::Home => self.scroll_to(0.0),
@@ -476,6 +672,76 @@ impl Widget for List {
             },
             _ => false,
         }
+    }
+}
+
+struct List {
+    count: Prop<usize>,
+    row_height: f32,
+    /// Between two rows.
+    gap: f32,
+    row: Box<dyn Fn(usize) -> View>,
+    scroll: Scroll,
+}
+
+impl List {
+    /// From the start of a row to the start of the next.
+    fn pitch(&self) -> f64 {
+        f64::from(self.row_height) + f64::from(self.gap)
+    }
+
+    /// The height of all the rows, with no gap after the last.
+    fn content(&self) -> f64 {
+        (self.count.get() as f64 * self.pitch() - f64::from(self.gap)).max(0.0)
+    }
+}
+
+/// Rows kept beyond each edge, so that a small scroll builds none.
+const OVERSCAN: usize = 4;
+
+/// No screen shows more rows than this. A height that is not one of a screen would build them all.
+const MOST_ROWS: usize = 1_000;
+
+impl Widget for List {
+    fn layout(&mut self, cx: &mut LayoutCx<'_>, constraints: Constraints) -> Size {
+        let count = self.count.get();
+        let pitch = self.pitch();
+        // Without a limit of its own, a list would build every row; it shows a screenful instead.
+        let limit = if constraints.max.height.is_finite() {
+            constraints.max.height
+        } else {
+            constraints.min.height.max(pitch as f32 * 32.0)
+        };
+        let width = if constraints.max.width.is_finite() {
+            constraints.max.width
+        } else {
+            constraints.min.width
+        };
+        self.scroll.view.set(f64::from(limit));
+        self.scroll.content.set(self.content());
+        // Fewer rows than before may leave the list scrolled past its end.
+        let (offset, shown) = (self.scroll.at(), self.scroll.shown());
+        let first = ((offset / pitch) as usize).saturating_sub(OVERSCAN);
+        let last = (((offset + f64::from(limit)) / pitch).ceil() as usize)
+            .saturating_add(OVERSCAN)
+            .min(first.saturating_add(MOST_ROWS))
+            .min(count);
+        let keys: Vec<u64> = (first..last).map(|i| i as u64).collect();
+        cx.set_children(&keys, |key| (self.row)(key as usize));
+        let row = Constraints::tight(Size::new(width, self.row_height));
+        for (child, key) in keys.iter().enumerate() {
+            cx.layout_child(child, row);
+            // In f64 until the last step: in f32, row a million would be some pixels off.
+            let y = (*key as f64 * pitch - shown) as f32;
+            cx.place_child(child, Point::new(0.0, y));
+        }
+        Size::new(width, limit)
+    }
+
+    fn event(&mut self, cx: &mut EventCx, event: &Event) -> bool {
+        // The count may be another since the last layout.
+        self.scroll.content.set(self.content());
+        self.scroll.event(cx, event, self.pitch())
     }
 
     fn semantics(&self) -> Option<Semantics> {
@@ -495,26 +761,321 @@ impl Widget for List {
 
 /// A scrolling list of `count` rows, all `row_height` high, of which only the ones in view exist.
 ///
-/// `offset` is how far it is scrolled, in pixels; keep a clone to move it. A row is built once while it
+/// `scroll` is a [`Scroll`], or a signal with how far it is scrolled, in pixels; keep a clone to move it. A
+/// row is built once while it
 /// stays in view, so what changes in it belongs in signals or functions.
 pub fn list<M>(
     count: impl IntoProp<usize, M>,
     row_height: f32,
-    offset: Signal<f64>,
+    scroll: impl Into<Scroll>,
     row: impl Fn(usize) -> View + 'static,
 ) -> View {
+    list_with(0.0, count, row_height, scroll, row)
+}
+
+/// A [`list`] with `gap` between its rows.
+pub fn list_with<M>(
+    gap: f32,
+    count: impl IntoProp<usize, M>,
+    row_height: f32,
+    scroll: impl Into<Scroll>,
+    row: impl Fn(usize) -> View + 'static,
+) -> View {
+    let usable = |length: f32, least: f32| {
+        if length.is_finite() {
+            length.max(least)
+        } else {
+            least
+        }
+    };
     let widget = List {
         count: count.into_prop(),
-        row_height: if row_height.is_finite() {
-            row_height.max(1.0)
-        } else {
-            1.0
-        },
+        row_height: usable(row_height, 1.0),
+        gap: usable(gap, 0.0),
         row: Box::new(row),
-        offset,
-        view_height: Rc::default(),
+        scroll: scroll.into(),
     };
     View::new(widget, Vec::new())
+}
+
+// -------------------------------------------------------------------- scrolling
+
+struct ScrollArea {
+    scroll: Scroll,
+}
+
+/// What an arrow key moves where there are no rows.
+const LINE: f64 = 40.0;
+
+impl Widget for ScrollArea {
+    fn layout(&mut self, cx: &mut LayoutCx<'_>, constraints: Constraints) -> Size {
+        let inner = Constraints {
+            min: Size::new(constraints.min.width, 0.0),
+            max: Size::new(constraints.max.width, f32::INFINITY),
+        };
+        let content = cx.layout_child(0, inner);
+        let size = constraints.constrain(content);
+        self.scroll.view.set(f64::from(size.height));
+        self.scroll.content.set(f64::from(content.height));
+        cx.place_child(0, Point::new(0.0, -self.scroll.shown() as f32));
+        size
+    }
+
+    fn event(&mut self, cx: &mut EventCx, event: &Event) -> bool {
+        self.scroll.event(cx, event, LINE)
+    }
+
+    fn clips(&self) -> bool {
+        true
+    }
+}
+
+/// `child` at its own height in the height there is, scrolled with the wheel, and with the keys while
+/// something in it has the keyboard. For many rows alike, [`list`] costs less.
+pub fn scroll(scroll: impl Into<Scroll>, child: View) -> View {
+    let widget = ScrollArea {
+        scroll: scroll.into(),
+    };
+    View::new(widget, vec![child])
+}
+
+/// The look of a [`scroll_bar`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScrollBarStyle {
+    /// While the pointer is over it or drags it. It always answers in all of it.
+    pub width: f32,
+    /// The rest of the time.
+    pub resting: f32,
+    /// Between the bar and the edge it is at, in addition to its width.
+    pub margin: f32,
+    pub track: Color,
+    /// The rest of the time.
+    pub thumb: Color,
+    /// While the pointer is over what it scrolls.
+    pub near: Color,
+    /// While the pointer is over it or drags it.
+    pub active: Color,
+    pub radius: f32,
+    /// However long the content is, the thumb is no shorter than this.
+    pub shortest: f32,
+    /// How long its width and its colour take to change, in seconds.
+    pub time: f32,
+}
+
+struct ScrollBar {
+    scroll: Scroll,
+    style: Prop<ScrollBarStyle>,
+    /// While it is dragged, how far from the start of the thumb it was taken.
+    grabbed: Option<f32>,
+    active: Signal<bool>,
+    /// On their way to what `active` and the hovered of the scroll say.
+    open: Fade,
+    near: Fade,
+}
+
+impl ScrollBar {
+    /// The start and the length of the thumb on a bar of `height`, when there is something to scroll.
+    fn thumb(&self, height: f32) -> Option<(f32, f32)> {
+        let (content, end) = (self.scroll.content.get(), self.scroll.end());
+        if end <= 0.0 || height <= 0.0 {
+            return None;
+        }
+        let share = (self.scroll.view.get() / content) as f32;
+        let shortest = self.style.get().shortest;
+        let length = (height * share).max(shortest).min(height);
+        let start = (self.scroll.at() / end) as f32 * (height - length);
+        Some((start, length))
+    }
+}
+
+impl Widget for ScrollBar {
+    fn layout(&mut self, _cx: &mut LayoutCx<'_>, constraints: Constraints) -> Size {
+        let height = if constraints.max.height.is_finite() {
+            constraints.max.height
+        } else {
+            constraints.min.height
+        };
+        let style = self.style.get();
+        Size::new(style.width + style.margin, height)
+    }
+
+    fn paint(&self, painter: &mut Painter, size: Size) {
+        if let Some((start, length)) = self.thumb(size.height) {
+            let style = self.style.get();
+            let (active, hovered) = (self.active.get(), self.scroll.hovered.get());
+            let (mut open, mut near) = (self.open, self.near);
+            let there = open.is_at(active) && near.is_at(hovered);
+            if !there && !painter.request_frame() {
+                open.finish(active);
+                near.finish(hovered);
+            }
+            let (open, near) = (open.shown(), near.shown());
+            let width = style.resting + (style.width - style.resting) * open;
+            let color = style.thumb.mix(style.near, near).mix(style.active, open);
+            let right = size.width - style.margin;
+            let left = right - width;
+            let track = Rect::new(left, 0.0, right, size.height);
+            painter.fill(track, style.radius, style.track);
+            let thumb = Rect::new(left, start, right, start + length);
+            painter.fill(thumb, style.radius, color);
+        }
+    }
+
+    fn event(&mut self, cx: &mut EventCx, event: &Event) -> bool {
+        if let Event::Frame(time) = event {
+            let (time, whole) = (*time as f32, self.style.get().time);
+            self.open.step(self.active.get(), time, whole);
+            self.near.step(self.scroll.hovered.get(), time, whole);
+            cx.request_paint();
+            return true;
+        }
+        let height = cx.size().height;
+        let Some((start, length)) = self.thumb(height) else {
+            self.grabbed = None;
+            return false;
+        };
+        match event {
+            Event::PointerDown {
+                pointer,
+                button: Button::Primary,
+            } => {
+                let y = pointer.position.y;
+                let page = self.scroll.view.get();
+                if y < start {
+                    self.scroll.scroll_to(self.scroll.at() - page);
+                } else if y > start + length {
+                    self.scroll.scroll_to(self.scroll.at() + page);
+                } else {
+                    self.grabbed = Some(y - start);
+                    cx.capture_pointer();
+                    self.active.set(true);
+                }
+                true
+            }
+            Event::PointerMove(pointer) => {
+                if let Some(grabbed) = self.grabbed {
+                    let room = f64::from(height - length);
+                    if room > 0.0 {
+                        let to = f64::from(pointer.position.y - grabbed) / room;
+                        self.scroll.scroll_to(to * self.scroll.end());
+                    }
+                }
+                self.grabbed.is_some()
+            }
+            Event::PointerUp { .. } | Event::PointerCancel => self.grabbed.take().is_some(),
+            Event::PointerEnter => {
+                self.active.set(true);
+                true
+            }
+            Event::PointerLeave => {
+                self.active.set(self.grabbed.is_some());
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
+/// A vertical scroll bar for what follows `scroll`, as high as it can be. It is dragged, and a press beside the
+/// thumb moves a page. When everything is in view it is there and shows nothing.
+///
+/// Screen readers do not see it: what is scrolled has the keys.
+pub fn scroll_bar<M>(scroll: Scroll, style: impl IntoProp<ScrollBarStyle, M>) -> View {
+    let widget = ScrollBar {
+        scroll,
+        style: style.into_prop(),
+        grabbed: None,
+        active: Signal::new(false),
+        open: Fade::default(),
+        near: Fade::default(),
+    };
+    View::new(widget, Vec::new())
+}
+
+// -------------------------------------------------------------------- overlays
+
+struct Popup {
+    open: Signal<bool>,
+    overlay: Overlay,
+    label: Rc<str>,
+    content: Rc<dyn Fn() -> View>,
+}
+
+impl Widget for Popup {
+    fn layout(&mut self, cx: &mut LayoutCx<'_>, constraints: Constraints) -> Size {
+        // The anchor came with the view, and has the key every view has at first.
+        let keys: &[u64] = if self.open.get() { &[0, 1] } else { &[0] };
+        cx.set_children(keys, |_| {
+            let layer = Layer {
+                open: self.open.clone(),
+                overlay: self.overlay,
+                label: Rc::clone(&self.label),
+            };
+            View::new(layer, vec![(self.content)()])
+        });
+        let size = cx.layout_child(0, constraints);
+        cx.place_child(0, Point::ZERO);
+        cx.layout_child(1, constraints);
+        cx.place_child(1, Point::ZERO);
+        size
+    }
+}
+
+struct Layer {
+    open: Signal<bool>,
+    overlay: Overlay,
+    label: Rc<str>,
+}
+
+impl Widget for Layer {
+    fn layout(&mut self, cx: &mut LayoutCx<'_>, constraints: Constraints) -> Size {
+        let size = cx.layout_child(0, constraints);
+        cx.place_child(0, Point::ZERO);
+        size
+    }
+
+    fn event(&mut self, _cx: &mut EventCx, event: &Event) -> bool {
+        if *event == Event::Dismiss {
+            self.open.set(false);
+            return true;
+        }
+        false
+    }
+
+    fn semantics(&self) -> Option<Semantics> {
+        let role = match self.overlay.kind {
+            OverlayKind::Hint => Role::Group,
+            OverlayKind::Menu => Role::Menu,
+            OverlayKind::Modal => Role::Dialog,
+        };
+        Some(Semantics::new(role).label(&*self.label))
+    }
+
+    fn overlay(&self) -> Option<Overlay> {
+        Some(self.overlay)
+    }
+}
+
+/// `anchor`, and what `content` builds on top of everything while `open` is true.
+///
+/// A menu or a dialog takes the keyboard when it opens and gives it back when it closes. Escape closes it,
+/// and so does a press outside a menu, by setting `open` to false. `label` names it for those who cannot
+/// see it. It is built each time it opens.
+pub fn popup(
+    label: &str,
+    open: Signal<bool>,
+    kind: OverlayKind,
+    placement: Placement,
+    anchor: View,
+    content: impl Fn() -> View + 'static,
+) -> View {
+    let widget = Popup {
+        open,
+        overlay: Overlay { placement, kind },
+        label: label.into(),
+        content: Rc::new(content),
+    };
+    View::new(widget, vec![anchor.key(0)])
 }
 
 // -------------------------------------------------------------------- drawing by hand
@@ -561,6 +1122,58 @@ pub fn canvas(label: &str, size: Size, draw: impl Fn(&mut Painter, Size) + 'stat
 
 // -------------------------------------------------------------------- behaviour without a look
 
+struct Enabled {
+    when: Prop<bool>,
+    now: bool,
+}
+
+impl Widget for Enabled {
+    fn layout(&mut self, cx: &mut LayoutCx<'_>, constraints: Constraints) -> Size {
+        self.now = self.when.get();
+        let size = cx.layout_child(0, constraints);
+        cx.place_child(0, Point::ZERO);
+        size
+    }
+
+    fn enabled(&self) -> bool {
+        self.now
+    }
+}
+
+/// `child`, which can only be used while `when` is true. Otherwise everything in it is shown faded, takes
+/// no events and cannot have the keyboard, whatever it is made of.
+pub fn enabled<M>(when: impl IntoProp<bool, M>, child: View) -> View {
+    let widget = Enabled {
+        when: when.into_prop(),
+        now: true,
+    };
+    View::new(widget, vec![child])
+}
+
+struct Pointed {
+    cursor: Prop<Cursor>,
+}
+
+impl Widget for Pointed {
+    fn layout(&mut self, cx: &mut LayoutCx<'_>, constraints: Constraints) -> Size {
+        let size = cx.layout_child(0, constraints);
+        cx.place_child(0, Point::ZERO);
+        size
+    }
+
+    fn cursor(&self) -> Option<Cursor> {
+        Some(self.cursor.get())
+    }
+}
+
+/// `child`, over which the pointer has the shape `cursor` unless something in it says otherwise.
+pub fn with_cursor<M>(cursor: impl IntoProp<Cursor, M>, child: View) -> View {
+    let widget = Pointed {
+        cursor: cursor.into_prop(),
+    };
+    View::new(widget, vec![child])
+}
+
 /// The state of something that can be pressed, for whoever draws it.
 #[derive(Clone)]
 pub struct PressState {
@@ -574,6 +1187,7 @@ struct Pressable {
     /// Down inside the element, and not taken away since.
     armed: bool,
     label: Prop<Rc<str>>,
+    role: Role,
     checked: Option<Signal<bool>>,
     on_press: Box<dyn Fn()>,
 }
@@ -594,7 +1208,7 @@ impl Widget for Pressable {
             } => {
                 self.armed = true;
                 self.state.pressed.set(true);
-                cx.capture_pointer();
+                cx.capture_press();
                 true
             }
             Event::PointerMove(pointer) if self.armed => {
@@ -641,12 +1255,7 @@ impl Widget for Pressable {
     }
 
     fn semantics(&self) -> Option<Semantics> {
-        let role = if self.checked.is_some() {
-            Role::CheckBox
-        } else {
-            Role::Button
-        };
-        let mut semantics = Semantics::new(role).label(&*self.label.get());
+        let mut semantics = Semantics::new(self.role).label(&*self.label.get());
         semantics.checked = self.checked.as_ref().map(Signal::get);
         Some(semantics)
     }
@@ -654,9 +1263,14 @@ impl Widget for Pressable {
     fn focusable(&self) -> bool {
         true
     }
+
+    fn cursor(&self) -> Option<Cursor> {
+        Some(Cursor::Hand)
+    }
 }
 
 fn press<M>(
+    role: Role,
     label: impl IntoProp<Rc<str>, M>,
     checked: Option<Signal<bool>>,
     on_press: impl Fn() + 'static,
@@ -672,6 +1286,7 @@ fn press<M>(
         state,
         armed: false,
         label: label.into_prop(),
+        role,
         checked,
         on_press: Box::new(on_press),
     };
@@ -685,7 +1300,16 @@ pub fn button<M>(
     on_press: impl Fn() + 'static,
     look: impl FnOnce(PressState) -> View,
 ) -> View {
-    press(label, None, on_press, look)
+    press(Role::Button, label, None, on_press, look)
+}
+
+/// A [`button`] in a menu. What it does decides whether the menu closes.
+pub fn menu_item<M>(
+    label: impl IntoProp<Rc<str>, M>,
+    on_press: impl Fn() + 'static,
+    look: impl FnOnce(PressState) -> View,
+) -> View {
+    press(Role::MenuItem, label, None, on_press, look)
 }
 
 /// A check box or a switch over `checked`, drawn by `look`.
@@ -699,5 +1323,7 @@ pub fn toggle<M>(
         move || checked.set(!checked.get())
     };
     let shown = checked.clone();
-    press(label, Some(checked), flip, |state| look(state, shown))
+    press(Role::CheckBox, label, Some(checked), flip, |state| {
+        look(state, shown)
+    })
 }

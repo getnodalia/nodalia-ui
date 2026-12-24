@@ -18,7 +18,7 @@ always a line of ours: many are ports of other people's patches (`PATCHES.md`, `
 |---|--:|--:|--:|---|
 | `ecolor` | 1,845 | 1,845 | 0 | derived |
 | `eframe` | 16,025 | 11,761 | 4,264 | derived |
-| `egui` | 70,401 | 59,250 | 11,151 | derived |
+| `egui` | 70,679 | 59,243 | 11,436 | derived |
 | `egui-wgpu` | 4,748 | 3,325 | 1,423 | derived |
 | `egui-winit` | 15,285 | 3,515 | 11,770 | derived |
 | `egui_demo_app` | 2,972 | 2,972 | 0 | derived |
@@ -26,17 +26,17 @@ always a line of ours: many are ports of other people's patches (`PATCHES.md`, `
 | `egui_extras` | 6,556 | 6,511 | 45 | derived |
 | `egui_glow` | 1,825 | 1,824 | 1 | derived |
 | `egui_inspection` | 878 | 878 | 0 | derived |
-| `egui_kittest` | 8,181 | 8,131 | 50 | derived |
+| `egui_kittest` | 8,227 | 8,131 | 96 | derived |
 | `egui_system_font_provider` | 376 | 376 | 0 | derived |
 | `emath` | 5,056 | 5,056 | 0 | derived |
-| `epaint` | 23,335 | 18,768 | 4,567 | derived |
+| `epaint` | 23,457 | 18,741 | 4,716 | derived |
 | `epaint_default_fonts` | 114 | 114 | 0 | derived |
-| `nodalia-ui-core` | 3,658 | 0 | 3,658 | **own** |
-| `nodalia-ui-egui` | 1,353 | 0 | 1,353 | **own** |
+| `nodalia-ui-core` | 8,919 | 0 | 8,919 | **own** |
+| `nodalia-ui-egui` | 3,274 | 0 | 3,274 | **own** |
 | `winit` | 82,059 | 59,931 | 22,128 | derived |
-| All | 255,658 | 195,192 | 60,466 | 5,011 own |
+| All | 263,286 | 195,158 | 68,128 | 12,193 own |
 
-76.3 % of the lines are as upstream wrote them; 2.0 % are in parts of our own.
+74.1 % of the lines are as upstream wrote them; 4.6 % are in parts of our own.
 <!-- /table -->
 
 ## By module
@@ -44,7 +44,7 @@ always a line of ours: many are ports of other people's patches (`PATCHES.md`, `
 | Module | Today | Origin | Next |
 |---|---|---|---|
 | State and reactivity | `nodalia-ui-core::reactive` | own | in use by the core |
-| Element tree, layout, composition | `nodalia-ui-core::tree`, `view`; egui for the apps | own / derived | text editing and overlays, then panels of real apps |
+| Element tree, layout, composition | `nodalia-ui-core::tree`, `view`; egui for the apps | own / derived | tables and trees, more panels of real apps |
 | Events and interaction | `nodalia-ui-core::event`; egui for the apps | own / derived | gestures, drag and drop, shortcuts |
 | Accessibility tree | `nodalia-ui-core::access`; `accesskit` talks to the systems | own / external | keep `accesskit` |
 | Drawing commands and damage | `nodalia-ui-core::scene`, `region` | own | images, paths and gradients |

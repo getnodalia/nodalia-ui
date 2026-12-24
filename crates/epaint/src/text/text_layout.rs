@@ -22,9 +22,9 @@ use unicode_segmentation::UnicodeSegmentation as _;
 
 use super::{
     ByteRangeExt as _, FallbackAlign, Galley, Glyph, LayoutJob, LayoutSection, LineBreakKind,
-    LineBreaker, PlacedRow, Row, RowVisuals, TextDirection, VariationCoords,
+    LineBreaker, PlacedRow, Row, RowVisuals, TextDirection,
     family::FamilyKey,
-    font_face::{ClusterGlyph, FontFace, GlyphInfo, ShapedCluster, ShapedGlyph},
+    font_face::{ClusterGlyph, GlyphInfo, ShapedCluster, ShapedGlyph},
     glyph_atlas::{GlyphAllocation, OutlineGlyph, RasterGlyphAllocation},
     line_break::is_mandatory_break,
 };
@@ -784,7 +784,7 @@ fn layout_section(
                 layout_raster_run(&mut ctx, paragraph, run_text, raster);
                 continue;
             }
-            let Some(font_face) = fonts.face(run.font_key) else {
+            let Some(font_face) = fonts.face_mut(run.font_key) else {
                 debug_assert!(
                     false,
                     "`segment_into_runs` should have turned this fontless cluster into a raster run"
@@ -804,8 +804,7 @@ fn layout_section(
                 flags |= harfrust::BufferFlags::END_OF_TEXT;
             }
 
-            let glyph_buffer = shape_text(
-                font_face,
+            let glyph_buffer = font_face.shape(
                 run_text,
                 run.bidi_level % 2 == 1,
                 &format.coords,
@@ -2278,56 +2277,6 @@ pub(crate) fn visual_indices(
     let identity = if visual_order.len() == len { 0 } else { len };
     let reordered = if identity == 0 { visual_order } else { &[] };
     core::iter::chain(0..identity, reordered.iter().map(|&i| i as usize))
-}
-
-/// Shape a text run and return the raw [`harfrust::GlyphBuffer`].
-///
-/// The caller should iterate `glyph_infos()` / `glyph_positions()` (both
-/// `Copy` slices) and convert font units to pixels using `metrics.px_scale_factor`.
-/// After iteration, recycle the buffer via `glyph_buffer.clear()`.
-fn shape_text(
-    font_face: &FontFace,
-    text: &str,
-    rtl: bool,
-    coords: &VariationCoords,
-    mut buffer: harfrust::UnicodeBuffer,
-    flags: harfrust::BufferFlags,
-) -> harfrust::GlyphBuffer {
-    let font_ref = font_face.skrifa_font_ref();
-    let tweak = font_face.tweak();
-
-    // Build shaper with variable font instance if variation coordinates are set.
-    let variations: Vec<harfrust::Variation> = iter::chain(tweak.coords.as_ref(), coords.as_ref())
-        .map(|&(tag, value)| harfrust::Variation { tag, value })
-        .collect();
-
-    let instance = if variations.is_empty() {
-        None
-    } else {
-        Some(harfrust::ShaperInstance::from_variations(
-            font_ref, variations,
-        ))
-    };
-
-    let shaper = font_face
-        .shaper_data()
-        .shaper(font_ref)
-        .instance(instance.as_ref())
-        .build();
-
-    buffer.set_flags(flags);
-    buffer.push_str(text);
-    // The direction is decided by the bidi algorithm, per run;
-    // the shaper only guesses the script (and would guess the direction wrong
-    // for digits inside right-to-left text).
-    buffer.set_direction(if rtl {
-        harfrust::Direction::RightToLeft
-    } else {
-        harfrust::Direction::LeftToRight
-    });
-    buffer.guess_segment_properties();
-
-    shaper.shape(buffer, harfrust::ShapeOptions::new())
 }
 
 // ----------------------------------------------------------------------------

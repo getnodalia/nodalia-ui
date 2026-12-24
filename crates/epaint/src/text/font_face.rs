@@ -365,6 +365,12 @@ pub struct FontFace {
     /// `ShaperData` is `Copy` — lives outside the `self_cell`.
     shaper_data: harfrust::ShaperData,
 
+    /// Shape plans made so far: which of the font's features and lookups apply to a script,
+    /// a direction and a variation. Making one costs more than shaping a label with it.
+    ///
+    /// Newest last, at most [`Self::MAX_SHAPE_PLANS`].
+    shape_plans: Vec<harfrust::ShapePlan>,
+
     /// Location-independent: `char → GlyphId | Invisible`.
     ///
     /// Only depends on the font's charmap + `FontTweak`. A miss means the char
@@ -379,6 +385,9 @@ pub struct FontFace {
 }
 
 impl FontFace {
+    /// An interface seldom mixes more scripts than this, and a plan is made again if it does.
+    pub(crate) const MAX_SHAPE_PLANS: usize = 16;
+
     pub fn new(
         options: TextOptions,
         name: String,
@@ -449,6 +458,7 @@ impl FontFace {
             tweak,
             subpixel_binning,
             shaper_data,
+            shape_plans: Vec::new(),
             glyph_id_cache: Default::default(),
             advance_width_cache: Default::default(),
         })
@@ -660,16 +670,85 @@ impl FontFace {
         }
     }
 
-    pub(crate) fn skrifa_font_ref(&self) -> &skrifa::FontRef<'_> {
-        &self.font.borrow_dependent().skrifa
+    /// Shape a text run and return the raw [`harfrust::GlyphBuffer`].
+    ///
+    /// The caller should iterate `glyph_infos()` / `glyph_positions()` (both
+    /// `Copy` slices) and convert font units to pixels using `metrics.px_scale_factor`.
+    /// After iteration, recycle the buffer via `glyph_buffer.clear()`.
+    pub(crate) fn shape(
+        &mut self,
+        text: &str,
+        rtl: bool,
+        coords: &VariationCoords,
+        mut buffer: harfrust::UnicodeBuffer,
+        flags: harfrust::BufferFlags,
+    ) -> harfrust::GlyphBuffer {
+        let font_ref = &self.font.borrow_dependent().skrifa;
+
+        // Build shaper with variable font instance if variation coordinates are set.
+        let variations: Vec<harfrust::Variation> =
+            core::iter::chain(self.tweak.coords.as_ref(), coords.as_ref())
+                .map(|&(tag, value)| harfrust::Variation { tag, value })
+                .collect();
+
+        let instance = if variations.is_empty() {
+            None
+        } else {
+            Some(harfrust::ShaperInstance::from_variations(
+                font_ref, variations,
+            ))
+        };
+
+        let shaper = self
+            .shaper_data
+            .shaper(font_ref)
+            .instance(instance.as_ref())
+            .build();
+
+        buffer.set_flags(flags);
+        buffer.push_str(text);
+        // The direction is decided by the bidi algorithm, per run;
+        // the shaper only guesses the script (and would guess the direction wrong
+        // for digits inside right-to-left text).
+        buffer.set_direction(if rtl {
+            harfrust::Direction::RightToLeft
+        } else {
+            harfrust::Direction::LeftToRight
+        });
+        buffer.guess_segment_properties();
+
+        // `script()` says "unknown" for text that has no script of its own, such as digits,
+        // where the shaper itself would plan for no script:
+        let script = Some(buffer.script()).filter(|&script| script != harfrust::script::UNKNOWN);
+        let direction = buffer.direction();
+        let language = buffer.language();
+
+        let key = harfrust::ShapePlanKey::new(script, direction)
+            .language(language.as_ref())
+            .instance(instance.as_ref());
+        let kept = self.shape_plans.iter().position(|plan| key.matches(plan));
+        let index = kept.unwrap_or_else(|| {
+            if Self::MAX_SHAPE_PLANS <= self.shape_plans.len() {
+                self.shape_plans.remove(0);
+            }
+            self.shape_plans.push(harfrust::ShapePlan::new(
+                &shaper,
+                direction,
+                script,
+                language.as_ref(),
+                &[],
+            ));
+            self.shape_plans.len() - 1
+        });
+
+        shaper.shape(
+            buffer,
+            harfrust::ShapeOptions::new().plan(self.shape_plans.get(index)),
+        )
     }
 
     pub(crate) fn tweak(&self) -> &FontTweak {
         &self.tweak
-    }
-
-    pub(crate) fn shaper_data(&self) -> &harfrust::ShaperData {
-        &self.shaper_data
     }
 
     /// Whether to render this face at up to four sub-pixel offsets.
@@ -783,4 +862,93 @@ fn glyph_render_context(width: u16, height: u16) -> vello_cpu::RenderContext {
             ..Default::default()
         },
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::text::{FontData, FontDefinitions};
+
+    /// Shaping with the plans a face has kept gives what shaping with a new plan gives,
+    /// whatever was shaped before.
+    #[test]
+    fn kept_shape_plans_change_nothing() {
+        let texts = [
+            "office AVATAR 123",
+            "שלום עולם",
+            "Привет, мир",
+            "12:30",
+            "Ελληνικά",
+            "مرحبا",
+            "नमस्ते",
+        ];
+        let axes = [
+            None,
+            Some((b"slnt", -15.0)),
+            Some((b"CRSV", 1.0)),
+            Some((b"wght", 900.0)),
+        ];
+        let shapes = |face: &mut FontFace, text: &str, rtl: bool, axis: Option<(&[u8; 4], f32)>| {
+            let coords = VariationCoords::new(axis);
+            let buffer = face.shape(
+                text,
+                rtl,
+                &coords,
+                harfrust::UnicodeBuffer::new(),
+                harfrust::BufferFlags::empty(),
+            );
+            let glyphs: Vec<_> = core::iter::zip(buffer.glyph_infos(), buffer.glyph_positions())
+                .map(|(i, p)| (i.glyph_id, i.cluster, p.x_advance, p.x_offset, p.y_offset))
+                .collect();
+            (glyphs, face.shape_plans.len())
+        };
+
+        let mut definitions = FontDefinitions::default();
+        // A variable font that swaps features along its slant and cursive axes:
+        let variable = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../examples/font_variations/data/Recursive-VariableFont.ttf"
+        ))
+        .unwrap();
+        let variable = Arc::new(FontData::from_owned(variable));
+        definitions.font_data.insert("variable".into(), variable);
+
+        for (name, data) in &definitions.font_data {
+            let face = || {
+                let font = Arc::clone(&data.font);
+                let options = TextOptions::default();
+                FontFace::new(options, name.clone(), font, data.index, data.tweak.clone()).unwrap()
+            };
+
+            let mut kept = face();
+            for round in 0..2 {
+                for text in texts {
+                    for rtl in [false, true] {
+                        for axis in axes {
+                            let (with_kept, _) = shapes(&mut kept, text, rtl, axis);
+                            let (with_new, _) = shapes(&mut face(), text, rtl, axis);
+                            assert_eq!(
+                                with_kept, with_new,
+                                "{name} {text:?} rtl={rtl} {axis:?} {round}"
+                            );
+                        }
+                    }
+                }
+            }
+
+            // The same kind of text asks for one plan, however often it is shaped,
+            // and many kinds of text never keep more than the limit:
+            let mut kept = face();
+            for text in ["one", "two", "three"] {
+                assert_eq!(shapes(&mut kept, text, false, None).1, 1);
+            }
+            for text in "aшλשمनกあ한აԱአকਕகකខལ".chars() {
+                let text = text.to_string();
+                shapes(&mut kept, &text, false, None);
+                let (_, plans) = shapes(&mut kept, &text, true, None);
+                assert!(plans <= FontFace::MAX_SHAPE_PLANS, "{plans}");
+            }
+            assert_eq!(kept.shape_plans.len(), FontFace::MAX_SHAPE_PLANS);
+        }
+    }
 }
