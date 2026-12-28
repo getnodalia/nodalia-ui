@@ -29,12 +29,24 @@ pub fn grid_with_headers(
     row: impl Fn(usize) -> View + 'static,
     cell: impl Fn(usize, usize) -> View + 'static,
 ) -> View {
+    let body = grid(state.clone(), cell);
+    wrap(state, bands, corner, column, row, body)
+}
+
+pub(super) fn wrap(
+    state: Grid,
+    bands: Size,
+    corner: View,
+    column: impl Fn(usize) -> View + 'static,
+    row: impl Fn(usize) -> View + 'static,
+    body: View,
+) -> View {
     let length = |n: f32| if n.is_finite() { n.max(0.0) } else { 0.0 };
     let bands = Size::new(length(bands.width), length(bands.height));
     if bands == Size::ZERO {
-        return grid(state, cell);
+        return body;
     }
-    let mut children = vec![grid(state.clone(), cell)];
+    let mut children = vec![body];
     if bands.height > 0.0 {
         children.push(View::new(
             Band {

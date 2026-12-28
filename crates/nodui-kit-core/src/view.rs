@@ -697,7 +697,7 @@ impl Scroll {
 }
 
 mod grid;
-pub use grid::{Grid, grid, grid_with_headers};
+pub use grid::{CellRange, Grid, GridSelection, grid, grid_with_headers};
 
 mod measure;
 pub use measure::measured_list;

@@ -17,6 +17,7 @@ CAD app Torno's code began as (SolidCraft), over the same egui 0.37.0.
 
 | # | Commit | Crate | Change | Upstream | Why | Author |
 |---|---|---|---|---|---|---|
+| C6 | (this repository) | nodui-kit-core | opt in to reactive rectangular selection on virtual tables | original Nodui component | keep the anchor across row eviction and let a touch pan cancel a pending tap | Nodalia |
 | C5 | (this repository) | nodui-kit-core | virtualize fixed headings and a corner around a table | original Nodui component | keep row and column labels in sight while scrolling | Nodalia |
 | C4 | (this repository) | nodui-kit-core | opt in to starting horizontal touch pans in a grid | original Nodui component | cancel the pending cell tap and keep vertical gestures intact | Nodalia |
 | C3 | (this repository) | nodui-kit-core | virtualize both axes of a table with sparse measurements | original Nodui component | keep the mounted cells bounded on large sheets | Nodalia |

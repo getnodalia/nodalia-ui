@@ -81,4 +81,24 @@ For a 56 × 24 corner and a 376 × 144 view the body still measures 320 × 120.
 At the same interior position as above, the two bands add eight column
 headings and ten row labels. A one-column step builds one new heading and
 ten cells. A one-row step builds one new label, one row and eight cells.
-Selection ranges and a horizontal scroll bar remain open.
+
+### Selecting a rectangle
+
+Wrap a `Grid` in `GridSelection::new` and use its `table` or `with_headers`
+builder. A nonempty sheet starts at (0, 0). The selection keeps an anchor
+and an active cell, both zero-based. The inclusive rows and columns in
+`current()` work in both directions. Use `selected(row, column)` for a
+reactive cell decoration. The application supplies the visual treatment.
+
+- Arrows move by one cell. Home and End move to the first and last column.
+  Ctrl or Cmd with these keys moves to an edge or a corner. Page Up and
+  Page Down use the measured row positions and the body height.
+- Shift extends from the anchor. Ctrl or Cmd with A selects the entire
+  sheet without scrolling. Escape collapses a range to the active cell.
+- Press and drag across visible cells, Shift-click, or tap. A touch pan
+  cancels the pending tap. A heading or a gap cannot start a range.
+  Inner controls still handle their own events first.
+
+Only the selectable variants use these keys. A plain table retains its
+scroll shortcuts. Dragging outside the viewport does not scroll it yet.
+Cell editing, a horizontal scroll bar and application integration remain open.

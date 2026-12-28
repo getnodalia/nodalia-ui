@@ -10,6 +10,8 @@ use core::ops::Range;
 
 mod headers;
 pub use headers::grid_with_headers;
+mod selection;
+pub use selection::{CellRange, GridSelection};
 
 /// The sizes and scroll positions of one two-dimensional viewport.
 /// Clones share both axes. The row and column counts are fixed.
@@ -125,9 +127,18 @@ impl Grid {
 /// let table = grid(sheet.clone(), |row, col| text(format!("{row}, {col}")));
 /// ```
 pub fn grid(state: Grid, cell: impl Fn(usize, usize) -> View + 'static) -> View {
+    table(state, cell, None)
+}
+
+fn table(
+    state: Grid,
+    cell: impl Fn(usize, usize) -> View + 'static,
+    input: Option<Box<selection::Input>>,
+) -> View {
     View::new(
         Table {
             state,
+            input,
             cell: Rc::new(cell),
             columns: Signal::new(Rc::default()),
         },
@@ -152,6 +163,7 @@ type Columns = Signal<Rc<Vec<Column>>>;
 
 struct Table {
     state: Grid,
+    input: Option<Box<selection::Input>>,
     cell: BuildCell,
     columns: Columns,
 }
@@ -233,6 +245,14 @@ impl Widget for Table {
     }
 
     fn event(&mut self, cx: &mut EventCx, event: &Event) -> bool {
+        if let Some(input) = &mut self.input {
+            if matches!(event, Event::Key { modifiers, .. } if modifiers.alt || modifiers.control) {
+                return false;
+            }
+            if input.event(cx, event) {
+                return true;
+            }
+        }
         self.state.input(cx, event)
     }
 
@@ -435,6 +455,175 @@ mod tests {
             );
             assert!(ui.update().is_empty());
             assert_eq!(ui.work().laid_out, 0);
+        }
+    }
+
+    fn selectable(selection: &GridSelection) -> Ui {
+        let model = selection.clone();
+        let body = selection.table(move |row, col| {
+            let selected = model.selected(row, col);
+            text(crate::reactive::Memo::new(move || {
+                if selected.get() { "yes" } else { "no" }
+            }))
+        });
+        let mut ui = Ui::new(body, Size::new(320.0, 120.0), Rc::new(FixedMeasurer));
+        ui.update();
+        ui
+    }
+
+    #[test]
+    fn reversed_ranges_survive_eviction_and_invalid_requests_change_nothing() {
+        let state = sheet();
+        let selection = GridSelection::new(state.clone());
+        let mut ui = selectable(&selection);
+        assert!(selection.select(900_000, 12_000, false));
+        ui.update();
+        assert_eq!(ui.len(), 91);
+        assert!(selection.select(2, 1, true));
+        ui.update();
+        let range = selection.current().unwrap();
+        assert_eq!(range.rows(), 2..=900_000);
+        assert_eq!(range.columns(), 1..=12_000);
+        assert!(range.contains(320, 40));
+        assert!(!range.contains(1, 40));
+        let offset = (state.x.at(), state.y.at());
+        assert!(!selection.select(usize::MAX, 10, true));
+        assert!(!selection.select(7, 16_384, false));
+        assert_eq!(selection.current(), Some(range));
+        assert_eq!((state.x.at(), state.y.at()), offset);
+        assert!(ui.update().is_empty());
+        assert!(ui.len() < 120);
+    }
+
+    #[test]
+    fn moving_the_active_cell_only_repaints_changed_membership() {
+        let selection = GridSelection::new(sheet());
+        let mut ui = selectable(&selection);
+        let shift = Modifiers {
+            shift: true,
+            ..Modifiers::NONE
+        };
+        let press = |key, modifiers| Event::Key { key, modifiers };
+        assert!(ui.event(&press(Key::Right, Modifiers::NONE)));
+        ui.update();
+        assert_eq!((ui.work().built, ui.work().painted), (0, 2));
+        assert!(ui.event(&press(Key::Down, shift)));
+        ui.update();
+        assert_eq!((ui.work().built, ui.work().painted), (0, 1));
+        assert_eq!(selection.current().unwrap().anchor, (0, 1));
+        assert_eq!(selection.current().unwrap().active, (1, 1));
+        assert!(ui.event(&press(Key::Escape, Modifiers::NONE)));
+        ui.update();
+        assert_eq!(ui.work().painted, 1);
+        assert_eq!(selection.current().unwrap().anchor, (1, 1));
+        assert!(!ui.event(&press(Key::Escape, Modifiers::NONE)));
+        assert_eq!(frame(&ui), frame(&selectable(&selection)));
+    }
+
+    #[test]
+    fn selecting_the_whole_sheet_keeps_the_view_in_place() {
+        let state = sheet();
+        state.rows.set(0, 80.0);
+        let selection = GridSelection::new(state.clone());
+        let mut ui = selectable(&selection);
+        let command = Modifiers {
+            command: true,
+            ..Modifiers::NONE
+        };
+        let press = |key, modifiers| Event::Key { key, modifiers };
+        assert!(ui.event(&press(Key::PageDown, Modifiers::NONE)));
+        assert_eq!(selection.current().unwrap().active, (3, 0));
+        ui.update();
+        let before = state.y.at();
+        let count = ui.len();
+        assert!(ui.event(&press(Key::Character('a'), command)));
+        ui.update();
+        let last = (1_048_575, 16_383);
+        assert_eq!(selection.current().unwrap().active, last);
+        assert_eq!(selection.current().unwrap().anchor, (0, 0));
+        assert_eq!(state.y.at(), before);
+        assert_eq!(ui.len(), count);
+        assert_eq!(ui.work().built, 0);
+        assert!(ui.event(&press(Key::End, command)));
+        ui.update();
+        assert_eq!(selection.current().unwrap().anchor, last);
+        assert_eq!(state.y.at(), state.y.end());
+        assert_eq!(state.x.at(), state.x.end());
+        assert!(ui.len() < 120);
+        assert!(ui.event(&press(Key::Home, command)));
+        assert_eq!((state.x.at(), state.y.at()), (0.0, 0.0));
+    }
+
+    #[test]
+    fn headings_and_gaps_are_outside_the_range_and_mouse_drags_keep_the_anchor() {
+        let grid = Grid::new(
+            RowHeights::with_gap(100, 20.0, 4.0),
+            RowHeights::with_gap(100, 80.0, 4.0),
+        );
+        let selection = GridSelection::new(grid);
+        let table = selection.with_headers(
+            Size::new(50.0, 25.0),
+            text("corner"),
+            |_| text("column"),
+            |_| text("row"),
+            |_, _| text("cell"),
+        );
+        let mut ui = Ui::new(table, Size::new(370.0, 145.0), Rc::new(FixedMeasurer));
+        ui.update();
+        let press = |x, y| Event::PointerDown {
+            pointer: Pointer::mouse(x, y),
+            button: Button::Primary,
+        };
+        assert!(!ui.event(&press(150.0, 10.0)));
+        assert!(!ui.event(&press(132.0, 35.0)));
+        assert!(!ui.event(&press(150.0, 47.0)));
+        assert_eq!(selection.current().unwrap().active, (0, 0));
+        assert!(ui.event(&press(150.0, 60.0)));
+        assert!(ui.event(&Event::PointerMove(Pointer::mouse(235.0, 82.0))));
+        assert!(ui.event(&Event::PointerUp {
+            pointer: Pointer::mouse(235.0, 82.0),
+            button: Button::Primary,
+        }));
+        assert_eq!(selection.current().unwrap().anchor, (1, 1));
+        assert_eq!(selection.current().unwrap().active, (2, 2));
+        assert!(ui.event(&Event::Key {
+            key: Key::Right,
+            modifiers: Modifiers::NONE,
+        }));
+        assert_eq!(selection.current().unwrap().active, (2, 3));
+    }
+
+    #[test]
+    fn touch_taps_select_but_a_pan_cancels_the_tap() {
+        let state = sheet();
+        let selection = GridSelection::new(state.clone());
+        let mut ui = selectable(&selection);
+        ui.tick(0.0);
+        assert!(ui.event(&down(94.0, 37.0)));
+        assert_eq!(selection.current().unwrap().active, (0, 0));
+        assert!(ui.event(&up(94.0, 37.0)));
+        assert_eq!(selection.current().unwrap().active, (1, 1));
+        assert!(ui.event(&down(225.0, 64.0)));
+        ui.tick(0.04);
+        assert!(ui.event(&Event::PointerMove(finger(145.0, 64.0))));
+        ui.event(&up(145.0, 64.0));
+        assert_eq!(state.x.at(), 80.0);
+        assert_eq!(selection.current().unwrap().active, (1, 1));
+    }
+
+    #[test]
+    fn empty_tables_have_no_active_cell() {
+        for (rows, cols) in [(0, 1), (12, 0)] {
+            let state = Grid::new(RowHeights::new(rows, 20.0), RowHeights::new(cols, 80.0));
+            let selection = GridSelection::new(state);
+            let mut ui = selectable(&selection);
+            assert!(!selection.select(0, 0, true));
+            ui.event(&Event::Key {
+                key: Key::End,
+                modifiers: Modifiers::NONE,
+            });
+            assert_eq!(selection.current(), None);
+            assert_eq!(ui.len(), 1);
         }
     }
 
