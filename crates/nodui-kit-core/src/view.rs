@@ -618,16 +618,36 @@ impl Scroll {
         }
     }
 
+    fn step_item(&self, sizes: &RowHeights, forward: bool) -> bool {
+        let offset = self.at();
+        let index = sizes.row_at(offset);
+        let target = if forward {
+            sizes.top(index.saturating_add(1))
+        } else if sizes.top(index) < offset {
+            sizes.top(index)
+        } else {
+            sizes.top(index.saturating_sub(1))
+        };
+        self.scroll_to(target)
+    }
+
     /// The wheel, the fingers and the keys. `line` is what an arrow moves.
     fn event(&self, cx: &mut EventCx, event: &Event, line: f64) -> bool {
+        self.axis_event(cx, event, line, false)
+    }
+
+    fn axis_event(&self, cx: &mut EventCx, event: &Event, line: f64, horizontal: bool) -> bool {
         let (at, page) = (self.at(), self.view.get());
+        let along = |point: Point| if horizontal { point.x } else { point.y };
         match event {
             Event::Wheel { delta, source, .. } => match source {
                 // Its end is only the end for a wheel, and what is beyond may scroll.
-                WheelSource::Wheel => self.scroll_to(at + f64::from(delta.y)),
-                source => self.pull(cx, f64::from(delta.y), *source, false),
+                WheelSource::Wheel => self.scroll_to(at + f64::from(along(*delta))),
+                source => self.pull(cx, f64::from(along(*delta)), *source, false),
             },
-            Event::Overscroll { delta, source } => self.pull(cx, f64::from(delta.y), *source, true),
+            Event::Overscroll { delta, source } => {
+                self.pull(cx, f64::from(along(*delta)), *source, true)
+            }
             Event::Catch => {
                 let mut drive = self.drive.get();
                 let moving = drive.speed != 0.0 || self.stretch.get() != 0.0;
@@ -641,8 +661,8 @@ impl Scroll {
                 let mut drive = self.drive.get();
                 drive.held = false;
                 // From past an end it only comes back.
-                if self.stretch.get() == 0.0 && speed.y.is_finite() && cx.frame_time() > 0.0 {
-                    drive.speed = f64::from(speed.y);
+                if self.stretch.get() == 0.0 && along(*speed).is_finite() && cx.frame_time() > 0.0 {
+                    drive.speed = f64::from(along(*speed));
                 }
                 self.drive.set(drive);
                 cx.request_frame();
@@ -661,7 +681,7 @@ impl Scroll {
                 self.hovered.set(false);
                 false
             }
-            Event::Reveal(place) => self.reveal(place.min.y, place.max.y),
+            Event::Reveal(place) => self.reveal(along(place.min), along(place.max)),
             Event::Key { key, .. } => match key {
                 Key::Up => self.scroll_to(at - line),
                 Key::Down => self.scroll_to(at + line),
@@ -675,6 +695,9 @@ impl Scroll {
         }
     }
 }
+
+mod grid;
+pub use grid::{Grid, grid};
 
 mod measure;
 pub use measure::measured_list;
@@ -795,16 +818,9 @@ impl Widget for List {
             },
         ) = (&self.rows, event)
         {
-            let offset = self.scroll.at();
-            let index = rows.row_at(offset);
-            let target = if matches!(event, Event::Key { key: Key::Down, .. }) {
-                rows.top(index.saturating_add(1))
-            } else if rows.top(index) < offset {
-                rows.top(index)
-            } else {
-                rows.top(index.saturating_sub(1))
-            };
-            return self.scroll.scroll_to(target);
+            return self
+                .scroll
+                .step_item(rows, matches!(event, Event::Key { key: Key::Down, .. }));
         }
         self.scroll.event(cx, event, self.rows.pitch())
     }

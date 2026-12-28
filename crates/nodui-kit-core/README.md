@@ -46,3 +46,24 @@ A shorter row that loses the old offset starts at the top. When scrolled to the
 bottom, the last row stays against the bottom edge. The thumb and total height
 remain approximate while rows are unknown. As in the other virtual lists, the
 safety limit is 1,000 mounted rows per list.
+
+## Tables with a large number of rows and columns
+
+`view::grid` takes a `view::Grid` and a builder receiving the row and column.
+Supply one sparse `RowHeights` per axis. Each mounted row owns its cell keys.
+Use `show_cell(row, column)` after layout to reveal an item, or scroll the
+two axes separately with `x` and `y`. Arrow keys follow the current sizes.
+Home and End move horizontally. With the command modifier they move both
+axes. Shift with Page Up or Page Down moves by a viewport width.
+
+With 1,048,576 rows of 20 pixels and 16,384 columns of 80 pixels, the
+320 × 120 test viewport shows 24 cells. After a jump into the interior it
+holds 80 cells including the margin, ten row containers and the table.
+A one-column step builds ten new cells. A one-row step builds one row and
+eight cells. Changing a single signal in a cell repaints just that cell.
+
+The counts are fixed. The app supplies explicit sizes and stores edits
+across eviction. At most 1,000 items per axis and 16,384 cells are mounted.
+If smaller cells would exceed that budget part of the view may be blank.
+The host supplies horizontal wheel deltas. Direct horizontal touch capture,
+frozen headers, selection ranges and a horizontal scroll bar remain open.
