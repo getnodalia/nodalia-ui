@@ -31,12 +31,12 @@ always a line of ours: many are ports of other people's patches (`PATCHES.md`, `
 | `emath` | 5,056 | 5,056 | 0 | derived |
 | `epaint` | 23,457 | 18,741 | 4,716 | derived |
 | `epaint_default_fonts` | 114 | 114 | 0 | derived |
-| `nodui-kit-core` | 11,482 | 0 | 11,482 | **own** |
+| `nodui-kit-core` | 12,183 | 0 | 12,183 | **own** |
 | `nodui-kit-egui` | 3,274 | 0 | 3,274 | **own** |
 | `winit` | 83,108 | 59,929 | 23,179 | derived |
-| All | 266,948 | 195,156 | 71,792 | 14,756 own |
+| All | 267,649 | 195,156 | 72,493 | 15,457 own |
 
-73.1 % of the lines are as upstream wrote them; 5.5 % are in parts of our own.
+72.9 % of the lines are as upstream wrote them; 5.8 % are in parts of our own.
 <!-- /table -->
 
 ## By module
@@ -44,7 +44,7 @@ always a line of ours: many are ports of other people's patches (`PATCHES.md`, `
 | Module | Today | Origin | Next |
 |---|---|---|---|
 | State and reactivity | `nodui-kit-core::reactive` | own | in use by the core |
-| Element tree, layout, composition | `nodui-kit-core::tree`, `view`; egui for the apps | own / derived | tables and trees, more panels of real apps |
+| Element tree, layout, composition | `nodui-kit-core::tree`, `view`; egui for the apps | own / derived | application trials of tables and trees |
 | Events and interaction | `nodui-kit-core::event`; egui for the apps | own / derived | gestures, drag and drop, shortcuts |
 | Accessibility tree | `nodui-kit-core::access`; `accesskit` talks to the systems | own / external | keep `accesskit` |
 | Drawing commands and damage | `nodui-kit-core::scene`, `region` | own | images, paths and gradients |

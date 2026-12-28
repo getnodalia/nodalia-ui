@@ -22,7 +22,8 @@ No row goes up without its evidence.
 | Scrolling anything, scroll bars | 1 | `a_scroll_bar_shows_and_moves_its_content`, `a_scroll_bar_rests_thin_and_answers_in_all_its_width`, `the_keyboard_brings_what_it_reaches_into_view` | horizontal bars |
 | Inertia and the bounce at an end | 1 | `motion::tests`, `a_trackpad_stretches_the_end_of_a_list_and_a_wheel_does_not`, `momentum_bounces_once_…`, `a_finger_drags_flings_and_catches_a_list_…`, and next to egui's: `a_list_moves_like_a_scroll_area_of_egui` | a real trackpad and a real touch screen |
 | Tables with explicit widths and heights | 1 | `view::grid::tests` covers two-axis jumps, fixed headers, rectangular selection, edge scrolling, recycling, changed membership and matching full frames | a real panel, editing, a device test of horizontal touch |
-| Trees, spreadsheet editing | 0 | | tree navigation, selection and editing across cells |
+| Virtual trees with fixed topology | 1 | `view::outline::tests` covers nested folds, stable keys, sparse ranges, parent navigation, cancelled presses and fresh-frame comparisons | a real panel, editable topology, tree-specific accessibility |
+| Spreadsheet editing | 0 | | editing across cells |
 | Buttons, check boxes | 1 | `a_button_works_with_the_pointer_and_the_keyboard` | a look taken from nodalia-design |
 | Disabled parts, pointer shapes | 1 | `what_is_disabled_takes_nothing_and_is_faded`, `the_pointer_takes_the_shape_of_what_it_is_over` | |
 | Menus, dialogs, popups | 1 | `a_menu_takes_the_keyboard_…`, `a_dialog_blocks_the_rest_…`, `a_menu_covers_the_rest_of_the_window_…` | submenus that open on hover, menus of the system |

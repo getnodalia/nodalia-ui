@@ -702,7 +702,11 @@ pub use grid::{CellRange, Grid, GridSelection, grid, grid_with_headers};
 mod measure;
 pub use measure::measured_list;
 
+mod outline;
+pub use outline::{Outline, OutlineRow};
+
 enum Rows {
+    Outline(Box<outline::Input>),
     Fixed {
         count: Prop<usize>,
         height: f32,
@@ -725,6 +729,7 @@ struct List {
 impl Rows {
     fn count(&self) -> usize {
         match self {
+            Self::Outline(input) => input.model.visible_count(),
             Self::Fixed { count, .. } => count.get(),
             Self::Measured(rows, _) => rows.len(),
         }
@@ -732,6 +737,7 @@ impl Rows {
 
     fn pitch(&self) -> f64 {
         match self {
+            Self::Outline(input) => f64::from(input.height()),
             Self::Fixed { height, gap, .. } => f64::from(*height) + f64::from(*gap),
             Self::Measured(rows, _) => f64::from(rows.estimate()),
         }
@@ -739,6 +745,7 @@ impl Rows {
 
     fn content(&self, count: usize) -> f64 {
         match self {
+            Self::Outline(_) => count as f64 * self.pitch(),
             Self::Fixed { gap, .. } => (count as f64 * self.pitch() - f64::from(*gap)).max(0.0),
             Self::Measured(rows, _) => rows.total(),
         }
@@ -777,7 +784,9 @@ impl Widget for List {
         let (offset, shown) = (self.scroll.at(), self.scroll.shown());
         let end = offset + f64::from(limit);
         let (start, stop) = match &self.rows {
-            Rows::Fixed { .. } => ((offset / pitch) as usize, (end / pitch).ceil() as usize),
+            Rows::Fixed { .. } | Rows::Outline(_) => {
+                ((offset / pitch) as usize, (end / pitch).ceil() as usize)
+            }
             Rows::Measured(rows, _) => {
                 let stop = rows.row_at(end);
                 (
@@ -791,10 +800,14 @@ impl Widget for List {
             .saturating_add(OVERSCAN)
             .min(first.saturating_add(MOST_ROWS))
             .min(count);
-        let keys: Vec<u64> = (first..last).map(|i| i as u64).collect();
+        let keys: Vec<u64> = match &self.rows {
+            Rows::Outline(input) => input.keys(first..last),
+            _ => (first..last).map(|i| i as u64).collect(),
+        };
         cx.set_children(&keys, |key| (self.row)(key as usize));
         for (child, key) in keys.iter().enumerate() {
             let (top, height) = match &self.rows {
+                Rows::Outline(input) => ((first + child) as f64 * pitch, input.height()),
                 Rows::Fixed { height, .. } => (*key as f64 * pitch, *height),
                 Rows::Measured(rows, _) => rows.geometry(*key as usize),
             };
@@ -806,6 +819,12 @@ impl Widget for List {
     }
 
     fn event(&mut self, cx: &mut EventCx, event: &Event) -> bool {
+        if let Rows::Outline(input) = &mut self.rows {
+            let used = input.event(cx, event);
+            if used || matches!(event, Event::Key { .. }) {
+                return used;
+            }
+        }
         // The count may be another since the last layout.
         self.scroll
             .content

@@ -112,3 +112,30 @@ A touch drag still pans. Without a clock the selection reaches the nearest
 visible edge and the view stays put.
 
 Cell editing, a horizontal scroll bar and application integration remain open.
+
+## Expandable trees
+
+Use `view::Outline::new(count, branches, height)` for a fixed tree or forest in
+preorder. A branch occupies a half-open range from its own index through the
+end of its descendants. Supply those ranges in order of start. Omit leaves.
+For example, with 8 items, `[0..6, 1..4]` starts with 0, 6 and 7 visible.
+Opening 0 adds 1, 4 and 5. Opening 1 also shows 2 and 3. A folded ancestor
+remembers which inner branches were open.
+
+`row(position)` returns a stable source index, depth, parent and branch flag.
+`position(index)` performs the reverse lookup for visible rows. Use
+`view(builder)` with reactive properties for `current()` and `is_open(index)`.
+A click or tap selects the row and toggles a branch. Right opens a branch or
+enters it. Left closes it or moves to its parent. Enter and Space toggle.
+Up, Down, Home, End and the page keys move among visible rows.
+
+Folding rebuilds a sparse index in linear time in the number of branches.
+A lookup uses binary search. Leaves outside the viewport require no individual
+storage in the index. The list shares its four-row margin on each side and
+1,000-row cap with plain lists. A test in a 240 × 120 viewport with 20-pixel
+rows and two branches in 100 million source rows mounts at most 16 elements
+including the list and keeps the top row at the same fractional offset.
+
+The app supplies the appearance and row labels. The host sees a list.
+Dedicated accessibility roles for trees, changing the tree structure in
+place, variable heights and integration in an application remain open.

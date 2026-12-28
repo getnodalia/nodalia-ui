@@ -17,6 +17,7 @@ CAD app Torno's code began as (SolidCraft), over the same egui 0.37.0.
 
 | # | Commit | Crate | Change | Upstream | Why | Author |
 |---|---|---|---|---|---|---|
+| C8 | (this repository) | nodui-kit-core | add sparse expandable outlines to the virtual list | original Nodui component | keep row identity, parent selection and scroll position across folds | Nodalia |
 | C7 | (this repository) | nodui-kit-core | scroll a range under a captured pointer at the edges | original Nodui component | extend a selection beyond the viewport and stop work on release | Nodalia |
 | C6 | (this repository) | nodui-kit-core | opt in to reactive rectangular selection on virtual tables | original Nodui component | keep the anchor across row eviction and let a touch pan cancel a pending tap | Nodalia |
 | C5 | (this repository) | nodui-kit-core | virtualize fixed headings and a corner around a table | original Nodui component | keep row and column labels in sight while scrolling | Nodalia |
