@@ -17,6 +17,7 @@ CAD app Torno's code began as (SolidCraft), over the same egui 0.37.0.
 
 | # | Commit | Crate | Change | Upstream | Why | Author |
 |---|---|---|---|---|---|---|
+| C2 | (this repository) | nodui-kit-core | measure rows at their actual width and anchor scrolling | original Nodui component | keep the same text in view while rows wrap | Nodalia |
 | C1 | (this repository) | nodui-kit-core | sparse height index and variable list with keyboard navigation | original Nodui component | keep rows of different heights virtualized | Nodalia |
 | E1 | `8f3abf06` | eframe | `NativeOptions::viewport_hooks` (`ViewportHooks`): each viewport's native window on create/remove, and every viewport's raw input before egui (immediate viewports included); honoured by `run_native` and `create_native` | not proposed upstream yet | native Wayland pen input | skylartaylor |
 | E2+E3 | `9dd799ab` | egui-wgpu | fit a surface within `max_texture_dimension_2d`; first configure and renderer creation inside wgpu error scopes, returned as `WgpuError::ConfigureSurface` / `CreateRenderer` | not proposed; the surface fit would close emilk/egui#8361 | crash reports from a PDF editor and a spreadsheet | aiongg, jcl-bit, aAffliu |

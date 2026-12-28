@@ -32,3 +32,17 @@ In `a_million_variable_rows_build_only_the_view_and_the_margin`, the 240 × 120 
 the margin. Resizing a row below the view builds and paints zero rows. Resizing the first
 visible row from 32 to 37.5 pixels repaints one and reuses the rest. The test compares
 the resulting commands and positions with both a full repaint and a freshly built list.
+
+## Measuring rows automatically
+
+Use `view::measured_list(count, estimate, gap, scroll, row)` for wrapped text and
+other rows that can report a natural height. The list measures the mounted rows
+at the available width, with a one-pixel minimum. Unseen rows use the estimate.
+It forgets measurements for the old width on a resize. A change to offscreen
+content takes effect when the row is mounted again.
+
+The first visible row and the offset within it stay in place when possible.
+A shorter row that loses the old offset starts at the top. When scrolled to the
+bottom, the last row stays against the bottom edge. The thumb and total height
+remain approximate while rows are unknown. As in the other virtual lists, the
+safety limit is 1,000 mounted rows per list.

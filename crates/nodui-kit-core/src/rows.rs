@@ -101,6 +101,11 @@ impl RowHeights {
         self.count == 0
     }
 
+    /// Only for a natural list's private index. Old widths have different line breaks.
+    pub(crate) fn clear_measurements(&self) {
+        self.root.borrow_mut().take();
+    }
+
     pub(crate) fn estimate(&self) -> f32 {
         self.estimate as f32
     }

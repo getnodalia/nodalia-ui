@@ -676,13 +676,21 @@ impl Scroll {
     }
 }
 
+mod measure;
+pub use measure::measured_list;
+
 enum Rows {
     Fixed {
         count: Prop<usize>,
         height: f32,
         gap: f32,
     },
-    Measured(RowHeights),
+    Measured(RowHeights, Measurement),
+}
+
+enum Measurement {
+    Explicit,
+    Natural { width: Option<f32> },
 }
 
 struct List {
@@ -695,21 +703,21 @@ impl Rows {
     fn count(&self) -> usize {
         match self {
             Self::Fixed { count, .. } => count.get(),
-            Self::Measured(rows) => rows.len(),
+            Self::Measured(rows, _) => rows.len(),
         }
     }
 
     fn pitch(&self) -> f64 {
         match self {
             Self::Fixed { height, gap, .. } => f64::from(*height) + f64::from(*gap),
-            Self::Measured(rows) => f64::from(rows.estimate()),
+            Self::Measured(rows, _) => f64::from(rows.estimate()),
         }
     }
 
     fn content(&self, count: usize) -> f64 {
         match self {
             Self::Fixed { gap, .. } => (count as f64 * self.pitch() - f64::from(*gap)).max(0.0),
-            Self::Measured(rows) => rows.total(),
+            Self::Measured(rows, _) => rows.total(),
         }
     }
 }
@@ -735,6 +743,11 @@ impl Widget for List {
         } else {
             constraints.min.width
         };
+        if let Rows::Measured(rows, Measurement::Natural { width: previous }) = &mut self.rows {
+            let size = Size::new(width, limit);
+            measure::layout(cx, size, rows, previous, &self.scroll, &*self.row);
+            return size;
+        }
         self.scroll.view.set(f64::from(limit));
         self.scroll.content.set(self.rows.content(count));
         // Fewer rows than before may leave the list scrolled past its end.
@@ -742,7 +755,7 @@ impl Widget for List {
         let end = offset + f64::from(limit);
         let (start, stop) = match &self.rows {
             Rows::Fixed { .. } => ((offset / pitch) as usize, (end / pitch).ceil() as usize),
-            Rows::Measured(rows) => {
+            Rows::Measured(rows, _) => {
                 let stop = rows.row_at(end);
                 (
                     rows.row_at(offset),
@@ -760,7 +773,7 @@ impl Widget for List {
         for (child, key) in keys.iter().enumerate() {
             let (top, height) = match &self.rows {
                 Rows::Fixed { height, .. } => (*key as f64 * pitch, *height),
-                Rows::Measured(rows) => rows.geometry(*key as usize),
+                Rows::Measured(rows, _) => rows.geometry(*key as usize),
             };
             cx.layout_child(child, Constraints::tight(Size::new(width, height)));
             // Keep the subtraction in f64 even when the row is millions of pixels down.
@@ -775,7 +788,7 @@ impl Widget for List {
             .content
             .set(self.rows.content(self.rows.count()));
         if let (
-            Rows::Measured(rows),
+            Rows::Measured(rows, _),
             Event::Key {
                 key: Key::Up | Key::Down,
                 ..
@@ -863,7 +876,7 @@ pub fn variable_list(
 ) -> View {
     View::new(
         List {
-            rows: Rows::Measured(heights),
+            rows: Rows::Measured(heights, Measurement::Explicit),
             row: Box::new(row),
             scroll: scroll.into(),
         },

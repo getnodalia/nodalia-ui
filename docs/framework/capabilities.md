@@ -18,7 +18,7 @@ No row goes up without its evidence.
 | Text shown | 1 | host tests | styles inside a text, ellipsis, selecting text that is not a field |
 | Text editing: selection, undo, clipboard, mouse and keys, both directions of writing | 1 | `tests/field.rs`; key by key against egui's own field: `tests/text_field.rs`, 150 random sessions in each run and 3,000 (180,000 steps) once by hand | passwords, a menu of its own, the primary selection of X11, tabs written with the Tab key, styles inside the text |
 | Input methods (IME) | 1 | host tests of a composition shown, committed and dropped | a session with a real input method on each system |
-| Lists with only the rows in view | 1 | `a_list_of_millions_holds_only_the_rows_in_view`, `a_list_with_a_gap_has_none_after_its_last_row`, `rows::tests` for explicit variable heights | automatic measurement and use in an app |
+| Lists with only the rows in view | 1 | `a_list_of_millions_holds_only_the_rows_in_view`, `a_list_with_a_gap_has_none_after_its_last_row`, `rows::tests` for explicit heights, `view::measure::tests` for natural heights and scroll anchoring | real panels, changing the row count in variable lists |
 | Scrolling anything, scroll bars | 1 | `a_scroll_bar_shows_and_moves_its_content`, `a_scroll_bar_rests_thin_and_answers_in_all_its_width`, `the_keyboard_brings_what_it_reaches_into_view` | horizontal bars |
 | Inertia and the bounce at an end | 1 | `motion::tests`, `a_trackpad_stretches_the_end_of_a_list_and_a_wheel_does_not`, `momentum_bounces_once_…`, `a_finger_drags_flings_and_catches_a_list_…`, and next to egui's: `a_list_moves_like_a_scroll_area_of_egui` | a real trackpad and a real touch screen |
 | Tables, trees, spreadsheets | 0 | | all of it |
