@@ -216,6 +216,10 @@ impl Widget for Table {
         Some(info)
     }
 
+    fn accepts_horizontal_pan(&self) -> bool {
+        self.state.x.end() > 0.0
+    }
+
     fn clips(&self) -> bool {
         true
     }
@@ -247,7 +251,7 @@ impl Widget for Row {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::event::{Modifiers, WheelSource};
+    use crate::event::{Button, Modifiers, Pointer, PointerKind, WheelSource};
     use crate::geometry::Rect;
     use crate::scene::{Command, FixedMeasurer};
     use crate::tree::{NodeId, Ui};
@@ -463,6 +467,92 @@ mod tests {
         state.show_cell(0, 0);
         ui.update();
         assert_ne!(id(&ui, "three"), first);
+    }
+
+    fn finger(x: f32, y: f32) -> Pointer {
+        Pointer {
+            kind: PointerKind::Touch,
+            ..Pointer::mouse(x, y)
+        }
+    }
+    fn down(x: f32, y: f32) -> Event {
+        Event::PointerDown {
+            pointer: finger(x, y),
+            button: Button::Primary,
+        }
+    }
+    fn up(x: f32, y: f32) -> Event {
+        Event::PointerUp {
+            pointer: finger(x, y),
+            button: Button::Primary,
+        }
+    }
+
+    #[test]
+    fn horizontal_touch_scrolls_the_grid_and_cancels_the_cell_press() {
+        let state = sheet();
+        let hits = Signal::new(0);
+        let table = grid(state.clone(), {
+            let hits = hits.clone();
+            move |_, _| {
+                let hits = hits.clone();
+                crate::view::button("cell", move || hits.update(|n| *n += 1), |_| text("A"))
+            }
+        });
+        let mut ui = Ui::new(table, Size::new(240.0, 100.0), Rc::new(FixedMeasurer));
+        ui.update();
+        assert!(ui.event(&down(60.0, 10.0)));
+        ui.event(&Event::PointerMove(finger(58.0, 10.0)));
+        assert!(ui.event(&up(58.0, 10.0)));
+        assert_eq!(hits.get(), 1);
+        assert!(ui.event(&down(60.0, 10.0)));
+        assert!(ui.event(&Event::PointerMove(finger(32.0, 10.0))));
+        assert!(ui.event(&up(32.0, 10.0)));
+        ui.update();
+        assert_eq!(state.x.offset.get(), 28.0);
+        assert_eq!(state.y.offset.get(), 0.0);
+        assert_eq!(hits.get(), 1);
+        // No bounce, no motion and no accidental activation at the boundary.
+        ui.set_outer_scroll(true);
+        state.x.scroll_to(0.0);
+        ui.update();
+        ui.event(&down(30.0, 10.0));
+        ui.event(&Event::PointerMove(finger(55.0, 10.0)));
+        ui.event(&up(55.0, 10.0));
+        assert_eq!(hits.get(), 1);
+        assert_eq!(state.x.offset.get(), 0.0);
+    }
+
+    #[test]
+    fn a_moving_grid_can_be_caught_and_a_vertical_list_does_not_take_a_sideways_swipe() {
+        let state = sheet();
+        let size = Size::new(320.0, 120.0);
+        let mut ui = mount(&state, size);
+        ui.tick(0.0);
+        ui.event(&down(220.0, 72.0));
+        ui.tick(0.04);
+        assert!(ui.event(&Event::PointerMove(finger(148.0, 72.0))));
+        assert_eq!(state.x.offset.get(), 72.0);
+        ui.event(&up(148.0, 72.0));
+        ui.tick(0.06);
+        ui.update();
+        let caught = state.x.offset.get();
+        assert!(caught > 72.0);
+        assert!(ui.event(&down(140.0, 72.0)));
+        ui.tick(0.08);
+        ui.update();
+        assert_eq!(state.x.offset.get(), caught);
+        ui.event(&up(140.0, 72.0));
+        ui.tick(0.10);
+        assert_eq!(state.x.offset.get(), caught);
+        let scroll = Scroll::default();
+        let list = crate::view::list(100_usize, 20.0, scroll.clone(), |_| text("row"));
+        let mut ordinary = Ui::new(list, size, Rc::new(FixedMeasurer));
+        ordinary.update();
+        ordinary.event(&down(200.0, 80.0));
+        ordinary.event(&Event::PointerMove(finger(90.0, 65.0)));
+        ordinary.event(&up(90.0, 65.0));
+        assert_eq!(scroll.offset.get(), 0.0);
     }
 
     #[test]

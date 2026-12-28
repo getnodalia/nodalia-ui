@@ -17,6 +17,7 @@ CAD app Torno's code began as (SolidCraft), over the same egui 0.37.0.
 
 | # | Commit | Crate | Change | Upstream | Why | Author |
 |---|---|---|---|---|---|---|
+| C4 | (this repository) | nodui-kit-core | opt in to starting horizontal touch pans in a grid | original Nodui component | cancel the pending cell tap and keep vertical gestures intact | Nodalia |
 | C3 | (this repository) | nodui-kit-core | virtualize both axes of a table with sparse measurements | original Nodui component | keep the mounted cells bounded on large sheets | Nodalia |
 | C2 | (this repository) | nodui-kit-core | measure rows at their actual width and anchor scrolling | original Nodui component | keep the same text in view while rows wrap | Nodalia |
 | C1 | (this repository) | nodui-kit-core | sparse height index and variable list with keyboard navigation | original Nodui component | keep rows of different heights virtualized | Nodalia |

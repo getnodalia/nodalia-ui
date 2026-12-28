@@ -72,6 +72,12 @@ pub trait Widget: 'static {
         false
     }
 
+    /// Whether a predominantly horizontal touch drag can begin scrolling here.
+    /// Vertical scroll areas leave this false so a sideways swipe stays with the child.
+    fn accepts_horizontal_pan(&self) -> bool {
+        false
+    }
+
     /// Whether the element can have the keyboard.
     fn focusable(&self) -> bool {
         false
@@ -1444,14 +1450,30 @@ impl Ui {
             touch.trail.retain(|(then, _)| now - then <= TOUCH_TRAIL);
             touch.trail.push((now, at));
         }
+        let mut horizontal = false;
         if !touch.scrolls {
             // Something that follows the pointer, like the thumb of a scroll bar, keeps it.
             let kept = self.capture.is_some() && !self.capture_yields;
             let (across, along) = (moved.x.abs(), moved.y.abs());
-            if kept || across > TOUCH_SLOP && across > along {
+            if kept {
                 return false;
             }
-            if along <= TOUCH_SLOP {
+            if across > TOUCH_SLOP && across > along {
+                let mut path = touch.target.into_iter().chain(self.ancestors(touch.target));
+                let Some(owner) = path.find(|id| {
+                    self.node(*id).is_some_and(|node| {
+                        node.enabled
+                            && node
+                                .widget
+                                .as_ref()
+                                .is_some_and(|w| w.accepts_horizontal_pan())
+                    })
+                }) else {
+                    return false;
+                };
+                horizontal = true;
+                touch.target = Some(owner);
+            } else if along <= TOUCH_SLOP {
                 self.touch = Some(touch);
                 return false;
             }
@@ -1475,13 +1497,16 @@ impl Ui {
             if found.is_none() && !self.outer_scroll {
                 found = self.first_to_use(touch.target, &over);
             }
+            // Even at an edge with bounce disabled, a pan is no longer a tap.
+            if (horizontal || found.is_some())
+                && let Some(pressed) = self.capture.take()
+            {
+                self.send(pressed, &Event::PointerCancel);
+            }
             if found.is_none() {
                 return false;
             }
             (touch.target, touch.scrolls) = (found, true);
-            if let Some(pressed) = self.capture.take() {
-                self.send(pressed, &Event::PointerCancel);
-            }
         }
         touch.last = at;
         self.touch = Some(touch);

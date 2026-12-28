@@ -65,5 +65,7 @@ eight cells. Changing a single signal in a cell repaints just that cell.
 The counts are fixed. The app supplies explicit sizes and stores edits
 across eviction. At most 1,000 items per axis and 16,384 cells are mounted.
 If smaller cells would exceed that budget part of the view may be blank.
-The host supplies horizontal wheel deltas. Direct horizontal touch capture,
-frozen headers, selection ranges and a horizontal scroll bar remain open.
+A horizontal touch drag can start on a scrollable table. It cancels a cell
+press even at the edge, including when a parent owns the overscroll.
+A vertical list keeps its previous behavior. Frozen headers, selection
+ranges and a horizontal scroll bar remain open.
