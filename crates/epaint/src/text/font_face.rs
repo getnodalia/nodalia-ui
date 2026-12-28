@@ -517,6 +517,18 @@ impl FontFace {
         &self.name
     }
 
+    /// Sequence bases (e.g. keycap digits) need not themselves be color glyphs.
+    pub(super) fn has_color_tables(&self) -> bool {
+        #[cfg(feature = "color_fonts")]
+        {
+            self.font.borrow_dependent().has_color_glyphs
+        }
+        #[cfg(not(feature = "color_fonts"))]
+        {
+            false
+        }
+    }
+
     /// Scale factor from the font's unscaled units to `scale` (points or pixels).
     #[inline]
     pub(crate) fn px_scale_factor(&self, scale: f32) -> f32 {
