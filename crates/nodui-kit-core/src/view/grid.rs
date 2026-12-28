@@ -67,7 +67,7 @@ impl Grid {
     }
 
     fn input(&self, cx: &mut EventCx, event: &Event) -> bool {
-        let Grid {
+        let Self {
             x,
             y,
             rows,
