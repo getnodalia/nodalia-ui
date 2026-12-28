@@ -21,7 +21,7 @@ No row goes up without its evidence.
 | Lists with only the rows in view | 1 | `a_list_of_millions_holds_only_the_rows_in_view`, `a_list_with_a_gap_has_none_after_its_last_row`, `rows::tests` for explicit heights, `view::measure::tests` for natural heights and scroll anchoring | real panels, changing the row count in variable lists |
 | Scrolling anything, scroll bars | 1 | `a_scroll_bar_shows_and_moves_its_content`, `a_scroll_bar_rests_thin_and_answers_in_all_its_width`, `the_keyboard_brings_what_it_reaches_into_view` | horizontal bars |
 | Inertia and the bounce at an end | 1 | `motion::tests`, `a_trackpad_stretches_the_end_of_a_list_and_a_wheel_does_not`, `momentum_bounces_once_…`, `a_finger_drags_flings_and_catches_a_list_…`, and next to egui's: `a_list_moves_like_a_scroll_area_of_egui` | a real trackpad and a real touch screen |
-| Tables with explicit widths and heights | 1 | `view::grid::tests` covers two-axis jumps, recycling, changing sizes and matching full frames | a real panel, headers, a device test of horizontal touch |
+| Tables with explicit widths and heights | 1 | `view::grid::tests` covers two-axis jumps, fixed headers, clipping, recycling, changing sizes and matching full frames | a real panel, range selection, a device test of horizontal touch |
 | Trees, spreadsheet editing | 0 | | tree navigation, selection and editing across cells |
 | Buttons, check boxes | 1 | `a_button_works_with_the_pointer_and_the_keyboard` | a look taken from nodalia-design |
 | Disabled parts, pointer shapes | 1 | `what_is_disabled_takes_nothing_and_is_faded`, `the_pointer_takes_the_shape_of_what_it_is_over` | |

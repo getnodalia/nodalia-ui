@@ -67,5 +67,18 @@ across eviction. At most 1,000 items per axis and 16,384 cells are mounted.
 If smaller cells would exceed that budget part of the view may be blank.
 A horizontal touch drag can start on a scrollable table. It cancels a cell
 press even at the edge, including when a parent owns the overscroll.
-A vertical list keeps its previous behavior. Frozen headers, selection
-ranges and a horizontal scroll bar remain open.
+A vertical list keeps its previous behavior.
+
+Use `view::grid_with_headers` to reserve a fixed top band, a left band or
+both. Pass the size of the corner, a corner view, a column builder, a row
+builder and the cell builder. A zero width omits row labels and a zero
+height omits column headings. The corner appears when both bands are in
+use. Labels share the body's mounted ranges and fractional positions.
+Each band clips its children to keep the corner clear. Touch and wheel
+motion on a label use the same scroll state as motion on the body.
+
+For a 56 × 24 corner and a 376 × 144 view the body still measures 320 × 120.
+At the same interior position as above, the two bands add eight column
+headings and ten row labels. A one-column step builds one new heading and
+ten cells. A one-row step builds one new label, one row and eight cells.
+Selection ranges and a horizontal scroll bar remain open.

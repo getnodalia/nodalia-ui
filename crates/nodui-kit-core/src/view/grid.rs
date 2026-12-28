@@ -8,6 +8,9 @@ use crate::geometry::{Constraints, Point, Size};
 use alloc::rc::Rc;
 use core::ops::Range;
 
+mod headers;
+pub use headers::grid_with_headers;
+
 /// The sizes and scroll positions of one two-dimensional viewport.
 /// Clones share both axes. The row and column counts are fixed.
 #[derive(Clone)]
@@ -27,6 +30,67 @@ impl Grid {
             x: Scroll::default(),
             y: Scroll::default(),
         }
+    }
+
+    fn size(&self, constraints: Constraints, bands: Size) -> Size {
+        let extent = |max: f32, estimate: f32, count: f32, band: f32| {
+            if max.is_finite() {
+                max
+            } else {
+                (estimate * count + band).min(f32::MAX)
+            }
+        };
+        constraints.constrain(Size::new(
+            extent(
+                constraints.max.width,
+                self.columns.estimate(),
+                12.0,
+                bands.width,
+            ),
+            extent(
+                constraints.max.height,
+                self.rows.estimate(),
+                32.0,
+                bands.height,
+            ),
+        ))
+    }
+
+    fn ranges(&self) -> (Range<usize>, Range<usize>) {
+        let rows = visible(&self.rows, &self.y, MOST_ROWS);
+        let columns = visible(
+            &self.columns,
+            &self.x,
+            MOST_ROWS.min(MAX_CELLS / rows.len().max(1)),
+        );
+        (rows, columns)
+    }
+
+    fn input(&self, cx: &mut EventCx, event: &Event) -> bool {
+        let Grid {
+            x,
+            y,
+            rows,
+            columns,
+        } = self;
+        if let Event::Key { key, modifiers } = event {
+            return match key {
+                Key::Left | Key::Right => x.step_item(columns, *key == Key::Right),
+                Key::Up | Key::Down => y.step_item(rows, *key == Key::Down),
+                Key::Home | Key::End => {
+                    let at = if *key == Key::Home { 0.0 } else { f64::MAX };
+                    let across = x.scroll_to(at);
+                    let down = modifiers.command && y.scroll_to(at);
+                    across || down
+                }
+                Key::PageUp | Key::PageDown if modifiers.shift => x.event(cx, event, 0.0),
+                _ => y.event(cx, event, 0.0),
+            };
+        }
+        // Neither call may short-circuit the other on diagonal motion or reveal.
+        let across = x.axis_event(cx, event, 0.0, true);
+        let down = y.event(cx, event, 0.0);
+        across || down
     }
 
     /// Bring a cell into view after layout. An oversized cell shows its start.
@@ -118,17 +182,7 @@ fn visible(sizes: &RowHeights, scroll: &Scroll, limit: usize) -> Range<usize> {
 impl Widget for Table {
     fn layout(&mut self, cx: &mut LayoutCx<'_>, constraints: Constraints) -> Size {
         let grid = &self.state;
-        let extent = |max: f32, estimate: f32, count: f32| {
-            if max.is_finite() {
-                max
-            } else {
-                (estimate * count).min(f32::MAX)
-            }
-        };
-        let size = constraints.constrain(Size::new(
-            extent(constraints.max.width, grid.columns.estimate(), 12.0),
-            extent(constraints.max.height, grid.rows.estimate(), 32.0),
-        ));
+        let size = grid.size(constraints, Size::ZERO);
         let empty = grid.rows.is_empty() || grid.columns.is_empty();
         grid.x.view.set(f64::from(size.width));
         grid.y.view.set(f64::from(size.height));
@@ -143,12 +197,7 @@ impl Widget for Table {
             cx.set_children(&[], |_| super::empty());
             return size;
         }
-        let rows = visible(&grid.rows, &grid.y, MOST_ROWS);
-        let columns = visible(
-            &grid.columns,
-            &grid.x,
-            MOST_ROWS.min(MAX_CELLS / rows.len().max(1)),
-        );
+        let (rows, columns) = grid.ranges();
         let x = grid.x.shown();
         let y = grid.y.shown();
         self.columns.set(Rc::new(
@@ -184,30 +233,7 @@ impl Widget for Table {
     }
 
     fn event(&mut self, cx: &mut EventCx, event: &Event) -> bool {
-        let Grid {
-            x,
-            y,
-            rows,
-            columns,
-        } = &self.state;
-        if let Event::Key { key, modifiers } = event {
-            return match key {
-                Key::Left | Key::Right => x.step_item(columns, *key == Key::Right),
-                Key::Up | Key::Down => y.step_item(rows, *key == Key::Down),
-                Key::Home | Key::End => {
-                    let at = if *key == Key::Home { 0.0 } else { f64::MAX };
-                    let across = x.scroll_to(at);
-                    let down = modifiers.command && y.scroll_to(at);
-                    across || down
-                }
-                Key::PageUp | Key::PageDown if modifiers.shift => x.event(cx, event, 0.0),
-                _ => y.event(cx, event, 0.0),
-            };
-        }
-        // Neither call may short-circuit the other on diagonal motion or reveal.
-        let across = x.axis_event(cx, event, 0.0, true);
-        let down = y.event(cx, event, 0.0);
-        across || down
+        self.state.input(cx, event)
     }
 
     fn semantics(&self) -> Option<Semantics> {
@@ -256,6 +282,161 @@ mod tests {
     use crate::scene::{Command, FixedMeasurer};
     use crate::tree::{NodeId, Ui};
     use crate::view::text;
+
+    fn headed(state: &Grid, size: Size, bands: Size) -> Ui {
+        let table = grid_with_headers(
+            state.clone(),
+            bands,
+            text("corner"),
+            |j| text(format!("column {j}")),
+            |i| text(format!("row {i}")),
+            |i, j| text(format!("{i}/{j}")),
+        );
+        let mut ui = Ui::new(table, size, Rc::new(FixedMeasurer));
+        ui.update();
+        ui
+    }
+
+    #[test]
+    fn headings_follow_their_own_axis_and_recycle_with_the_cells() {
+        let state = sheet();
+        let size = Size::new(376.0, 144.0);
+        let bands = Size::new(56.0, 24.0);
+        let mut ui = headed(&state, size, bands);
+        assert_eq!(ui.len(), 57 + 5 + 6 + 8);
+        assert_eq!((state.x.view.get(), state.y.view.get()), (320.0, 120.0));
+        let corner = id(&ui, "corner");
+        assert!(state.show_cell(900_000, 12_000));
+        ui.update();
+        assert_eq!(ui.len(), 91 + 5 + 8 + 10);
+        let row = id(&ui, "row 900000");
+        let col = id(&ui, "column 12000");
+        let cell = id(&ui, "900000/12000");
+        assert_eq!(ui.bounds(cell).unwrap().min, Point::new(296.0, 124.0));
+        state.x.scroll_to(state.x.at() + 80.0);
+        ui.update();
+        assert_eq!(ui.work().built, 11);
+        state.y.scroll_to(state.y.at() + 20.0);
+        ui.update();
+        assert_eq!(ui.work().built, 10);
+        assert_eq!(ui.bounds(cell).unwrap().min, Point::new(216.0, 104.0));
+        assert_eq!(ui.bounds(col).unwrap().min, Point::new(216.0, 0.0));
+        assert_eq!(ui.bounds(row).unwrap().min, Point::new(0.0, 104.0));
+        assert_eq!(ui.hit(Point::new(5.0, 4.0)), Some(corner));
+        assert_eq!(frame(&ui), frame(&headed(&state, size, bands)));
+        assert!(ui.update().is_empty());
+        assert_eq!(ui.work().laid_out, 0);
+    }
+
+    #[test]
+    fn a_wheel_on_a_heading_preserves_fractional_alignment_and_clips_the_corner() {
+        let state = Grid::new(
+            RowHeights::with_gap(100, 20.0, 1.25),
+            RowHeights::with_gap(200, 80.0, 1.5),
+        );
+        let mut ui = headed(&state, Size::new(288.0, 115.0), Size::new(48.0, 24.0));
+        state.rows.set(0, 33.25);
+        state.columns.set(0, 95.75);
+        ui.update();
+        for position in [Point::new(78.0, 8.0), Point::new(5.0, 36.0)] {
+            assert!(ui.event(&Event::Wheel {
+                position,
+                delta: Point::new(15.25, 4.75),
+                source: WheelSource::Wheel,
+            }));
+            ui.update();
+        }
+        let at = |label| ui.bounds(id(&ui, label)).unwrap().min;
+        assert_eq!(at("1/1"), Point::new(114.75, 49.0));
+        assert_eq!(at("column 1"), Point::new(114.75, 0.0));
+        assert_eq!(at("row 1"), Point::new(0.0, 49.0));
+        for (x, y, label) in [
+            (45.0, 18.0, "corner"),
+            (55.0, 18.0, "column 0"),
+            (45.0, 26.0, "row 0"),
+            (55.0, 26.0, "0/0"),
+        ] {
+            assert_eq!(ui.hit(Point::new(x, y)), Some(id(&ui, label)));
+        }
+        let clipped = frame(&ui);
+        ui.invalidate_all();
+        ui.update();
+        assert_eq!(clipped, frame(&ui));
+    }
+
+    #[test]
+    fn a_touch_on_the_top_band_pans_the_table_once() {
+        let state = sheet();
+        let mut ui = headed(&state, Size::new(376.0, 144.0), Size::new(56.0, 24.0));
+        ui.tick(0.0);
+        ui.event(&down(240.0, 10.0));
+        ui.tick(0.04);
+        assert!(ui.event(&Event::PointerMove(finger(168.0, 10.0))));
+        ui.update();
+        assert_eq!(state.x.offset.get(), 72.0);
+        assert_eq!(ui.bounds(id(&ui, "column 1")).unwrap().min.x, 64.0);
+        assert_eq!(ui.bounds(id(&ui, "0/1")).unwrap().min.x, 64.0);
+        ui.event(&up(168.0, 10.0));
+        ui.tick(0.06);
+        ui.update();
+        assert!(state.x.offset.get() > 72.0);
+        assert_eq!(
+            ui.bounds(id(&ui, "column 1")).unwrap().min.x,
+            ui.bounds(id(&ui, "0/1")).unwrap().min.x
+        );
+    }
+
+    #[test]
+    fn bands_hide_independently_and_release_cells_when_the_body_collapses() {
+        let state = sheet();
+        let full = Size::new(376.0, 144.0);
+        let both = Size::new(56.0, 24.0);
+        let mut ui = headed(&state, Size::ZERO, both);
+        assert_eq!(ui.len(), 6);
+        for size in [full, Size::new(50.0, 80.0), Size::new(360.0, 12.0), full] {
+            ui.resize(size);
+            ui.update();
+            assert_eq!(frame(&ui), frame(&headed(&state, size, both)));
+            assert_eq!(ui.len(), if size == full { 76 } else { 6 });
+        }
+        let plain = headed(&state, full, Size::new(-1.0, f32::NAN));
+        assert_eq!(frame(&plain), frame(&mount(&state, full)));
+        let top = headed(&state, full, Size::new(0.0, 24.0));
+        assert_eq!(top.hit(Point::new(4.0, 5.0)), Some(id(&top, "column 0")));
+        let left = headed(&state, full, Size::new(56.0, 0.0));
+        assert_eq!(left.hit(Point::new(4.0, 5.0)), Some(id(&left, "row 0")));
+        let empty = Grid::new(RowHeights::new(0, 12.0), RowHeights::new(5, 90.0));
+        assert_eq!(headed(&empty, full, both).len(), 6);
+    }
+
+    #[test]
+    fn header_frames_match_after_resizes_and_sparse_edits() {
+        let state = sheet();
+        let bands = Size::new(52.5, 23.75);
+        let mut ui = headed(&state, Size::new(240.0, 120.0), bands);
+        for n in 0..128 {
+            let row = n * 8191;
+            let col = n * 127;
+            state.rows.set(row, 18.25 + (n % 23) as f32);
+            state.columns.set(col, 66.75 + (n % 47) as f32);
+            state.show_cell(row, col);
+            let size = Size::new(184.0 + (n % 99) as f32, 90.5 + (n % 61) as f32);
+            ui.resize(size);
+            ui.update();
+            assert!(ui.len() < 160);
+            let drawn = frame(&ui);
+            ui.invalidate_all();
+            ui.update();
+            assert_eq!(drawn, frame(&ui), "redraw at step {n}");
+            assert_eq!(
+                drawn,
+                frame(&headed(&state, size, bands)),
+                "remount at step {n}"
+            );
+            assert!(ui.update().is_empty());
+            assert_eq!(ui.work().laid_out, 0);
+        }
+    }
 
     fn sheet() -> Grid {
         Grid::new(
