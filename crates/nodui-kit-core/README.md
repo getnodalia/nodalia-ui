@@ -17,3 +17,18 @@ Nodui's own core, with no dependencies and nothing from egui in it.
 
 The crate's documentation has a small example, and `nodui-kit-egui` has a catalogue in a window. What is
 missing is in `docs/framework/capabilities.md`; how it works and why, in `docs/framework/architecture.md`.
+
+## Lists with variable row heights
+
+Use `view::list` for uniform rows. For a fixed number of rows of different heights, give
+`view::variable_list` a shared `view::RowHeights`. The app supplies measurements through
+`set(index, height)`. A gap separates rows and adds nothing after the last row.
+The index keeps sums for ranges with overrides. Returning a row to the estimate frees
+unneeded branches. Both updating a height and looking up the row at a pixel offset follow
+at most one path through the tree. The list keeps a pixel offset when a row changes.
+
+In `a_million_variable_rows_build_only_the_view_and_the_margin`, the 240 × 120 view uses
+20-pixel rows with two overrides. Jumping to row 900,000 builds at most 14 rows including
+the margin. Resizing a row below the view builds and paints zero rows. Resizing the first
+visible row from 32 to 37.5 pixels repaints one and reuses the rest. The test compares
+the resulting commands and positions with both a full repaint and a freshly built list.

@@ -15,6 +15,7 @@ use crate::geometry::{Constraints, Point, Rect, Size};
 use crate::motion::{self, Fade, Give, Moving};
 use crate::overlay::{Overlay, OverlayKind, Placement};
 use crate::reactive::{Memo, Signal, Tracker};
+pub use crate::rows::RowHeights;
 use crate::scene::{Color, Command, Painter, Stroke, TextStyle};
 use crate::tree::{EventCx, LayoutCx, Widget};
 
@@ -36,7 +37,7 @@ impl View {
         }
     }
 
-    /// Take a share of the free space in a [`row`] or [`column`], in proportion to `share`.
+    /// Take a share of the free space in a [`row`] or [`column()`], in proportion to `share`.
     pub fn flex(mut self, share: f32) -> Self {
         self.flex = if share.is_finite() {
             share.max(0.0)
@@ -675,24 +676,41 @@ impl Scroll {
     }
 }
 
+enum Rows {
+    Fixed {
+        count: Prop<usize>,
+        height: f32,
+        gap: f32,
+    },
+    Measured(RowHeights),
+}
+
 struct List {
-    count: Prop<usize>,
-    row_height: f32,
-    /// Between two rows.
-    gap: f32,
+    rows: Rows,
     row: Box<dyn Fn(usize) -> View>,
     scroll: Scroll,
 }
 
-impl List {
-    /// From the start of a row to the start of the next.
-    fn pitch(&self) -> f64 {
-        f64::from(self.row_height) + f64::from(self.gap)
+impl Rows {
+    fn count(&self) -> usize {
+        match self {
+            Self::Fixed { count, .. } => count.get(),
+            Self::Measured(rows) => rows.len(),
+        }
     }
 
-    /// The height of all the rows, with no gap after the last.
-    fn content(&self) -> f64 {
-        (self.count.get() as f64 * self.pitch() - f64::from(self.gap)).max(0.0)
+    fn pitch(&self) -> f64 {
+        match self {
+            Self::Fixed { height, gap, .. } => f64::from(*height) + f64::from(*gap),
+            Self::Measured(rows) => f64::from(rows.estimate()),
+        }
+    }
+
+    fn content(&self, count: usize) -> f64 {
+        match self {
+            Self::Fixed { gap, .. } => (count as f64 * self.pitch() - f64::from(*gap)).max(0.0),
+            Self::Measured(rows) => rows.total(),
+        }
     }
 }
 
@@ -704,8 +722,8 @@ const MOST_ROWS: usize = 1_000;
 
 impl Widget for List {
     fn layout(&mut self, cx: &mut LayoutCx<'_>, constraints: Constraints) -> Size {
-        let count = self.count.get();
-        let pitch = self.pitch();
+        let count = self.rows.count();
+        let pitch = self.rows.pitch();
         // Without a limit of its own, a list would build every row; it shows a screenful instead.
         let limit = if constraints.max.height.is_finite() {
             constraints.max.height
@@ -718,35 +736,69 @@ impl Widget for List {
             constraints.min.width
         };
         self.scroll.view.set(f64::from(limit));
-        self.scroll.content.set(self.content());
+        self.scroll.content.set(self.rows.content(count));
         // Fewer rows than before may leave the list scrolled past its end.
         let (offset, shown) = (self.scroll.at(), self.scroll.shown());
-        let first = ((offset / pitch) as usize).saturating_sub(OVERSCAN);
-        let last = (((offset + f64::from(limit)) / pitch).ceil() as usize)
+        let end = offset + f64::from(limit);
+        let (start, stop) = match &self.rows {
+            Rows::Fixed { .. } => ((offset / pitch) as usize, (end / pitch).ceil() as usize),
+            Rows::Measured(rows) => {
+                let stop = rows.row_at(end);
+                (
+                    rows.row_at(offset),
+                    stop.saturating_add(usize::from(rows.top(stop) < end)),
+                )
+            }
+        };
+        let first = start.saturating_sub(OVERSCAN);
+        let last = stop
             .saturating_add(OVERSCAN)
             .min(first.saturating_add(MOST_ROWS))
             .min(count);
         let keys: Vec<u64> = (first..last).map(|i| i as u64).collect();
         cx.set_children(&keys, |key| (self.row)(key as usize));
-        let row = Constraints::tight(Size::new(width, self.row_height));
         for (child, key) in keys.iter().enumerate() {
-            cx.layout_child(child, row);
-            // In f64 until the last step: in f32, row a million would be some pixels off.
-            let y = (*key as f64 * pitch - shown) as f32;
-            cx.place_child(child, Point::new(0.0, y));
+            let (top, height) = match &self.rows {
+                Rows::Fixed { height, .. } => (*key as f64 * pitch, *height),
+                Rows::Measured(rows) => rows.geometry(*key as usize),
+            };
+            cx.layout_child(child, Constraints::tight(Size::new(width, height)));
+            // Keep the subtraction in f64 even when the row is millions of pixels down.
+            cx.place_child(child, Point::new(0.0, (top - shown) as f32));
         }
         Size::new(width, limit)
     }
 
     fn event(&mut self, cx: &mut EventCx, event: &Event) -> bool {
         // The count may be another since the last layout.
-        self.scroll.content.set(self.content());
-        self.scroll.event(cx, event, self.pitch())
+        self.scroll
+            .content
+            .set(self.rows.content(self.rows.count()));
+        if let (
+            Rows::Measured(rows),
+            Event::Key {
+                key: Key::Up | Key::Down,
+                ..
+            },
+        ) = (&self.rows, event)
+        {
+            let offset = self.scroll.at();
+            let index = rows.row_at(offset);
+            let target = if matches!(event, Event::Key { key: Key::Down, .. }) {
+                rows.top(index.saturating_add(1))
+            } else if rows.top(index) < offset {
+                rows.top(index)
+            } else {
+                rows.top(index.saturating_sub(1))
+            };
+            return self.scroll.scroll_to(target);
+        }
+        self.scroll.event(cx, event, self.rows.pitch())
     }
 
     fn semantics(&self) -> Option<Semantics> {
         let mut semantics = Semantics::new(Role::List);
-        semantics.position = Some((0, self.count.get()));
+        semantics.position = Some((0, self.rows.count()));
         Some(semantics)
     }
 
@@ -789,13 +841,34 @@ pub fn list_with<M>(
         }
     };
     let widget = List {
-        count: count.into_prop(),
-        row_height: usable(row_height, 1.0),
-        gap: usable(gap, 0.0),
+        rows: Rows::Fixed {
+            count: count.into_prop(),
+            height: usable(row_height, 1.0),
+            gap: usable(gap, 0.0),
+        },
         row: Box::new(row),
         scroll: scroll.into(),
     };
     View::new(widget, Vec::new())
+}
+
+/// A virtual list with explicit, independently adjustable [`RowHeights`].
+///
+/// Only the visible range and a small margin have elements. Keep a clone of
+/// `heights` and call [`RowHeights::set`] as measurements become available.
+pub fn variable_list(
+    heights: RowHeights,
+    scroll: impl Into<Scroll>,
+    row: impl Fn(usize) -> View + 'static,
+) -> View {
+    View::new(
+        List {
+            rows: Rows::Measured(heights),
+            row: Box::new(row),
+            scroll: scroll.into(),
+        },
+        Vec::new(),
+    )
 }
 
 // -------------------------------------------------------------------- scrolling
