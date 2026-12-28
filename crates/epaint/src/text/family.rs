@@ -46,6 +46,7 @@ impl Presentation {
         Self::Default
     }
 
+    #[cfg(feature = "color_fonts")]
     fn wants_color(self, base: char) -> bool {
         use unicode_properties::emoji::{EmojiStatus, UnicodeEmoji as _};
 
@@ -183,7 +184,8 @@ impl Family {
     ) -> FontFaceKey {
         // The base can be an ordinary text character in the primary font. Look for an
         // installed color face before falling back to the usual order for that character.
-        let color = if cfg!(feature = "color_fonts") && presentation.wants_color(c) {
+        #[cfg(feature = "color_fonts")]
+        let color = if presentation.wants_color(c) {
             self.chain.iter().copied().find(|&key| {
                 faces.get_mut(key).is_some_and(|face| {
                     face.has_color_tables() && face.glyph_id_resolution(c).is_some()
@@ -192,6 +194,8 @@ impl Family {
         } else {
             None
         };
+        #[cfg(not(feature = "color_fonts"))]
+        let color: Option<FontFaceKey> = None;
         let font_key = color
             .or_else(|| self.find_face_for_char(c, faces))
             // …and if none of them has the char, ask the providers for a new font:
@@ -279,10 +283,23 @@ impl Family {
     }
 }
 
-#[cfg(all(test, feature = "color_fonts"))]
+#[cfg(test)]
 mod tests {
     use super::Presentation;
 
+    #[cfg(not(feature = "color_fonts"))]
+    #[test]
+    fn monochrome_builds_share_the_base_face_across_presentations() {
+        for cluster in ["1", "1️⃣", "❤︎", "❤️", "❤️‍🔥", "⚡", "⚡︎"] {
+            let base = cluster.chars().next().unwrap();
+            assert_eq!(
+                Presentation::for_cluster(base, cluster),
+                Presentation::Default
+            );
+        }
+    }
+
+    #[cfg(feature = "color_fonts")]
     #[test]
     fn text_and_emoji_with_the_same_base_do_not_share_a_cache_entry() {
         for (text, emoji) in [
