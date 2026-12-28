@@ -79,15 +79,18 @@ impl GridSelection {
         if row >= self.grid.rows.len() || column >= self.grid.columns.len() {
             return false;
         }
-        let active = (row, column);
+        self.set_active((row, column), extend);
+        self.grid.show_cell(row, column);
+        true
+    }
+
+    fn set_active(&self, active: (usize, usize), extend: bool) {
         let anchor = if extend {
             self.current().map_or(active, |range| range.anchor)
         } else {
             active
         };
         self.range.set(Some(CellRange { anchor, active }));
-        self.grid.show_cell(row, column);
-        true
     }
 
     /// A selectable table with the same mounting budget as the plain grid.
@@ -95,6 +98,7 @@ impl GridSelection {
         let input = Input {
             model: self.clone(),
             pressed: None,
+            outside: None,
         };
         super::table(self.grid.clone(), cell, Some(Box::new(input)))
     }
@@ -198,12 +202,92 @@ impl GridSelection {
 pub(super) struct Input {
     model: GridSelection,
     pressed: Option<(usize, usize)>,
+    /// A captured mouse or pen outside the body, in body coordinates.
+    outside: Option<Point>,
+}
+
+/// Scroll faster when the pointer is farther beyond the edge. Bound both
+/// the speed and the time step after a stalled frame. Report the nearest
+/// visible item and whether this axis still needs another frame.
+fn advance(
+    sizes: &super::RowHeights,
+    scroll: &super::Scroll,
+    pointer: f32,
+    elapsed: f64,
+) -> (usize, bool) {
+    let edge = scroll.view.get();
+    let pointer = f64::from(pointer);
+    let distance = pointer - pointer.clamp(0.0, edge);
+    let speed = (distance * 12.0).clamp(-1600.0, 1600.0);
+    if elapsed > 0.0 && speed != 0.0 {
+        scroll.scroll_to(scroll.at() + speed * elapsed.min(0.05));
+    }
+    let at = scroll.at();
+    let moving = (speed < 0.0 && at > 0.0) || (speed > 0.0 && at < scroll.end());
+    // An exact right or bottom edge belongs to the last visible cell.
+    let point = (at + pointer.max(0.0)).min((at + edge).next_down());
+    let mut index = sizes.row_at(point).min(sizes.len() - 1);
+    // For a leading gap prefer the next visible label, not a hidden one.
+    if pointer <= 0.0 && index + 1 < sizes.len() {
+        let (start, length) = sizes.geometry(index);
+        if start + f64::from(length) <= at {
+            index += 1;
+        }
+    }
+    (index, moving)
 }
 
 impl Input {
+    fn stop_scroll(&mut self, cx: &mut EventCx) {
+        if self.outside.take().is_some() {
+            cx.forget_frame();
+        }
+    }
+
+    fn drag(&mut self, cx: &mut EventCx, at: Point, elapsed: f64) {
+        let grid = &self.model.grid;
+        let size = cx.size();
+        if !at.x.is_finite() || !at.y.is_finite() || size.width == 0.0 || size.height == 0.0 {
+            self.stop_scroll(cx);
+            return;
+        }
+        if (0.0..size.width).contains(&at.x) && (0.0..size.height).contains(&at.y) {
+            self.stop_scroll(cx);
+            if let Some(cell) = self.model.hit(at) {
+                self.model.set_active(cell, true);
+            }
+            return;
+        }
+        let (col, across) = advance(&grid.columns, &grid.x, at.x, elapsed);
+        let (row, down) = advance(&grid.rows, &grid.y, at.y, elapsed);
+        let (rows, cols) = grid.ranges();
+        if rows.contains(&row) && cols.contains(&col) {
+            self.model.set_active((row, col), true);
+        }
+        if (across || down) && cx.now().is_some() {
+            self.outside = Some(at);
+            cx.request_frame();
+        } else {
+            self.stop_scroll(cx);
+        }
+    }
+
     pub(super) fn event(&mut self, cx: &mut EventCx, event: &Event) -> bool {
         match event {
-            Event::Key { key, modifiers } => self.model.key(key, *modifiers),
+            Event::Key { key, modifiers } => {
+                if *key == Key::Escape {
+                    self.stop_scroll(cx);
+                    self.pressed = None;
+                }
+                self.model.key(key, *modifiers)
+            }
+            Event::Frame(elapsed) => {
+                let Some(at) = self.outside else {
+                    return false;
+                };
+                self.drag(cx, at, *elapsed);
+                true
+            }
             Event::PointerDown {
                 pointer,
                 button: Button::Primary,
@@ -211,6 +295,7 @@ impl Input {
                 let Some(cell) = self.model.hit(pointer.position) else {
                     return false;
                 };
+                self.stop_scroll(cx);
                 self.pressed = Some(cell);
                 cx.capture_press();
                 if pointer.kind != PointerKind::Touch {
@@ -219,10 +304,8 @@ impl Input {
                 true
             }
             Event::PointerMove(pointer) if self.pressed.is_some() => {
-                if pointer.kind != PointerKind::Touch
-                    && let Some((row, col)) = self.model.hit(pointer.position)
-                {
-                    self.model.select(row, col, true);
+                if pointer.kind != PointerKind::Touch {
+                    self.drag(cx, pointer.position, 0.0);
                 }
                 true
             }
@@ -230,6 +313,7 @@ impl Input {
                 pointer,
                 button: Button::Primary,
             } => {
+                self.stop_scroll(cx);
                 let Some(cell) = self.pressed.take() else {
                     return false;
                 };
@@ -240,7 +324,10 @@ impl Input {
                 }
                 true
             }
-            Event::PointerCancel => self.pressed.take().is_some(),
+            Event::PointerCancel | Event::Focus(false) => {
+                self.stop_scroll(cx);
+                self.pressed.take().is_some()
+            }
             _ => false,
         }
     }

@@ -100,5 +100,15 @@ reactive cell decoration. The application supplies the visual treatment.
   Inner controls still handle their own events first.
 
 Only the selectable variants use these keys. A plain table retains its
-scroll shortcuts. Dragging outside the viewport does not scroll it yet.
+scroll shortcuts.
+
+With a frame clock, holding the mouse or pen outside the table body moves
+the viewport and extends the range. Each axis moves independently. The
+speed increases with the distance outside the view up to 1,600 logical
+pixels per second. A long pause contributes at most 50 ms of motion.
+The anchor stays fixed, even while the original cell is unmounted.
+Returning inside, releasing, losing focus or cancelling stops this motion.
+A touch drag still pans. Without a clock the selection reaches the nearest
+visible edge and the view stays put.
+
 Cell editing, a horizontal scroll bar and application integration remain open.

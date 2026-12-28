@@ -627,6 +627,163 @@ mod tests {
         }
     }
 
+    fn mouse_down(x: f32, y: f32) -> Event {
+        Event::PointerDown {
+            pointer: Pointer::mouse(x, y),
+            button: Button::Primary,
+        }
+    }
+
+    fn drag(x: f32, y: f32) -> Event {
+        Event::PointerMove(Pointer::mouse(x, y))
+    }
+
+    #[test]
+    fn held_drag_scrolls_both_axes_then_releases_all_frame_requests() {
+        let grid = sheet();
+        let selection = GridSelection::new(grid.clone());
+        let mut ui = selectable(&selection);
+        ui.tick(0.0);
+        assert!(ui.event(&mouse_down(90.0, 26.0)));
+        assert!(ui.event(&drag(480.0, 240.0)));
+        assert!(ui.wants_frame());
+        let first = selection.current().unwrap();
+        assert_eq!(first.anchor, (1, 1));
+        assert_eq!(first.active, (5, 3));
+        ui.tick(0.05);
+        ui.update();
+        assert_eq!((grid.x.at(), grid.y.at()), (80.0, 72.0));
+        assert_eq!(selection.current().unwrap().active, (9, 4));
+        ui.tick(0.10);
+        ui.update();
+        assert_eq!(selection.current().unwrap().active, (13, 5));
+        assert_eq!(selection.current().unwrap().anchor, (1, 1));
+        assert!(ui.event(&Event::PointerUp {
+            pointer: Pointer::mouse(480.0, 240.0),
+            button: Button::Primary,
+        }));
+        assert!(!ui.wants_frame());
+        ui.tick(0.5);
+        assert_eq!((grid.x.at(), grid.y.at()), (160.0, 144.0));
+        assert_eq!(frame(&ui), frame(&selectable(&selection)));
+    }
+
+    #[test]
+    fn dragging_back_over_the_headers_returns_to_the_first_cell_and_stops() {
+        let grid = sheet();
+        let selection = GridSelection::new(grid.clone());
+        let view = selection.with_headers(
+            Size::new(56.0, 24.0),
+            text("corner"),
+            |_| text("col"),
+            |_| text("row"),
+            |_, _| text("cell"),
+        );
+        let mut ui = Ui::new(view, Size::new(376.0, 144.0), Rc::new(FixedMeasurer));
+        ui.update();
+        grid.x.scroll_to(48.0);
+        grid.y.scroll_to(20.0);
+        ui.update();
+        ui.tick(0.0);
+        assert!(ui.event(&mouse_down(145.0, 60.0)));
+        assert!(ui.event(&drag(8.0, 4.0)));
+        for step in 1..=4 {
+            ui.tick(f64::from(step) / 20.0);
+            ui.update();
+        }
+        let range = selection.current().unwrap();
+        assert_eq!(range.anchor, (2, 1));
+        assert_eq!(range.active, (0, 0));
+        assert_eq!((grid.x.at(), grid.y.at()), (0.0, 0.0));
+        assert!(!ui.wants_frame());
+    }
+
+    #[test]
+    fn reentry_cancellation_and_hidden_views_stop_edge_scrolling() {
+        let grid = sheet();
+        let selection = GridSelection::new(grid.clone());
+        let mut ui = selectable(&selection);
+        ui.tick(0.0);
+        assert!(ui.event(&mouse_down(40.0, 25.0)));
+        for at in [drag(200.0, 80.0), drag(f32::NAN, 4.0), Event::PointerCancel] {
+            assert!(ui.event(&drag(420.0, 90.0)));
+            assert!(ui.wants_frame());
+            assert!(ui.event(&at));
+            assert!(!ui.wants_frame());
+        }
+        assert!(ui.event(&mouse_down(10.0, 10.0)));
+        assert!(ui.event(&drag(390.0, 180.0)));
+        ui.resize(Size::ZERO);
+        ui.update();
+        ui.tick(0.1);
+        assert_eq!((grid.x.at(), grid.y.at()), (0.0, 0.0));
+        assert!(!ui.wants_frame());
+    }
+
+    #[test]
+    fn a_stalled_tick_cannot_skip_a_sheet_and_a_finished_axis_stays_still() {
+        let grid = Grid::new(RowHeights::new(8, 20.0), RowHeights::new(256, 80.0));
+        let selection = GridSelection::new(grid.clone());
+        let mut ui = selectable(&selection);
+        ui.tick(0.0);
+        assert!(ui.event(&mouse_down(10.0, 10.0)));
+        assert!(ui.event(&drag(5000.0, 5000.0)));
+        ui.tick(60.0);
+        ui.update();
+        assert_eq!((grid.x.at(), grid.y.at()), (80.0, 40.0));
+        assert!(ui.wants_frame());
+        ui.tick(90.0);
+        ui.update();
+        assert_eq!((grid.x.at(), grid.y.at()), (160.0, 40.0));
+        assert_eq!(selection.current().unwrap().active, (7, 5));
+        ui.event(&Event::Key {
+            key: Key::Escape,
+            modifiers: Modifiers::NONE,
+        });
+        assert!(!ui.wants_frame());
+        assert_eq!(selection.current().unwrap().anchor, (7, 5));
+    }
+
+    #[test]
+    fn dragging_with_a_pen_keeps_fractional_cells_and_gaps_aligned() {
+        let grid = Grid::new(
+            RowHeights::with_gap(1_000_000, 20.25, 1.5),
+            RowHeights::with_gap(1_000_000, 60.5, 2.25),
+        );
+        let selection = GridSelection::new(grid.clone());
+        let mut ui = selectable(&selection);
+        let pen = |x, y| Pointer {
+            kind: PointerKind::Pen,
+            ..Pointer::mouse(x, y)
+        };
+        ui.tick(0.0);
+        assert!(ui.event(&Event::PointerDown {
+            pointer: pen(3.0, 5.0),
+            button: Button::Primary
+        }));
+        assert!(ui.event(&Event::PointerMove(pen(425.0, 215.0))));
+        for step in 1..=90 {
+            ui.tick(f64::from(step) / 60.0);
+            ui.update();
+            let range = selection.current().unwrap();
+            assert_eq!(range.anchor, (0, 0));
+            assert_eq!(
+                range.active.0,
+                grid.rows.row_at((grid.y.at() + 120.0).next_down())
+            );
+            assert_eq!(
+                range.active.1,
+                grid.columns.row_at((grid.x.at() + 320.0).next_down())
+            );
+            assert!(ui.len() < 150);
+            if step % 15 == 0 {
+                assert_eq!(frame(&ui), frame(&selectable(&selection)));
+            }
+        }
+        assert!(ui.event(&Event::PointerCancel));
+        assert!(!ui.wants_frame());
+    }
+
     fn sheet() -> Grid {
         Grid::new(
             RowHeights::new(1_048_576, 20.0),
