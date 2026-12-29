@@ -256,6 +256,9 @@ pub struct Ui {
     touched: Vec<NodeId>,
     damage: Region,
     work: Work,
+    // Resizing and changing the font atlas can move targets before the next paint.
+    refit_before_input: bool,
+    input_work: Work,
     built: usize,
     focus: Option<NodeId>,
     capture: Option<NodeId>,
@@ -328,6 +331,8 @@ impl Ui {
             touched: Vec::new(),
             damage: Region::default(),
             work: Work::default(),
+            refit_before_input: false,
+            input_work: Work::default(),
             built: 0,
             focus: None,
             capture: None,
@@ -507,6 +512,7 @@ impl Ui {
     pub fn resize(&mut self, size: Size) {
         if size != self.size {
             self.size = size;
+            self.refit_before_input = true;
             self.damage.clear();
             self.damage.add(Rect::from_size(Point::ZERO, size));
             if let Some(root) = self.root {
@@ -521,6 +527,7 @@ impl Ui {
     pub fn set_overlay_bounds(&mut self, bounds: Rect) {
         if self.overlay_bounds != Some(bounds) {
             self.overlay_bounds = Some(bounds);
+            self.refit_before_input |= !self.overlays.is_empty();
             self.refit_overlays();
         }
     }
@@ -550,6 +557,7 @@ impl Ui {
 
     /// Lay out and paint everything again: the fonts or the scale changed.
     pub fn invalidate_all(&mut self) {
+        self.refit_before_input = true;
         self.fonts += 1;
         let ids: Vec<NodeId> = self.ids().collect();
         for id in ids {
@@ -723,10 +731,24 @@ impl Ui {
         }
     }
 
+    /// Resolve changed sizes and display metrics before looking up an input target.
+    /// [`Self::event`] does this automatically. Hosts that also route actions by
+    /// semantic node can call this before querying the tree. Repeated calls without
+    /// another geometry change do no work. Painting, damage and accounting stay
+    /// with the next [`Self::update`].
+    pub fn prepare_input(&mut self) {
+        if core::mem::take(&mut self.refit_before_input) {
+            core::mem::swap(&mut self.work, &mut self.input_work);
+            self.arrange();
+            core::mem::swap(&mut self.work, &mut self.input_work);
+        }
+    }
+
     /// Bring everything up to date and return what has to be drawn again. Empty means that the window
     /// already shows the right thing.
     pub fn update(&mut self) -> Region {
-        self.work = Work::default();
+        self.refit_before_input = false;
+        self.work = core::mem::take(&mut self.input_work);
         self.arrange();
         // What moved may be under a pointer that did not.
         let moved = self.work.laid_out + self.work.moved > 0;
@@ -1377,6 +1399,7 @@ impl Ui {
     /// the event counts as unused: the host can give it to what comes next, or send Tab again to start
     /// over.
     pub fn event(&mut self, event: &Event) -> bool {
+        self.prepare_input();
         match event {
             Event::PointerDown { pointer, button } => {
                 self.hover(Some(pointer.position));
@@ -1975,5 +1998,86 @@ impl EventCx {
     /// Whether what scrolls may give way past its ends.
     pub fn bounces(&self) -> bool {
         self.bounce && self.frame_time > 0.0
+    }
+}
+
+#[cfg(test)]
+mod display_changes {
+    use super::*;
+    use crate::{
+        event::Pointer,
+        scene::FixedMeasurer,
+        view::{button, row, text},
+    };
+    use core::cell::Cell;
+
+    #[test]
+    fn resize_during_a_press_keeps_capture_and_updates_the_release_bounds() {
+        let picked = Rc::new(Cell::new(""));
+        let option = |name: &'static str| {
+            let selected = Rc::clone(&picked);
+            button(name, move || selected.set(name), |_| text(name)).flex(1.)
+        };
+        let mut ui = Ui::new(
+            row([option("Left"), option("Right")]),
+            Size::new(360., 60.),
+            Rc::new(FixedMeasurer),
+        );
+        ui.update();
+        let pointer = Pointer::mouse(123., 9.);
+        let down = Event::PointerDown {
+            pointer,
+            button: Button::Primary,
+        };
+        let up = Event::PointerUp {
+            pointer,
+            button: Button::Primary,
+        };
+        assert!(ui.event(&down));
+        assert!(ui.capture.is_some());
+        ui.update();
+        ui.resize(Size::new(168., 60.));
+        assert!(ui.event(&up));
+        assert!(ui.capture.is_none());
+        assert_eq!(picked.get(), "");
+        assert!(!ui.update().is_empty());
+        assert!(ui.work().laid_out > 0);
+        assert_eq!(ui.work().built, 0);
+        assert!(ui.event(&down));
+        assert!(ui.event(&up));
+        assert_eq!(picked.get(), "Right");
+        ui.update();
+        assert!(ui.update().is_empty());
+        assert_eq!(ui.work(), Work::default());
+    }
+
+    #[test]
+    fn pending_layout_is_visible_to_semantics_without_losing_damage_or_work() {
+        let mut ui = Ui::new(
+            row([button("Apply", || {}, |_| text("Apply")).flex(1.)]),
+            Size::new(360., 60.),
+            Rc::new(FixedMeasurer),
+        );
+        ui.update();
+        let last = ui.work();
+        let outside = Point::new(270., 9.);
+        let button_bounds = |ui: &Ui| {
+            ui.semantics()
+                .into_iter()
+                .find(|node| node.semantics.role == Role::Button)
+                .unwrap()
+                .bounds
+        };
+        assert!(button_bounds(&ui).contains(outside));
+        ui.resize(Size::new(168., 60.));
+        ui.prepare_input();
+        assert!(!button_bounds(&ui).contains(outside));
+        ui.prepare_input();
+        assert_eq!(ui.work(), last);
+        assert!(!ui.update().is_empty());
+        assert!(ui.work().laid_out > 0);
+        assert_eq!(ui.work().built, 0);
+        assert!(ui.update().is_empty());
+        assert_eq!(ui.work(), Work::default());
     }
 }

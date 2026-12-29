@@ -250,14 +250,6 @@ impl Host {
             self.ui.invalidate_all();
         }
 
-        // Before egui decides who has the keyboard, so that Tab can go on past the last element.
-        let leaving = ui.memory(|m| m.has_focus(id)) && self.keys(ui);
-        let response = ui.interact(rect, id, Sense::click_and_drag());
-        let over = self.cover(&ctx, id);
-        self.pointer(ui, &response, over.as_ref());
-        self.requests(ui, id);
-        self.sync_focus(ui, &response, leaving);
-
         self.ui.resize(Size::new(rect.width(), rect.height()));
         let window = ctx.content_rect().translate(-rect.min.to_vec2());
         self.ui.set_overlay_bounds(Rect::new(
@@ -266,9 +258,22 @@ impl Host {
             window.max.x,
             window.max.y,
         ));
+        let moved = self.origin != rect.min;
+        self.origin = rect.min;
+        if ui.input(|input| !input.events.is_empty()) {
+            self.ui.prepare_input();
+        }
+
+        // Before egui decides who has the keyboard, so that Tab can go on past the last element.
+        let leaving = ui.memory(|m| m.has_focus(id)) && self.keys(ui);
+        let response = ui.interact(rect, id, Sense::click_and_drag());
+        let over = self.cover(&ctx, id);
+        self.pointer(ui, &response, over.as_ref());
+        self.requests(ui, id);
+        self.sync_focus(ui, &response, leaving);
+
         let damage = self.ui.update();
-        if !damage.is_empty() || self.origin != rect.min {
-            self.origin = rect.min;
+        if !damage.is_empty() || moved {
             self.rebuild(&ctx);
         }
         self.measurer.0.replace(None);
@@ -1042,5 +1047,67 @@ mod outline_access {
         assert!(!folded.iter().any(|(id, _)| *id == leaf));
         frame(Some((leaf, accesskit::Action::Click)));
         assert_eq!(model.current(), Some(0));
+    }
+}
+
+#[cfg(test)]
+mod display_changes {
+    use super::*;
+    use core::cell::Cell;
+    use nodui_kit_core::view::{button, row, text};
+
+    #[test]
+    fn a_click_in_the_resize_pass_uses_the_new_split_and_scale() {
+        let picked = Rc::new(Cell::new(""));
+        let option = |name: &'static str| {
+            let selected = Rc::clone(&picked);
+            button(name, move || selected.set(name), |_| text(name)).flex(1.)
+        };
+        let mut host = Host::new(row([option("Left"), option("Right")]));
+        let ctx = egui::Context::default();
+        let mut frame = |width, scale, events| {
+            let mut raw = egui::RawInput {
+                events,
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(500., 180.),
+                )),
+                ..Default::default()
+            };
+            raw.viewports
+                .entry(egui::ViewportId::ROOT)
+                .or_default()
+                .native_pixels_per_point = Some(scale);
+            let mut out = ctx.run_ui(raw, |ui| {
+                host.show(ui, egui::vec2(width, 60.));
+            });
+            out.textures_delta.clear();
+            host.work()
+        };
+        let pos = egui::pos2(123., 9.);
+        let click = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(360., 1., vec![]);
+        frame(360., 1., vec![egui::Event::PointerMoved(pos)]);
+        let work = frame(
+            168.,
+            1.5,
+            vec![egui::Event::PointerMoved(pos), click(true), click(false)],
+        );
+        assert_eq!(picked.get(), "Right");
+        assert!(work.laid_out > 0);
+        assert_eq!(work.built, 0);
+        assert_eq!(frame(168., 1.5, vec![]), Work::default());
+        let again = frame(
+            360.,
+            2.,
+            vec![egui::Event::PointerMoved(pos), click(true), click(false)],
+        );
+        assert_eq!(picked.get(), "Left");
+        assert_eq!(again.built, 0);
     }
 }

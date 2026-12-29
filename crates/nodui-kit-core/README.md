@@ -18,6 +18,20 @@ Nodui's own core, with no dependencies and nothing from egui in it.
 The crate's documentation has a small example, and `nodui-kit-egui` has a catalogue in a window. What is
 missing is in `docs/framework/capabilities.md`; how it works and why, in `docs/framework/architecture.md`.
 
+## Input during display changes
+
+Pass the new logical size to `Ui::resize` and the available popup area to
+`Ui::set_overlay_bounds` before dispatching events. When the scale changes text
+metrics, call `Ui::invalidate_all` with the new measurer settings in place.
+`Ui::event` resolves the pending layout before choosing its target. Hosts that
+query semantic nodes to route actions can call `Ui::prepare_input` first.
+
+The next `Ui::update` paints and returns the accumulated damage. Its `Ui::work`
+includes any layout done to route input. Until that update, the counters still
+describe the last completed frame. The `display_changes` tests exercise a press
+across a resize and a click in the same pass as a scale change with simulated
+input. Testing a live move between physical monitors is still pending.
+
 ## Lists with variable row heights
 
 Use `view::list` for uniform rows. For a fixed number of rows of different heights, give
