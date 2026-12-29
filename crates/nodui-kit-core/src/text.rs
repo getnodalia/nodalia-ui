@@ -4,7 +4,9 @@
 //! every question an editor has, so that the editor itself knows nothing of either.
 
 mod offsets;
+mod selection;
 pub use offsets::TextOffsets;
+pub use selection::{SelectionRows, logical_line, paragraph_range};
 
 use core::any::Any;
 use core::cell::OnceCell;
@@ -357,9 +359,7 @@ impl TextLayout for FixedLayout {
     }
 
     fn paragraph(&self, index: usize) -> Range<usize> {
-        let (start, _) = self.go(Caret::new(index), Motion::ParagraphStart, None);
-        let (end, _) = self.go(Caret::new(index), Motion::ParagraphEnd, None);
-        start.index..(end.index + 1).min(self.text.len())
+        paragraph_range(&self.text, index)
     }
 
     fn rects(&self, range: Range<usize>) -> Vec<Rect> {
@@ -387,5 +387,25 @@ impl TextLayout for FixedLayout {
     fn sides(&self, selection: Selection) -> [Caret; 2] {
         let range = selection.range();
         [Caret::new(range.start), Caret::new(range.end)]
+    }
+}
+
+#[test]
+fn triple_click_uses_logical_lines_including_the_whole_separator() {
+    let source = "ñ\r\n日\ré\n\n";
+    let layout = FixedLayout::new(source, TextStyle::new(8.0), f32::INFINITY);
+    for (index, expected) in [
+        (0, 0..4),
+        (1, 0..4),
+        (2, 0..4),
+        (3, 0..4),
+        (4, 4..8),
+        (6, 4..8),
+        (7, 4..8),
+        (8, 8..11),
+        (11, 11..12),
+        (usize::MAX, 12..12),
+    ] {
+        assert_eq!(layout.paragraph(index), expected, "index {index}");
     }
 }
