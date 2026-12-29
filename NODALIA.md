@@ -12,9 +12,9 @@ that depend on `egui`:
 
 ```toml
 [patch.crates-io]
-egui = { git = "https://github.com/getnodalia/nodalia-ui", rev = "<commit of a release tag>" }
+egui = { git = "https://github.com/getnodalia/nodui", rev = "<commit of a release tag>" }
 # one line per egui-family crate the app uses, all with the same rev
-winit = { git = "https://github.com/getnodalia/nodalia-ui", rev = "<the same commit>" }
+winit = { git = "https://github.com/getnodalia/nodui", rev = "<the same commit>" }
 ```
 
 The `winit` line is required: `egui-winit` uses what Nodalia added to winit. Since 0.2.0 winit is in this
