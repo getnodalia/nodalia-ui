@@ -23,7 +23,9 @@ missing is in `docs/framework/capabilities.md`; how it works and why, in `docs/f
 Pass the new logical size to `Ui::resize` and the available popup area to
 `Ui::set_overlay_bounds` before dispatching events. When the scale changes text
 metrics, call `Ui::invalidate_all` with the new measurer settings in place.
-`Ui::event` resolves the pending layout before choosing its target. Hosts that
+`Ui::event` resolves the initial layout even when input arrives before the
+first paint. After a viewport change, `Ui::tell`, `Ui::activate` and
+`Ui::tree_action` check their targets against the updated layout. Hosts that
 query semantic nodes to route actions can call `Ui::prepare_input` first.
 
 The next `Ui::update` paints and returns the accumulated damage. Its `Ui::work`

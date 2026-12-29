@@ -331,7 +331,7 @@ impl Ui {
             touched: Vec::new(),
             damage: Region::default(),
             work: Work::default(),
-            refit_before_input: false,
+            refit_before_input: true,
             input_work: Work::default(),
             built: 0,
             focus: None,
@@ -731,8 +731,8 @@ impl Ui {
         }
     }
 
-    /// Resolve changed sizes and display metrics before looking up an input target.
-    /// [`Self::event`] does this automatically. Hosts that also route actions by
+    /// Resolve initial geometry and display changes before looking up an input target.
+    /// Event dispatch and directed actions do this automatically. Hosts routing by
     /// semantic node can call this before querying the tree. Repeated calls without
     /// another geometry change do no work. Painting, damage and accounting stay
     /// with the next [`Self::update`].
@@ -1349,7 +1349,9 @@ impl Ui {
     }
 
     /// Whether an element is enabled, and no dialog is in front of it.
-    fn is_reached(&self, id: NodeId) -> bool {
+    fn is_reached(&mut self, id: NodeId) -> bool {
+        // A resize may have unmounted the requested row or changed its enabled state.
+        self.prepare_input();
         let holding = self.holding();
         let within = self.overlay_of(id).map(|(id, _)| id);
         let reached = holding.is_empty() || holding.iter().any(|(id, _)| Some(*id) == within);
@@ -2010,6 +2012,30 @@ mod display_changes {
         view::{button, row, text},
     };
     use core::cell::Cell;
+
+    #[test]
+    fn the_first_click_can_arrive_before_the_first_paint() {
+        let clicked = Rc::new(Cell::new(false));
+        let flag = Rc::clone(&clicked);
+        let view = button("Apply", move || flag.set(true), |_| text("Apply"));
+        let mut ui = Ui::new(view, Size::new(120., 40.), Rc::new(FixedMeasurer));
+        let pointer = Pointer::mouse(22., 9.);
+        assert!(ui.event(&Event::PointerDown {
+            pointer,
+            button: Button::Primary,
+        }));
+        assert!(ui.event(&Event::PointerUp {
+            pointer,
+            button: Button::Primary,
+        }));
+        assert!(clicked.get());
+        assert_eq!(ui.work(), Work::default());
+        assert!(!ui.update().is_empty());
+        assert!(ui.work().laid_out > 0);
+        assert!(ui.work().painted > 0);
+        assert!(ui.update().is_empty());
+        assert_eq!(ui.work(), Work::default());
+    }
 
     #[test]
     fn resize_during_a_press_keeps_capture_and_updates_the_release_bounds() {

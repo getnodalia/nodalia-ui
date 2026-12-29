@@ -748,6 +748,25 @@ mod tests {
     }
 
     #[test]
+    fn assistive_actions_after_a_resize_ignore_unmounted_rows() {
+        let tree = Outline::new(100, [], 20.).unwrap();
+        let mut ui = mount(&tree);
+        ui.resize(Size::new(240., 400.));
+        ui.update();
+        let old = id(&ui, "18");
+        let kept = id(&ui, "1");
+        ui.resize(Size::new(240., 40.));
+        assert!(!ui.tree_action(old, TreeAction::Select));
+        assert_eq!(tree.current(), Some(0));
+        assert_eq!(ui.focus(), None);
+        assert!(ui.tree_action(kept, TreeAction::Select));
+        assert_eq!(tree.current(), Some(1));
+        assert!(!ui.update().is_empty());
+        assert!(!ui.semantics().iter().any(|node| node.id == old));
+        assert_eq!(ui.work().built, 0);
+    }
+
+    #[test]
     fn tree_semantics_follow_the_projection_and_keep_focus_on_the_container() {
         let tree = Outline::new(10, [0..6, 1..4], 20.).unwrap();
         let mut ui = mount(&tree);
