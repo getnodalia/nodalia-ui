@@ -58,3 +58,10 @@ The host and the fixed-width fallback use the same scalar-to-byte index. ASCII n
 index allocation. Other text uses one count per 256 bytes once indexed. Fixed layouts
 cache their width and seek to the first selected line. The host still shapes text and
 handles visual navigation and grapheme boundaries. A scalar is not a displayed glyph.
+
+Triple clicks in both layouts use logical line boundaries, including CR, LF and CRLF.
+A selection endpoint inside a UTF-8 scalar is rounded down for this lookup. The host
+indexes complete blocks of 64 visual rows on demand when locating the first selected
+row. The first visit still reads the preceding rows. A lookup inside an indexed block
+reads at most 64 row counts. Painting the selected spans and bidirectional shaping
+remain in the host.
