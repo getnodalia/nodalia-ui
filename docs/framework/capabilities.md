@@ -22,7 +22,7 @@ No row goes up without its evidence.
 | Scrolling anything, scroll bars | 1 | `a_scroll_bar_shows_and_moves_its_content`, `a_scroll_bar_rests_thin_and_answers_in_all_its_width`, `the_keyboard_brings_what_it_reaches_into_view` | horizontal bars |
 | Inertia and the bounce at an end | 1 | `motion::tests`, `a_trackpad_stretches_the_end_of_a_list_and_a_wheel_does_not`, `momentum_bounces_once_…`, `a_finger_drags_flings_and_catches_a_list_…`, and next to egui's: `a_list_moves_like_a_scroll_area_of_egui` | a real trackpad and a real touch screen |
 | Tables with explicit widths and heights | 1 | `view::grid::tests` covers two-axis jumps, fixed headers, rectangular selection, edge scrolling, recycling, changed membership and matching full frames | a real panel, editing, a device test of horizontal touch |
-| Virtual trees with fixed topology | 1 | `view::outline::tests` covers nested folds, revealing hidden paths, bulk expansion, separate selection and viewport anchors, stable keys, parent navigation, cancelled presses and fresh-frame comparisons | a real panel, editable topology, tree-specific accessibility |
+| Virtual trees with fixed topology | 1 | `view::outline::tests` covers nested folds, revealing hidden paths, bulk expansion, separate selection and viewport anchors, stable keys, parent navigation, cancelled presses and fresh-frame comparisons | a real panel and editable topology |
 | Spreadsheet editing | 0 | | editing across cells |
 | Buttons, check boxes | 1 | `a_button_works_with_the_pointer_and_the_keyboard` | a look taken from nodalia-design |
 | Disabled parts, pointer shapes | 1 | `what_is_disabled_takes_nothing_and_is_faded`, `the_pointer_takes_the_shape_of_what_it_is_over` | |
@@ -32,7 +32,7 @@ No row goes up without its evidence.
 | Canvas | 1 | the catalogue | paths, images, zoom and pan |
 | Timelines, node editors, plots, colour pickers | 0 | | |
 | Keyboard navigation | 1 | `the_keyboard_goes_round_…`, `tab_comes_in_goes_through_and_goes_out_on_both_sides` | arrow keys in groups other than menus, visible focus rules |
-| Screen readers | 1 | `a_screen_reader_finds_and_works_it`; reading, selecting and writing in the field that has the focus | a session with a real reader on each system |
+| Screen readers | 1 | `a_screen_reader_finds_and_works_it` covers the focused field. `outline_access` sends AccessKit focus, expand and collapse requests and checks names, levels, selection, active descendant and stale IDs | a session with a real reader on each system |
 | Mouse and wheel | 1 | host tests; double and triple clicks in text | double clicks elsewhere, drag and drop |
 | Touch, pens | 1 | horizontal grid pans and press cancellation in `view::grid::tests`, a finger presses, scrolls and flings: `a_finger_on_the_screen_flings_a_list_…` | gestures with more fingers, pressure, tilt |
 | Themes, high contrast, scaling | 0 | scaling follows the host | tokens from nodalia-design |

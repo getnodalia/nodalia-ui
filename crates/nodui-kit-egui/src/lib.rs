@@ -51,7 +51,7 @@ use egui::{
     Color32, Context, CursorIcon, EventFilter, FocusDirection, FontFamily, FontId, Galley,
     ImeEvent, LayerId, MouseWheelSource, Order, Sense, Shape, Ui, UiKind, accesskit,
 };
-use nodui_kit_core::access::{Role, SemanticNode};
+use nodui_kit_core::access::{Role, SemanticNode, TreeAction};
 use nodui_kit_core::event::{
     Button, Cursor, Event, Ime, Key, Modifiers, Pointer, PointerKind, WheelSource,
 };
@@ -692,6 +692,11 @@ impl Host {
             let node_id = accessible_id(id, item.id);
             let parent = item.parent.map_or(id, |p| accessible_id(id, p));
             ctx.register_accesskit_parent(node_id, parent);
+            if matches!(item.semantics.role, Role::TreeItem { selected: true, .. }) {
+                ctx.accesskit_node_builder(parent, |node| {
+                    node.set_active_descendant(node_id.accesskit_id());
+                });
+            }
             let bounds = to_rect(item.bounds).translate(self.origin.to_vec2());
             ctx.accesskit_node_builder(node_id, |node| {
                 let role = match item.semantics.role {
@@ -701,6 +706,30 @@ impl Host {
                     Role::CheckBox => accesskit::Role::CheckBox,
                     Role::List => accesskit::Role::List,
                     Role::ListItem => accesskit::Role::ListItem,
+                    Role::Tree => accesskit::Role::Tree,
+                    Role::TreeItem {
+                        level,
+                        expanded,
+                        selected,
+                    } => {
+                        node.set_level(level);
+                        node.set_selected(selected);
+                        if let Some(open) = expanded {
+                            node.set_expanded(open);
+                            if item.enabled {
+                                node.add_action(if open {
+                                    accesskit::Action::Collapse
+                                } else {
+                                    accesskit::Action::Expand
+                                });
+                            }
+                        }
+                        if item.enabled {
+                            node.add_action(accesskit::Action::Focus);
+                            node.add_action(accesskit::Action::Click);
+                        }
+                        accesskit::Role::TreeItem
+                    }
                     Role::Canvas => accesskit::Role::Canvas,
                     Role::Menu => accesskit::Role::Menu,
                     Role::MenuItem => accesskit::Role::MenuItem,
@@ -733,8 +762,12 @@ impl Host {
                 if let Some(checked) = item.semantics.checked {
                     node.set_toggled(checked.into());
                 }
-                if let Some((_, count)) = item.semantics.position {
-                    node.set_size_of_set(count);
+                if let Some((index, count)) = item.semantics.position {
+                    if matches!(item.semantics.role, Role::TreeItem { .. }) {
+                        node.set_position_in_set(index);
+                    } else {
+                        node.set_size_of_set(count);
+                    }
                 }
                 let writes = matches!(item.semantics.role, Role::TextField | Role::TextArea);
                 if writes && item.semantics.read_only {
@@ -781,6 +814,17 @@ impl Host {
                 _ => None,
             };
             match (request.action, value) {
+                (action, _) if matches!(node.semantics.role, Role::TreeItem { .. }) => {
+                    let intent = match action {
+                        accesskit::Action::Click | accesskit::Action::Focus => TreeAction::Select,
+                        accesskit::Action::Expand => TreeAction::Expand,
+                        accesskit::Action::Collapse => TreeAction::Collapse,
+                        _ => continue,
+                    };
+                    if !self.ui.tree_action(node.id, intent) {
+                        continue;
+                    }
+                }
                 (accesskit::Action::Focus, _) => self.ui.set_focus(Some(node.id)),
                 (accesskit::Action::Click, _) => self.ui.activate(node.id),
                 (accesskit::Action::SetValue, Some(text)) => {
@@ -917,4 +961,86 @@ fn to_key(key: egui::Key, modifiers: egui::Modifiers) -> Option<Key> {
         }
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod outline_access {
+    use super::*;
+    use nodui_kit_core::view::{Outline, text};
+
+    #[test]
+    fn tree_items_announce_their_level_and_accept_screen_reader_requests() {
+        let model = Outline::new(8, [0..6, 1..4], 20.).unwrap();
+        let mut host = Host::new(model.named_view(
+            "Files",
+            |row| format!("row {}", row.index),
+            |_| text("icon"),
+        ));
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut frame = |request: Option<(accesskit::NodeId, accesskit::Action)>| {
+            let events = request
+                .into_iter()
+                .map(|(target_node, action)| {
+                    egui::Event::AccessKitActionRequest(accesskit::ActionRequest {
+                        action,
+                        target_tree: accesskit::TreeId::ROOT,
+                        target_node,
+                        data: None,
+                    })
+                })
+                .collect();
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                host.show(ui, egui::vec2(260., 160.));
+            });
+            out.textures_delta.clear();
+            out.platform_output.accesskit_update.unwrap().nodes
+        };
+        let row = |nodes: &[(accesskit::NodeId, accesskit::Node)], name: &str| {
+            nodes
+                .iter()
+                .find(|(_, n)| n.role() == accesskit::Role::TreeItem && n.label() == Some(name))
+                .cloned()
+                .unwrap()
+        };
+        let initial = frame(None);
+        let (root, closed) = row(&initial, "row 0");
+        assert_eq!(closed.level(), Some(0));
+        assert_eq!(closed.position_in_set(), Some(0));
+        assert_eq!(closed.is_expanded(), Some(false));
+        assert_eq!(closed.is_selected(), Some(true));
+        assert!(closed.supports_action(accesskit::Action::Expand));
+        assert!(!closed.supports_action(accesskit::Action::Collapse));
+        let next = frame(Some((root, accesskit::Action::Expand)));
+        let (same, open) = row(&next, "row 0");
+        assert_eq!(root, same);
+        assert!(open.supports_action(accesskit::Action::Collapse));
+        assert_eq!(open.is_expanded(), Some(true));
+        let (child, branch) = row(&next, "row 1");
+        assert_eq!(branch.level(), Some(1));
+        let nested = frame(Some((child, accesskit::Action::Expand)));
+        let (leaf, entry) = row(&nested, "row 2");
+        assert_eq!(entry.level(), Some(2));
+        assert_eq!(entry.is_expanded(), None);
+        assert_eq!(entry.position_in_set(), Some(2));
+        assert!(!entry.supports_action(accesskit::Action::Expand));
+        let selected = frame(Some((leaf, accesskit::Action::Focus)));
+        assert_eq!(model.current(), Some(2));
+        let tree = selected
+            .iter()
+            .find(|(_, n)| n.role() == accesskit::Role::Tree)
+            .unwrap();
+        assert_eq!(tree.1.label(), Some("Files"));
+        assert_eq!(tree.1.active_descendant(), Some(leaf));
+        assert_eq!(tree.1.size_of_set(), Some(8));
+        let folded = frame(Some((root, accesskit::Action::Collapse)));
+        assert_eq!(model.current(), Some(0));
+        assert!(!folded.iter().any(|(id, _)| *id == leaf));
+        frame(Some((leaf, accesskit::Action::Click)));
+        assert_eq!(model.current(), Some(0));
+    }
 }

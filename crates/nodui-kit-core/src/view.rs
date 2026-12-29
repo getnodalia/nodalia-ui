@@ -9,7 +9,7 @@
 use alloc::rc::Rc;
 use core::cell::{Cell, RefCell};
 
-use crate::access::{Role, Semantics};
+use crate::access::{Role, Semantics, TreeAction};
 use crate::event::{Button, Cursor, Event, Key, WheelSource};
 use crate::geometry::{Constraints, Point, Rect, Size};
 use crate::motion::{self, Fade, Give, Moving};
@@ -845,9 +845,26 @@ impl Widget for List {
     }
 
     fn semantics(&self) -> Option<Semantics> {
+        if let Rows::Outline(input) = &self.rows {
+            return Some(input.semantics());
+        }
         let mut semantics = Semantics::new(Role::List);
         semantics.position = Some((0, self.rows.count()));
         Some(semantics)
+    }
+
+    fn tree_item(&self, key: u64) -> Option<Semantics> {
+        let Rows::Outline(input) = &self.rows else {
+            return None;
+        };
+        input.item(usize::try_from(key).ok()?)
+    }
+
+    fn tree_action(&self, key: u64, action: TreeAction) -> bool {
+        let Rows::Outline(input) = &self.rows else {
+            return false;
+        };
+        usize::try_from(key).is_ok_and(|index| input.act(index, action))
     }
 
     fn clips(&self) -> bool {

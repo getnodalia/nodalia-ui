@@ -14,7 +14,7 @@ use core::cell::RefCell;
 use core::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
 
-use crate::access::{SemanticNode, Semantics};
+use crate::access::{Role, SemanticNode, Semantics, TreeAction};
 use crate::event::{Button, Cursor, Event, Key, PointerKind, WheelSource};
 use crate::geometry::{Constraints, Point, Rect, Size};
 use crate::overlay::{Overlay, OverlayKind};
@@ -65,6 +65,16 @@ pub trait Widget: 'static {
 
     fn semantics(&self) -> Option<Semantics> {
         None
+    }
+
+    /// Describe a virtual outline child by its stable key, when applicable.
+    fn tree_item(&self, _key: u64) -> Option<Semantics> {
+        None
+    }
+
+    /// Handle an action on a current child without synthesizing input.
+    fn tree_action(&self, _key: u64, _action: TreeAction) -> bool {
+        false
     }
 
     /// Whether children are cut off at the edges of the element.
@@ -1117,7 +1127,24 @@ impl Ui {
         self.visit(|id, node, _| {
             let above = node.parent.and_then(|p| inside.get(&p).copied());
             let widget = node.widget.as_ref();
-            if let Some(semantics) = widget.and_then(|w| untracked(|| w.semantics())) {
+            let mut info = widget.and_then(|w| untracked(|| w.semantics()));
+            // The row already has an identity. Keep its label and all descendant
+            // controls without mounting an extra view or adding a tab stop.
+            if matches!(
+                info.as_ref().map(|s| s.role),
+                None | Some(Role::Label | Role::Group)
+            ) && let Some(parent) = node.parent.and_then(|p| self.node(p))
+                && let Some(owner) = parent.widget.as_ref()
+                && let Some(item) = untracked(|| owner.tree_item(node.key))
+            {
+                let row = info.get_or_insert_with(|| Semantics::new(item.role));
+                row.role = item.role;
+                row.position = item.position;
+                if item.label.is_some() {
+                    row.label = item.label;
+                }
+            }
+            if let Some(semantics) = info {
                 nodes.push(SemanticNode {
                     id,
                     parent: above,
@@ -1305,6 +1332,28 @@ impl Ui {
         let within = self.overlay_of(id).map(|(id, _)| id);
         let reached = holding.is_empty() || holding.iter().any(|(id, _)| Some(*id) == within);
         reached && self.is_enabled(id)
+    }
+
+    /// Direct an assistive request to a mounted outline row. Stale ids,
+    /// disabled trees and controls behind a modal cannot take focus.
+    pub fn tree_action(&mut self, id: NodeId, action: TreeAction) -> bool {
+        if !self.is_reached(id) {
+            return false;
+        }
+        let Some(node) = self.node(id) else {
+            return false;
+        };
+        let Some(parent) = node.parent else {
+            return false;
+        };
+        let Some(owner) = self.node(parent).and_then(|n| n.widget.as_ref()) else {
+            return false;
+        };
+        if !untracked(|| owner.tree_action(node.key, action)) {
+            return false;
+        }
+        self.set_focus(Some(parent));
+        true
     }
 
     /// Press an element as an assistive technology does, without a pointer.

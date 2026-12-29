@@ -19,7 +19,8 @@ move, not the length of the list.
 | 4, sixth part ✓ | Extend a range outside the viewport with a held mouse or pen | `view::grid::tests` covers two axes, frame cadence, cancellation and header alignment |
 | 4, seventh part ✓ | Fold a virtual tree of fixed-height rows | `view::outline::tests` covers nested expansion, stable identities, recentering and navigation |
 | 4, eighth part ✓ | Reveal a source item and fold or expand branches together | `view::outline::tests` covers independent anchors and a 20,000-level path in 100 million source rows |
-| 4, next | Application trials, tree accessibility and mutable topology | Celdas's grid and Torno's tree as test loads |
+| 4, ninth part ✓ | Tree semantics and actions in the AccessKit host | `view::outline::tests` covers lazy names, embedded controls and disabled rows. `outline_access` drives a nested tree through the host |
+| 4, next | Application trials, real screen readers and mutable topology | Celdas's grid and Torno's tree as test loads |
 | 5 | Our own renderer over `wgpu`: kept geometry, damage, loss of the GPU | equal pictures to the current one, and less CPU and GPU time in the comparison |
 | 6 | Inspector, tree viewer and profiler inside any app; catalogue on the web | usable from Código |
 | 7 | Touch, pens and gestures; animation | what `nodalia-ui` 0.3.0 does with pens |

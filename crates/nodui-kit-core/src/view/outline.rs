@@ -2,6 +2,7 @@
 //! boundaries need storage. Subtrees are half-open ranges in preorder.
 
 use super::{Button, Event, EventCx, Key, List, Point, Rc, Rows, Scroll, Signal, View};
+use crate::access::{Role, Semantics, TreeAction};
 use core::ops::Range;
 
 /// A stable index in the source, independent of which branches are open.
@@ -355,11 +356,35 @@ impl Outline {
     /// The builder receives stable metadata once per mount. Read
     /// `current` and `is_open` in reactive properties for changing styles.
     pub fn view(&self, row: impl Fn(OutlineRow) -> View + 'static) -> View {
+        self.build(None, row)
+    }
+
+    /// Name the tree and its items independently of indentation, badges and
+    /// disclosure marks. The name callback runs only for mounted semantic rows.
+    /// Use a label or a layout at the row root. Buttons and fields keep their
+    /// own roles when they are the root of a row.
+    pub fn named_view(
+        &self,
+        label: impl Into<String>,
+        name: impl Fn(OutlineRow) -> String + 'static,
+        row: impl Fn(OutlineRow) -> View + 'static,
+    ) -> View {
+        self.build(
+            Some(Names {
+                label: label.into(),
+                item: Box::new(name),
+            }),
+            row,
+        )
+    }
+
+    fn build(&self, names: Option<Names>, row: impl Fn(OutlineRow) -> View + 'static) -> View {
         let model = self.clone();
         View::new(
             List {
                 rows: Rows::Outline(Box::new(Input {
                     model: self.clone(),
+                    names,
                     pressed: None,
                 })),
                 scroll: self.scroll.clone(),
@@ -374,12 +399,55 @@ impl Outline {
     }
 }
 
+struct Names {
+    label: String,
+    item: Box<dyn Fn(OutlineRow) -> String>,
+}
+
 pub(super) struct Input {
     pub(super) model: Outline,
+    names: Option<Names>,
     pressed: Option<usize>,
 }
 
 impl Input {
+    pub(super) fn semantics(&self) -> Semantics {
+        let mut info = Semantics::new(Role::Tree);
+        info.label = self.names.as_ref().map(|names| names.label.clone());
+        info.position = Some((0, self.model.visible_count()));
+        info
+    }
+
+    pub(super) fn item(&self, index: usize) -> Option<Semantics> {
+        let data = self.model.index.get();
+        let position = data.position(index)?;
+        let row = data.row(position)?;
+        let mut item = Semantics::new(Role::TreeItem {
+            level: row.depth,
+            expanded: row.branch.then(|| self.model.is_open(index)),
+            selected: self.model.current() == Some(index),
+        });
+        item.label = self.names.as_ref().map(|names| (names.item)(row));
+        item.position = Some((position, data.visible));
+        Some(item)
+    }
+
+    pub(super) fn act(&self, index: usize, action: TreeAction) -> bool {
+        let open = match action {
+            TreeAction::Select => return self.model.select(index),
+            TreeAction::Expand => true,
+            TreeAction::Collapse => false,
+        };
+        let data = self.model.index.get();
+        if data.position(index).is_none() || data.branch(index).is_none() {
+            return false;
+        }
+        if self.model.is_open(index) != open {
+            self.model.toggle(index);
+        }
+        self.model.select(index)
+    }
+
     pub(super) fn height(&self) -> f32 {
         self.model.height
     }
@@ -562,6 +630,7 @@ mod tests {
             assert_eq!(model.visible_count(), expected.len());
             let input = Input {
                 model,
+                names: None,
                 pressed: None,
             };
             for start in 0..=expected.len() {
@@ -676,6 +745,160 @@ mod tests {
         let empty = Outline::new(0, [], 20.0).unwrap();
         assert!(!empty.set_all(true));
         assert!(!empty.reveal(0));
+    }
+
+    #[test]
+    fn tree_semantics_follow_the_projection_and_keep_focus_on_the_container() {
+        let tree = Outline::new(10, [0..6, 1..4], 20.).unwrap();
+        let mut ui = mount(&tree);
+        let root = id(&ui, "*0");
+        let info = ui.semantics();
+        let owner = info
+            .iter()
+            .find(|n| n.semantics.role == Role::Tree)
+            .unwrap();
+        assert_eq!(owner.semantics.position, Some((0, 5)));
+        let selected = info.iter().find(|n| n.id == root).unwrap();
+        assert_eq!(selected.parent, Some(owner.id));
+        assert_eq!(
+            selected.semantics.role,
+            Role::TreeItem {
+                level: 0,
+                expanded: Some(false),
+                selected: true
+            }
+        );
+        assert!(ui.tree_action(root, TreeAction::Expand));
+        ui.update();
+        assert_eq!(ui.focus(), Some(owner.id));
+        assert_eq!(id(&ui, "*0+"), root);
+        assert!(ui.tree_action(root, TreeAction::Expand));
+        assert!(ui.update().is_empty());
+        assert_eq!(ui.work(), crate::tree::Work::default());
+        let child = id(&ui, "1");
+        assert!(ui.tree_action(child, TreeAction::Expand));
+        ui.update();
+        let leaf = id(&ui, "2");
+        assert!(!ui.tree_action(leaf, TreeAction::Expand));
+        assert_eq!(tree.current(), Some(1));
+        assert!(ui.tree_action(leaf, TreeAction::Select));
+        ui.update();
+        let item = ui.semantics().into_iter().find(|n| n.id == leaf).unwrap();
+        assert_eq!(
+            item.semantics.role,
+            Role::TreeItem {
+                level: 2,
+                expanded: None,
+                selected: true
+            }
+        );
+        assert_eq!(item.semantics.position, Some((2, 10)));
+        assert_eq!(ui.focus(), Some(owner.id));
+        assert!(ui.tree_action(root, TreeAction::Collapse));
+        assert!(!ui.tree_action(leaf, TreeAction::Select));
+        ui.update();
+        assert!(!ui.tree_action(leaf, TreeAction::Select));
+        assert_eq!(tree.current(), Some(0));
+        assert_eq!(frame(&ui), frame(&mount(&tree)));
+    }
+
+    #[test]
+    fn assistive_actions_reject_disabled_or_recycled_nodes() {
+        let tree = Outline::new(100_000_000, [0..10, 1..4], 20.).unwrap();
+        let view = crate::view::enabled(false, tree.view(|r| text(format!("file {}", r.index))));
+        let mut off = Ui::new(view, Size::new(240., 120.), Rc::new(FixedMeasurer));
+        off.update();
+        let node = id(&off, "file 0");
+        assert!(!off.tree_action(node, TreeAction::Expand));
+        assert!(!tree.is_open(0));
+        assert_eq!(off.focus(), None);
+        let mut ui = mount(&tree);
+        let old = id(&ui, "*0");
+        tree.reveal(99_999_999);
+        ui.update();
+        let count = ui.len();
+        let nodes = ui.semantics();
+        assert!(nodes.len() <= 16);
+        let last = nodes
+            .iter()
+            .find(|n| n.semantics.label.as_deref() == Some("*99999999"))
+            .unwrap();
+        assert_eq!(last.semantics.position, Some((99_999_990, 99_999_991)));
+        assert!(!ui.tree_action(old, TreeAction::Expand));
+        assert_eq!(tree.current(), Some(99_999_999));
+        assert_eq!(ui.len(), count);
+        assert!(ui.update().is_empty());
+        assert_eq!(ui.work(), crate::tree::Work::default());
+    }
+
+    #[test]
+    fn names_are_read_on_demand_only_for_mounted_items() {
+        let tree = Outline::new(1_000_000, [], 20.).unwrap();
+        let reads = Rc::new(core::cell::Cell::new(0));
+        let count = std::rc::Rc::clone(&reads);
+        let view = tree.named_view(
+            "Documents",
+            move |row| {
+                count.set(count.get() + 1);
+                format!("Document {}", row.index)
+            },
+            |_| text("→"),
+        );
+        let mut ui = Ui::new(view, Size::new(240., 120.), Rc::new(FixedMeasurer));
+        ui.update();
+        assert_eq!(reads.get(), 0);
+        let nodes = ui.semantics();
+        assert_eq!(nodes.len(), ui.len());
+        assert_eq!(reads.get(), nodes.len() - 1);
+        assert!(nodes.len() <= 16);
+        assert!(
+            nodes
+                .iter()
+                .any(|n| n.semantics.label.as_deref() == Some("Documents"))
+        );
+        assert!(
+            nodes
+                .iter()
+                .any(|n| n.semantics.label.as_deref() == Some("Document 0"))
+        );
+        assert!(
+            !nodes
+                .iter()
+                .any(|n| n.semantics.label.as_deref() == Some("→"))
+        );
+    }
+
+    #[test]
+    fn a_row_with_controls_preserves_their_semantics() {
+        let tree = Outline::new(2, [], 20.).unwrap();
+        let view = tree.view(|r| {
+            if r.index == 0 {
+                crate::view::row([
+                    text("Entry"),
+                    crate::view::button("Save", || {}, |_| text("Save")),
+                ])
+            } else {
+                crate::view::button("Open", || {}, |_| text("Open"))
+            }
+        });
+        let mut ui = Ui::new(view, Size::new(240., 120.), Rc::new(FixedMeasurer));
+        ui.update();
+        let nodes = ui.semantics();
+        for name in ["Save", "Open"] {
+            assert!(
+                nodes.iter().any(|n| n.semantics.role == Role::Button
+                    && n.semantics.label.as_deref() == Some(name))
+            );
+        }
+        let row = nodes
+            .iter()
+            .find(|n| matches!(n.semantics.role, Role::TreeItem { .. }))
+            .unwrap();
+        assert!(
+            nodes
+                .iter()
+                .any(|n| n.parent == Some(row.id) && n.semantics.label.as_deref() == Some("Entry"))
+        );
     }
 
     #[test]

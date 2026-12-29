@@ -148,6 +148,20 @@ storage in the index. The list shares its four-row margin on each side and
 rows and two branches in 100 million source rows mounts at most 16 elements
 including the list and keeps the top row at the same fractional offset.
 
-The app supplies the appearance and row labels. The host sees a list.
-Dedicated accessibility roles for trees, changing the tree structure in
-place, variable heights and integration in an application remain open.
+The app supplies the appearance. The host exposes a tree with one keyboard
+focus target. Each mounted row reports its zero-based level, selection and
+position in the visible projection. Only branches report expansion. The host
+uses flattened positions across the whole tree.
+The selected item becomes the active descendant while mounted.
+
+`view` keeps a text row's label. Use
+`outline.named_view("Files", |row| file_name(row.index), draw_row)` for a
+tree name and item names independent of icons or visual badges. The name
+callback runs during semantic queries, only for mounted tree items. A row
+root that is itself a button or field keeps its control role. Wrap such a
+control in a row to expose both the tree item and the control.
+
+The egui host sends select, expand and collapse requests to the tree by
+stable node identity. Disabled, hidden and expired targets are ignored.
+The AccessKit tests use synthetic requests. Real reader sessions, changes
+to the hierarchy in place, variable heights and app integration remain open.
