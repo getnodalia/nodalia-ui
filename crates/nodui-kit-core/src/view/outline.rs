@@ -105,6 +105,15 @@ impl Index {
         })
     }
 
+    // For a valid source index, return its visible row and position. In
+    // preorder each hidden interval immediately follows its closed parent.
+    fn covering(&self, index: usize) -> Option<(usize, usize)> {
+        let end = self.runs.partition_point(|run| run.span.start <= index);
+        let run = self.runs.get(end.checked_sub(1)?)?;
+        let visible = index.min(run.span.end - 1);
+        Some((visible, run.position + (visible - run.span.start)))
+    }
+
     fn position(&self, index: usize) -> Option<usize> {
         let run = self
             .runs
@@ -226,42 +235,121 @@ impl Outline {
         true
     }
 
+    /// Select a source row even if it is hidden. Open only its ancestors.
+    /// A valid target is brought into view, including when already selected.
+    ///
+    /// ```
+    /// use nodui_kit_core::view::Outline;
+    /// let files = Outline::new(12, [0..10, 1..5, 5..10], 20.0).unwrap();
+    /// assert!(files.reveal(8));
+    /// assert_eq!(files.current(), Some(8));
+    /// assert!(files.is_open(0) && files.is_open(5));
+    /// assert!(!files.is_open(1));
+    /// ```
+    pub fn reveal(&self, index: usize) -> bool {
+        if index >= self.count {
+            return false;
+        }
+        let old = self.index.get();
+        if old.position(index).is_none() {
+            let mut branches = old.branches.clone();
+            for branch in branches.iter_mut().take_while(|b| b.span.start < index) {
+                if index < branch.span.end {
+                    branch.open = true;
+                }
+            }
+            self.replace(&old, branches);
+        }
+        self.select(index)
+    }
+
+    /// Set a visible branch and every nested branch to the same state.
+    /// Returns whether any state changed, including remembered choices.
+    pub fn set_subtree(&self, index: usize, open: bool) -> bool {
+        let old = self.index.get();
+        if old.position(index).is_none() {
+            return false;
+        }
+        let Some(first) = old.branch(index) else {
+            return false;
+        };
+        let Some(branch) = old.branches.get(first) else {
+            return false;
+        };
+        let end = old
+            .branches
+            .partition_point(|b| b.span.start < branch.span.end);
+        self.set_range(&old, first..end, open)
+    }
+
+    /// Expand or collapse the entire forest. Returns whether any state changed.
+    pub fn set_all(&self, open: bool) -> bool {
+        let old = self.index.get();
+        self.set_range(&old, 0..old.branches.len(), open)
+    }
+
+    fn set_range(&self, old: &Index, range: Range<usize>, open: bool) -> bool {
+        if old
+            .branches
+            .get(range.clone())
+            .is_none_or(|part| part.iter().all(|b| b.open == open))
+        {
+            return false;
+        }
+        let mut branches = old.branches.clone();
+        let Some(part) = branches.get_mut(range) else {
+            return false;
+        };
+        for branch in part {
+            branch.open = open;
+        }
+        self.replace(old, branches);
+        true
+    }
+
     /// Open or close a visible branch. Keep nested expansion choices. A
     /// hidden selection moves to the folded branch. Keep the top row in place
     /// unless it too was folded away or the new end is above the viewport.
     pub fn toggle(&self, index: usize) -> bool {
         let old = self.index.get();
+        if old.position(index).is_none() {
+            return false;
+        }
         let Some(i) = old.branch(index) else {
             return false;
         };
-        let Some(position) = old.position(index) else {
-            return false;
-        };
-        let height = f64::from(self.height);
-        let offset = self.scroll.at();
-        let first = (offset / height) as usize;
-        let anchor = old.row(first);
         let mut branches = old.branches.clone();
         let Some(branch) = branches.get_mut(i) else {
             return false;
         };
         branch.open = !branch.open;
+        self.replace(&old, branches);
+        true
+    }
+
+    // Rebuild once and resolve the selection and top edge independently.
+    // They can end up under two different closed branches.
+    fn replace(&self, old: &Index, branches: Vec<Branch>) {
+        let height = f64::from(self.height);
+        let offset = self.scroll.at();
+        let first = (offset / height) as usize;
         let next = Index::build(self.count, branches);
-        if self
-            .current()
-            .is_some_and(|current| next.position(current).is_none())
-        {
-            self.selected.set(Some(index));
+        if let Some(selected) = self.current() {
+            self.selected
+                .set(next.covering(selected).map(|(index, _)| index));
         }
-        let top = anchor
-            .and_then(|row| next.position(row.index))
-            .map_or(position as f64 * height, |pos| {
-                pos as f64 * height + (offset - first as f64 * height)
-            });
+        let top = old.row(first).and_then(|row| {
+            let (index, position) = next.covering(row.index)?;
+            let within = if index == row.index {
+                offset - first as f64 * height
+            } else {
+                0.0
+            };
+            Some(position as f64 * height + within)
+        });
         self.index.set(Rc::new(next));
         self.sync_height();
-        self.scroll.scroll_to(top);
-        true
+        self.scroll.scroll_to(top.unwrap_or(offset));
     }
 
     /// The builder receives stable metadata once per mount. Read
@@ -481,6 +569,113 @@ mod tests {
                 assert_eq!(input.keys(start..stop), &expected[start..stop]);
             }
         }
+    }
+
+    #[test]
+    fn revealing_hidden_results_changes_only_the_required_path() {
+        let spans = [0..20, 1..13, 2..6, 8..13, 13..18, 21..28, 24..27];
+        for target in 0..30 {
+            let model = Outline::new(30, spans.clone(), 20.0).unwrap();
+            let mut ui = mount(&model);
+            assert!(model.toggle(21));
+            assert!(model.reveal(target));
+            ui.update();
+            assert_eq!(model.current(), Some(target));
+            let pos = model.position(target).unwrap();
+            assert_eq!(model.row(pos).unwrap().index, target);
+            for span in &spans {
+                let ancestor = span.start < target && target < span.end;
+                assert_eq!(model.is_open(span.start), span.start == 21 || ancestor);
+            }
+            let top = pos as f64 * 20.0 - model.scroll.at();
+            assert!((0.0..=100.0).contains(&top));
+            assert_eq!(frame(&ui), frame(&mount(&model)));
+            let before = model.index.get();
+            assert!(model.reveal(target));
+            assert!(!model.reveal(30));
+            assert!(!model.reveal(usize::MAX));
+            assert!(Rc::ptr_eq(&before, &model.index.get()));
+            assert!(ui.update().is_empty());
+            assert_eq!(ui.work(), crate::tree::Work::default());
+        }
+    }
+
+    #[test]
+    fn a_recursive_change_stays_in_its_branch_and_clears_remembered_choices() {
+        let tree = Outline::new(22, [0..6, 1..5, 6..14, 7..12, 8..10, 14..22], 20.0).unwrap();
+        assert!(!tree.set_subtree(7, true));
+        assert!(!tree.set_subtree(18, false));
+        assert!(tree.set_subtree(6, true));
+        assert!(tree.is_open(7) && tree.is_open(8));
+        assert!(!tree.is_open(0) && !tree.is_open(14));
+        assert!(!tree.set_subtree(6, true));
+        assert!(tree.select(9));
+        assert!(tree.toggle(6));
+        assert_eq!(tree.current(), Some(6));
+        assert!(tree.is_open(8));
+        assert!(tree.set_subtree(6, false));
+        assert!(!tree.is_open(7) && !tree.is_open(8));
+        assert!(tree.toggle(6));
+        assert!(tree.position(8).is_none());
+        assert!(!tree.set_subtree(13, true));
+        assert!(tree.set_all(false));
+        assert_eq!(tree.visible_count(), 3);
+    }
+
+    #[test]
+    fn folding_all_maps_the_selection_and_viewport_to_different_roots() {
+        let tree =
+            Outline::new(200, [0..30, 2..24, 31..110, 40..86, 41..50, 140..151], 20.0).unwrap();
+        let mut ui = mount(&tree);
+        assert!(tree.set_all(true));
+        assert!(tree.select(15));
+        tree.scroll.scroll_to(44.0 * 20.0 + 5.25);
+        ui.update();
+        assert!(tree.set_all(false));
+        ui.update();
+        assert_eq!(tree.current(), Some(0));
+        assert_eq!(tree.scroll.at(), 40.0);
+        assert_eq!(ui.bounds(id(&ui, "31")).unwrap().min.y, 0.0);
+        assert_eq!(frame(&ui), frame(&mount(&tree)));
+        assert!(tree.set_all(true));
+        tree.scroll.scroll_to(124.0 * 20.0 + 7.5);
+        ui.update();
+        let anchor = id(&ui, "124");
+        assert!(tree.set_all(false));
+        ui.update();
+        assert_eq!(anchor, id(&ui, "124"));
+        assert_eq!(ui.bounds(anchor).unwrap().min.y, -7.5);
+        assert_eq!(frame(&ui), frame(&mount(&tree)));
+        let before = tree.index.get();
+        assert!(!tree.set_all(false));
+        assert!(Rc::ptr_eq(&before, &tree.index.get()));
+        assert!(ui.update().is_empty());
+        assert_eq!(ui.work(), crate::tree::Work::default());
+    }
+
+    #[test]
+    fn deep_paths_and_bulk_operations_keep_only_the_view_mounted() {
+        let count = 100_000_000;
+        let depth = 20_000;
+        let tree = Outline::new(count, (0..depth).map(|i| i..count), 20.0).unwrap();
+        let mut ui = mount(&tree);
+        assert!(tree.reveal(count - 1));
+        ui.update();
+        assert_eq!(tree.visible_count(), count);
+        assert_eq!(tree.row(count - 1).unwrap().depth, depth);
+        assert!(ui.len() <= 16);
+        assert_eq!(ui.bounds(id(&ui, "*99999999")).unwrap().min.y, 100.0);
+        assert!(tree.set_subtree(2, false));
+        ui.update();
+        assert_eq!(tree.current(), Some(2));
+        assert_eq!(tree.visible_count(), 3);
+        assert!(tree.set_all(false));
+        ui.update();
+        assert_eq!(tree.visible_count(), 1);
+        assert_eq!(frame(&ui), frame(&mount(&tree)));
+        let empty = Outline::new(0, [], 20.0).unwrap();
+        assert!(!empty.set_all(true));
+        assert!(!empty.reveal(0));
     }
 
     #[test]

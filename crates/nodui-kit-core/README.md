@@ -129,6 +129,18 @@ A click or tap selects the row and toggles a branch. Right opens a branch or
 enters it. Left closes it or moves to its parent. Enter and Space toggle.
 Up, Down, Home, End and the page keys move among visible rows.
 
+Pass a search result to `reveal(index)` to open its ancestors, select the
+source item and bring it into view. The target's own expansion and unrelated
+branches keep their state. The call returns false for an invalid index.
+`select(index)` still accepts visible rows only.
+
+`set_subtree(index, open)` changes a visible branch and every nested branch,
+including choices remembered inside a folded subtree. `set_all(open)` applies
+to all roots and their descendants. Both return true only for a change.
+Folding moves the selection and the top row to their respective visible
+ancestors if needed. A surviving top row keeps its fractional offset up to
+the new scroll limit. Each of these operations rebuilds the index at most once.
+
 Folding rebuilds a sparse index in linear time in the number of branches.
 A lookup uses binary search. Leaves outside the viewport require no individual
 storage in the index. The list shares its four-row margin on each side and
