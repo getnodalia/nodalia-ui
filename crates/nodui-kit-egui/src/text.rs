@@ -12,24 +12,14 @@ use egui::text_selection::accesskit_text::update_accesskit_for_text_widget;
 use egui::text_selection::text_cursor_state::{ccursor_next_word, ccursor_previous_word};
 use egui::{Context, Galley, Rangef};
 use nodui_kit_core::geometry::{Point, Rect, Size};
-use nodui_kit_core::text::{Caret, Motion, Selection, TextLayout};
+use nodui_kit_core::text::{Caret, Motion, Selection, TextLayout, TextOffsets};
 
 /// A galley, answering in bytes what egui answers in characters.
 pub struct Shaped {
     pub galley: Arc<Galley>,
     /// How high a row is that has no characters.
     row_height: f32,
-    /// How many characters start before each block of bytes, and in the whole text.
-    before: OnceCell<Vec<usize>>,
-}
-
-/// Counting is a hundred times faster than keeping where each character starts, and in a long text it is
-/// done after every key.
-const BLOCK: usize = 256;
-
-/// How many characters start in these bytes.
-fn count(bytes: &[u8]) -> usize {
-    bytes.iter().filter(|b| **b & 0xC0 != 0x80).count()
+    offsets: OnceCell<TextOffsets>,
 }
 
 impl Shaped {
@@ -37,7 +27,7 @@ impl Shaped {
         Self {
             galley,
             row_height,
-            before: OnceCell::new(),
+            offsets: OnceCell::new(),
         }
     }
 
@@ -45,33 +35,16 @@ impl Shaped {
         self.galley.text()
     }
 
-    fn before(&self) -> &[usize] {
-        self.before.get_or_init(|| {
-            let blocks = self.text().as_bytes().chunks(BLOCK).map(count);
-            let sums = blocks.scan(0, |sum, n| {
-                *sum += n;
-                Some(*sum)
-            });
-            core::iter::once(0).chain(sums).collect()
-        })
+    fn offsets(&self) -> &TextOffsets {
+        self.offsets.get_or_init(|| TextOffsets::new(self.text()))
     }
 
     fn to_char(&self, byte: usize) -> CharIndex {
-        let bytes = self.text().as_bytes();
-        let byte = byte.min(bytes.len());
-        let block = byte / BLOCK;
-        let before = self.before().get(block).copied().unwrap_or_default();
-        CharIndex(before + bytes.get(block * BLOCK..byte).map_or(0, count))
+        CharIndex(self.offsets().scalar(self.text(), byte))
     }
 
     fn to_byte(&self, index: CharIndex) -> usize {
-        let text = self.text();
-        let block = self.before().partition_point(|n| *n <= index.0);
-        let block = block.saturating_sub(1);
-        let before = self.before().get(block).copied().unwrap_or_default();
-        let bytes = text.as_bytes().iter().enumerate().skip(block * BLOCK);
-        let mut starts = bytes.filter(|(_, b)| **b & 0xC0 != 0x80);
-        starts.nth(index.0 - before).map_or(text.len(), |(i, _)| i)
+        self.offsets().byte(self.text(), index.0)
     }
 
     pub fn cursor(&self, caret: Caret) -> CCursor {
