@@ -75,6 +75,7 @@ pub struct Host {
     wake: Rc<core::cell::RefCell<Option<Context>>>,
     measurer: Rc<Measurer>,
     pointer_inside: bool,
+    window_focused: bool,
     /// egui gives a layer the pointer only from the second pass that shows it.
     held_passes: u8,
     /// The text the input method writes in, and how many there were. The system is told when it is another.
@@ -197,6 +198,7 @@ impl Host {
             wake,
             measurer,
             pointer_inside: false,
+            window_focused: false,
             held_passes: 0,
             writing: (None, 0),
         }
@@ -411,7 +413,7 @@ impl Host {
         let either = |f: fn(&egui::Response) -> bool| f(response) || over.is_some_and(f);
         let inside = either(egui::Response::contains_pointer);
         let held = either(egui::Response::is_pointer_button_down_on);
-        let events = ui.input(|i| i.events.clone());
+        let (events, focused) = ui.input(|i| (i.events.clone(), i.focused));
         // Pens, their pressure and their tilt come with a later version.
         let kind = if ui.input(|i| i.any_touches()) {
             PointerKind::Touch
@@ -428,6 +430,18 @@ impl Host {
             }
         };
         let mut out = Vec::new();
+        // Some integrations only update RawInput::focused. Cancel once on
+        // the falling edge, before a delayed release. Preserve the order of
+        // explicit focus events and accept fresh presses on unfocused panels.
+        if self.window_focused
+            && !focused
+            && !events
+                .iter()
+                .any(|e| matches!(e, egui::Event::WindowFocused(false)))
+        {
+            out.push(Event::PointerCancel);
+        }
+        self.window_focused = focused;
         for event in &events {
             match event {
                 egui::Event::PointerMoved(pos) if inside || held => {
@@ -1061,6 +1075,21 @@ mod display_changes {
 
     #[test]
     fn switching_away_mid_press_never_activates_a_button_on_return() {
+        check_interruption(
+            true,
+            vec![
+                egui::Event::WindowFocused(false),
+                egui::Event::WindowFocused(true),
+            ],
+        );
+    }
+
+    #[test]
+    fn a_backend_reporting_only_raw_focus_still_cancels_the_press() {
+        check_interruption(false, vec![]);
+    }
+
+    fn check_interruption(focused: bool, mut events: Vec<egui::Event>) {
         let count = Rc::new(Cell::new(0));
         let calls = Rc::clone(&count);
         let mut host = Host::new(button(
@@ -1069,8 +1098,9 @@ mod display_changes {
             |_| text("Apply"),
         ));
         let ctx = egui::Context::default();
-        let mut frame = |events| {
+        let mut frame = |focused, events| {
             let raw = egui::RawInput {
+                focused,
                 events,
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::Pos2::ZERO,
@@ -1091,17 +1121,15 @@ mod display_changes {
             pressed,
             modifiers: egui::Modifiers::NONE,
         };
-        frame(vec![]);
-        frame(vec![egui::Event::PointerMoved(pos), click(true)]);
-        frame(vec![
-            egui::Event::WindowFocused(false),
-            egui::Event::WindowFocused(true),
-            click(false),
-        ]);
+        frame(true, vec![]);
+        frame(true, vec![egui::Event::PointerMoved(pos), click(true)]);
+        events.push(click(false));
+        frame(focused, events);
         assert_eq!(count.get(), 0, "a release after losing focus is stale");
-        frame(vec![click(true), click(false)]);
+        // Fresh input is valid even on surfaces without keyboard focus.
+        frame(focused, vec![click(true), click(false)]);
         assert_eq!(count.get(), 1, "the next press still works");
-        assert_eq!(frame(vec![]), Work::default());
+        assert_eq!(frame(true, vec![]), Work::default());
     }
 
     #[test]

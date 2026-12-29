@@ -17,6 +17,7 @@ CAD app Torno's code began as (SolidCraft), over the same egui 0.37.0.
 
 | # | Commit | Crate | Change | Upstream | Why | Author |
 |---|---|---|---|---|---|---|
+| C14 | (this repository) | nodui-kit-egui | detect focus loss from the raw window state when there is no focus event | original Nodui component | cancel a stale release while preserving new clicks on panels without keyboard focus | Nodalia |
 | C13 | (this repository) | nodui-kit-core, nodui-kit-egui | bind pointer capture to its initiating button and cancel it on window focus loss | original Nodui component | prevent a late release from activating a control after switching windows | Nodalia |
 | C12 | (this repository) | nodui-kit-core | resolve initial input and recheck directed actions after a viewport change | original Nodui component | accept the first click and reject stale virtual rows before paint | Nodalia |
 | C11 | (this repository) | nodui-kit-core, nodui-kit-egui | resolve display changes before dispatching input | original Nodui component | keep pointer and semantic targets aligned with the new layout during resize and scale changes | Nodalia |
