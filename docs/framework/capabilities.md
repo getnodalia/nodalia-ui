@@ -51,3 +51,10 @@ No row goes up without its evidence.
 - Three clicks select the line with its end. Two clicks after the last word never select the end of the line.
 - Command+Backspace with a selection erases the selection only.
 - A drag selects from its first point, and a press scrolls the field in the same frame.
+
+### Text offsets
+
+The host and the fixed-width fallback use the same scalar-to-byte index. ASCII needs no
+index allocation. Other text uses one count per 256 bytes once indexed. Fixed layouts
+cache their width and seek to the first selected line. The host still shapes text and
+handles visual navigation and grapheme boundaries. A scalar is not a displayed glyph.
