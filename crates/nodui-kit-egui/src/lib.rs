@@ -453,6 +453,9 @@ impl Host {
                     }
                 }
                 egui::Event::PointerGone => out.push(Event::PointerLeave),
+                // The window can lose focus and regain it in the same pass.
+                // Cancel in order, before a stale release can reach the control.
+                egui::Event::WindowFocused(false) => out.push(Event::PointerCancel),
                 _ => {}
             }
         }
@@ -1055,6 +1058,51 @@ mod display_changes {
     use super::*;
     use core::cell::Cell;
     use nodui_kit_core::view::{button, row, text};
+
+    #[test]
+    fn switching_away_mid_press_never_activates_a_button_on_return() {
+        let count = Rc::new(Cell::new(0));
+        let calls = Rc::clone(&count);
+        let mut host = Host::new(button(
+            "Apply",
+            move || calls.set(calls.get() + 1),
+            |_| text("Apply"),
+        ));
+        let ctx = egui::Context::default();
+        let mut frame = |events| {
+            let raw = egui::RawInput {
+                events,
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(320., 120.),
+                )),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(raw, |ui| {
+                host.show(ui, egui::vec2(160., 50.));
+            });
+            out.textures_delta.clear();
+            host.work()
+        };
+        let pos = egui::pos2(14., 9.);
+        let click = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(vec![]);
+        frame(vec![egui::Event::PointerMoved(pos), click(true)]);
+        frame(vec![
+            egui::Event::WindowFocused(false),
+            egui::Event::WindowFocused(true),
+            click(false),
+        ]);
+        assert_eq!(count.get(), 0, "a release after losing focus is stale");
+        frame(vec![click(true), click(false)]);
+        assert_eq!(count.get(), 1, "the next press still works");
+        assert_eq!(frame(vec![]), Work::default());
+    }
 
     #[test]
     fn a_click_in_the_resize_pass_uses_the_new_split_and_scale() {

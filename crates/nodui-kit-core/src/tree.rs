@@ -262,6 +262,8 @@ pub struct Ui {
     built: usize,
     focus: Option<NodeId>,
     capture: Option<NodeId>,
+    /// Only the button that began the gesture can finish it.
+    capture_button: Button,
     /// Whether a finger that has it may scroll instead.
     capture_yields: bool,
     /// The elements under the pointer, outermost first.
@@ -336,6 +338,7 @@ impl Ui {
             built: 0,
             focus: None,
             capture: None,
+            capture_button: Button::Primary,
             capture_yields: false,
             hovered: Vec::new(),
             pointer: None,
@@ -1403,6 +1406,12 @@ impl Ui {
     pub fn event(&mut self, event: &Event) -> bool {
         self.prepare_input();
         match event {
+            Event::PointerDown { button, .. } | Event::PointerUp { button, .. }
+                if self.capture.is_some() && self.capture_button != *button =>
+            {
+                // A chord must not transfer focus or release the active drag.
+                false
+            }
             Event::PointerDown { pointer, button } => {
                 self.hover(Some(pointer.position));
                 let target = self.hit(pointer.position);
@@ -1737,6 +1746,11 @@ impl Ui {
             self.request_paint(id);
         }
         if let Some(yields) = capture {
+            if let Event::PointerDown { button, .. } = event {
+                self.capture_button = button;
+            } else if self.capture.is_none() {
+                self.capture_button = Button::Primary;
+            }
             (self.capture, self.capture_yields) = (Some(id), yields);
         }
         if let Some(wait) = frame {
@@ -2035,6 +2049,31 @@ mod display_changes {
         assert!(ui.work().painted > 0);
         assert!(ui.update().is_empty());
         assert_eq!(ui.work(), Work::default());
+    }
+
+    #[test]
+    fn a_secondary_release_cannot_steal_a_press_before_cancellation() {
+        let clicked = Rc::new(Cell::new(false));
+        let flag = Rc::clone(&clicked);
+        let view = button("Apply", move || flag.set(true), |_| text("Apply"));
+        let mut ui = Ui::new(view, Size::new(120., 40.), Rc::new(FixedMeasurer));
+        let pointer = Pointer::mouse(22., 9.);
+        let down = Event::PointerDown {
+            pointer,
+            button: Button::Primary,
+        };
+        let up = |button| Event::PointerUp { pointer, button };
+        assert!(ui.event(&down));
+        let owner = ui.capture;
+        assert!(owner.is_some());
+        ui.event(&up(Button::Secondary));
+        assert_eq!(ui.capture, owner);
+        ui.event(&Event::PointerCancel);
+        ui.event(&up(Button::Primary));
+        assert!(!clicked.get());
+        assert!(ui.event(&down));
+        assert!(ui.event(&up(Button::Primary)));
+        assert!(clicked.get());
     }
 
     #[test]
