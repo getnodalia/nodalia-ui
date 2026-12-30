@@ -408,7 +408,7 @@ impl Input {
     }
 
     /// The keys that the field of an open cell leaves to the table.
-    fn edit_key(&mut self, key: &Key, modifiers: Modifiers) -> bool {
+    fn edit_key(&self, key: &Key, modifiers: Modifiers) -> bool {
         let step = match key {
             Key::Enter if modifiers.shift => Key::Up,
             Key::Enter => Key::Down,
