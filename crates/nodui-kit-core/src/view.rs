@@ -6,6 +6,7 @@
 //! None of these has a look of its own. [`button`] and [`toggle`] know how a button and a check box
 //! behave, and a function given to them draws every state, so a theme never repeats the behaviour.
 
+use alloc::format;
 use alloc::rc::Rc;
 use core::cell::{Cell, RefCell};
 
@@ -1214,6 +1215,60 @@ pub fn popup(
         content: Rc::new(content),
     };
     View::new(widget, vec![anchor.key(0)])
+}
+
+// -------------------------------------------------------------------- dropdowns
+
+/// A button that shows one of `options`, the one `chosen` says, and opens a menu of all of them to take
+/// another.
+///
+/// `field` draws the button from its state, and `item` each entry from its text and state. `label` says what
+/// is chosen here, for those who cannot see it. Choosing closes the menu.
+pub fn dropdown(
+    label: &str,
+    options: Vec<Rc<str>>,
+    chosen: Signal<usize>,
+    field: impl FnOnce(PressState) -> View,
+    item: impl Fn(Rc<str>, PressState) -> View + 'static,
+) -> View {
+    let open = Signal::new(false);
+    let options: Rc<[Rc<str>]> = options.into();
+    let name = {
+        let (label, options, chosen) =
+            (Rc::<str>::from(label), Rc::clone(&options), chosen.clone());
+        move || -> Rc<str> {
+            match options.get(chosen.get()) {
+                Some(option) => format!("{label}: {option}").into(),
+                None => Rc::clone(&label),
+            }
+        }
+    };
+    let show = open.clone();
+    let anchor = button(name, move || show.set(!show.get()), field);
+    let item = Rc::new(item);
+    let close = open.clone();
+    popup(
+        label,
+        open,
+        OverlayKind::Menu,
+        Placement::Below,
+        anchor,
+        move || {
+            column((0..options.len()).filter_map(|index| {
+                let option = Rc::clone(options.get(index)?);
+                let (chosen, close, item) = (chosen.clone(), close.clone(), Rc::clone(&item));
+                let text = Rc::clone(&option);
+                Some(menu_item(
+                    option,
+                    move || {
+                        chosen.set(index);
+                        close.set(false);
+                    },
+                    move |state| item(text, state),
+                ))
+            }))
+        },
+    )
 }
 
 // -------------------------------------------------------------------- hints

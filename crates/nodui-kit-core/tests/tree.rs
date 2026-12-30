@@ -14,8 +14,8 @@ use nodui_kit_core::region::Region;
 use nodui_kit_core::scene::{Color, Command, FixedMeasurer, Stroke, TextStyle};
 use nodui_kit_core::tree::{MAX_DEPTH, Ui, Work};
 use nodui_kit_core::view::{
-    Align, FrameStyle, Scroll, ScrollBarStyle, View, button, canvas, column, column_with, dynamic,
-    empty, enabled, frame, hint, list, list_with, menu_item, popup, row, row_with, scroll,
+    Align, FrameStyle, Scroll, ScrollBarStyle, View, button, canvas, column, column_with, dropdown,
+    dynamic, empty, enabled, frame, hint, list, list_with, menu_item, popup, row, row_with, scroll,
     scroll_bar, sized, stack, styled_text, text, toggle, with_cursor,
 };
 
@@ -1391,4 +1391,55 @@ fn a_hint_opens_after_the_pointer_rests_and_leaves_with_a_press_or_the_pointer()
     ui.update();
     assert!(!shown(&ui), "passing over opens nothing");
     assert_eq!(ui.next_frame(), None, "and nothing is waited for");
+}
+
+#[test]
+fn a_dropdown_shows_its_choice_and_takes_another_with_pointer_or_keys() {
+    let chosen = Signal::new(0_usize);
+    let mut ui = ui(column([dropdown(
+        "Font",
+        vec!["Inter".into(), "Serif".into(), "Mono".into()],
+        chosen.clone(),
+        |_| empty(),
+        |option, _| sized(Some(100.0), Some(20.0), text(option)),
+    )]));
+    ui.update();
+    let labels = |ui: &Ui, role: Role| -> Vec<String> {
+        let nodes = ui.semantics();
+        let named = nodes.iter().filter(|n| n.semantics.role == role);
+        named.filter_map(|n| n.semantics.label.clone()).collect()
+    };
+    assert_eq!(labels(&ui, Role::Button), ["Font: Inter"]);
+    assert!(labels(&ui, Role::MenuItem).is_empty(), "closed");
+    key(&mut ui, Key::Tab);
+    key(&mut ui, Key::Enter);
+    ui.update();
+    assert_eq!(labels(&ui, Role::MenuItem), ["Inter", "Serif", "Mono"]);
+    key(&mut ui, Key::Down);
+    key(&mut ui, Key::Enter);
+    ui.update();
+    assert_eq!(chosen.get(), 1);
+    assert_eq!(labels(&ui, Role::Button), ["Font: Serif"]);
+    assert!(labels(&ui, Role::MenuItem).is_empty(), "and closes");
+    let button = ui.semantics();
+    let button = button.iter().find(|n| n.semantics.role == Role::Button);
+    ui.activate(button.expect("there").id);
+    ui.update();
+    let nodes = ui.semantics();
+    let mono = nodes
+        .iter()
+        .find(|n| n.semantics.label.as_deref() == Some("Mono"))
+        .expect("open");
+    let at = (mono.bounds.min.x + 2.0, mono.bounds.min.y + 2.0);
+    click(&mut ui, at.0, at.1);
+    ui.update();
+    assert_eq!(chosen.get(), 2);
+    assert!(labels(&ui, Role::MenuItem).is_empty());
+    chosen.set(9);
+    ui.update();
+    assert_eq!(
+        labels(&ui, Role::Button),
+        ["Font"],
+        "a choice that is not there"
+    );
 }
