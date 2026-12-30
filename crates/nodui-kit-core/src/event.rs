@@ -186,7 +186,8 @@ pub enum Event {
     Select(Selection),
     /// The element has the keyboard now, or no longer. Only elements get it.
     Focus(bool),
-    /// Escape, or a press outside a menu: the overlay should close. Only overlays get it.
+    /// Escape, or a press outside a menu: the overlay should close. Overlays get it, and elements that go
+    /// away with a press ([`crate::tree::Widget::dismisses_on_press`]).
     Dismiss,
     /// The keyboard went to something inside the element, at this place of it. An element that scrolls
     /// brings it into view.

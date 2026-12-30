@@ -15,8 +15,8 @@ use nodui_kit_core::scene::{Color, Command, FixedMeasurer, Stroke, TextStyle};
 use nodui_kit_core::tree::{MAX_DEPTH, Ui, Work};
 use nodui_kit_core::view::{
     Align, FrameStyle, Scroll, ScrollBarStyle, View, button, canvas, column, column_with, dynamic,
-    empty, enabled, frame, list, list_with, menu_item, popup, row, row_with, scroll, scroll_bar,
-    sized, stack, styled_text, text, toggle, with_cursor,
+    empty, enabled, frame, hint, list, list_with, menu_item, popup, row, row_with, scroll,
+    scroll_bar, sized, stack, styled_text, text, toggle, with_cursor,
 };
 
 const W: usize = 240;
@@ -1338,4 +1338,57 @@ fn what_comes_under_a_still_pointer_knows_it() {
     ui.update();
     assert_eq!(over(&ui), ["5 over"]);
     assert!(!ui.needs_update());
+}
+
+#[test]
+fn a_hint_opens_after_the_pointer_rests_and_leaves_with_a_press_or_the_pointer() {
+    let log = Signal::new(Vec::new());
+    let mut ui = ui(column([
+        hint("Saves the file", noted("Save", &log), || {
+            text("Saves the file")
+        }),
+        sized(Some(200.0), Some(80.0), text("elsewhere")),
+    ]));
+    let shown = |ui: &Ui| {
+        let nodes = ui.semantics();
+        nodes
+            .iter()
+            .any(|n| n.semantics.label.as_deref() == Some("Saves the file"))
+    };
+    ui.tick(1.0);
+    ui.update();
+    let move_to = |ui: &mut Ui, y: f32| {
+        ui.event(&Event::PointerMove(Pointer::mouse(5.0, y)));
+    };
+    move_to(&mut ui, 5.0);
+    ui.tick(1.3);
+    ui.update();
+    assert!(!shown(&ui), "not at once");
+    ui.tick(1.6);
+    ui.update();
+    assert!(shown(&ui), "after resting");
+    click(&mut ui, 5.0, 5.0);
+    ui.update();
+    assert_eq!(
+        (shown(&ui), log.get().len()),
+        (false, 1),
+        "a press hides it"
+    );
+    ui.tick(5.0);
+    ui.update();
+    assert!(!shown(&ui), "and it stays away");
+    move_to(&mut ui, 100.0);
+    move_to(&mut ui, 5.0);
+    ui.tick(6.0);
+    ui.update();
+    assert!(shown(&ui), "until the pointer comes back");
+    move_to(&mut ui, 100.0);
+    ui.update();
+    assert!(!shown(&ui), "leaving hides it");
+    move_to(&mut ui, 5.0);
+    move_to(&mut ui, 100.0);
+    ui.tick(9.0);
+    ui.update();
+    assert!(!shown(&ui), "passing over opens nothing");
+    assert_eq!(ui.next_frame(), None, "and nothing is waited for");
 }

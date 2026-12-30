@@ -1216,6 +1216,57 @@ pub fn popup(
     View::new(widget, vec![anchor.key(0)])
 }
 
+// -------------------------------------------------------------------- hints
+
+/// Seconds the pointer rests on something before its hint opens.
+const HINT_DELAY: f64 = 0.5;
+
+struct Hinted {
+    open: Signal<bool>,
+}
+
+impl Widget for Hinted {
+    fn layout(&mut self, cx: &mut LayoutCx<'_>, constraints: Constraints) -> Size {
+        let size = cx.layout_child(0, constraints);
+        cx.place_child(0, Point::ZERO);
+        size
+    }
+
+    fn event(&mut self, cx: &mut EventCx, event: &Event) -> bool {
+        match event {
+            Event::PointerEnter => cx.request_frame_in(HINT_DELAY),
+            Event::PointerLeave | Event::Dismiss => {
+                cx.forget_frame();
+                self.open.set(false);
+            }
+            Event::Frame(_) => self.open.set(true),
+            _ => return false,
+        }
+        true
+    }
+
+    fn dismisses_on_press(&self) -> bool {
+        true
+    }
+}
+
+/// `anchor`, with what `content` builds shown above it once the pointer has rested on it for a moment. A
+/// press or the pointer leaving hides it, and it takes neither the pointer nor the keyboard. `label` names it
+/// for those who cannot see it. It needs a host that says what time it is ([`crate::tree::Ui::tick`]).
+pub fn hint(label: &str, anchor: View, content: impl Fn() -> View + 'static) -> View {
+    let open = Signal::new(false);
+    let widget = Hinted { open: open.clone() };
+    let child = popup(
+        label,
+        open,
+        OverlayKind::Hint,
+        Placement::Above,
+        anchor,
+        content,
+    );
+    View::new(widget, vec![child])
+}
+
 // -------------------------------------------------------------------- drawing by hand
 
 struct Canvas {
