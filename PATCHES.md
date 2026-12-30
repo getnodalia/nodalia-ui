@@ -75,6 +75,7 @@ CAD app Torno's code began as (SolidCraft), over the same egui 0.37.0.
 | E41 | (this repository) | egui | text typed or composed in a `TextEdit` leaves the caret by what was written where the direction of the text changes, as pasting already did | not proposed | the caret jumped to the other side of a Hebrew or Arabic letter typed next to Latin ones; found comparing it with the field of `nodui-kit-core` | Nodalia |
 | E42 | (this repository) | egui | a shift-click or a drag starts a new column for up and down | not proposed | they went back to the column of before the mouse moved the caret; found the same way | Nodalia |
 | E43 | (this repository) | egui, egui-winit | `set_wintab_pens`: an app can ask for WinTab pens (winit W34), for tablet drivers used with Windows Ink off | not proposed | drawing tablets as Lienzo supported them, now for every app | Nodalia |
+| E44 | (this repository) | epaint | separate text and emoji presentation in the face cache and prefer an installed color face for emoji | not proposed | Arco digits, hearts and signs hid color keycaps, selectors and joined sequences | Nodalia |
 
 E1 changes from `e7e37ad`: the hooks are installed in `init_native`, so `create_native` uses them too, and a
 unit test covers installing and replacing them. E2+E3 is the same change as `b02321d` with a `surface_fit`
