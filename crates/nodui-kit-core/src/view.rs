@@ -1250,7 +1250,9 @@ impl Widget for Hinted {
     }
 }
 
-/// `anchor`, with what `content` builds shown above it once the pointer has rested on it for a moment. A
+/// `anchor`, with a hint above it once the pointer has rested on it.
+///
+/// The hint is what `content` builds. A
 /// press or the pointer leaving hides it, and it takes neither the pointer nor the keyboard. `label` names it
 /// for those who cannot see it. It needs a host that says what time it is ([`crate::tree::Ui::tick`]).
 pub fn hint(label: &str, anchor: View, content: impl Fn() -> View + 'static) -> View {
