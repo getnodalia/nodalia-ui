@@ -24,6 +24,7 @@ pub enum Role {
         selected: bool,
     },
     Canvas,
+    Image,
     Menu,
     MenuItem,
     /// A value between two others, such as a capsule or the divider of two panes.

@@ -4,9 +4,9 @@ use nodui_kit_core::access::Role;
 use nodui_kit_core::event::{Button, Cursor, Event, Key, Modifiers, Pointer};
 use nodui_kit_core::geometry::Size;
 use nodui_kit_core::reactive::Signal;
-use nodui_kit_core::scene::{Color, FixedMeasurer};
+use nodui_kit_core::scene::{Bitmap, Color, FixedMeasurer};
 use nodui_kit_core::tree::Ui;
-use nodui_kit_core::view::{SliderStyle, SplitStyle, View, empty, slider, split, text};
+use nodui_kit_core::view::{SliderStyle, SplitStyle, View, empty, image, slider, split, text};
 
 fn ui(view: View, width: f32, height: f32) -> Ui {
     let mut ui = Ui::new(view, Size::new(width, height), Rc::new(FixedMeasurer));
@@ -137,4 +137,41 @@ fn a_small_window_shows_less_and_keeps_the_size() {
     ui.resize(Size::new(100.0, 400.0));
     ui.update();
     assert_eq!(size.get(), 200.0);
+}
+
+#[test]
+fn a_picture_is_one_command_that_changes_only_with_its_bitmap() {
+    let bitmap = |width, height, bytes| {
+        Rc::new(Bitmap {
+            width,
+            height,
+            pixels: vec![0; bytes],
+        })
+    };
+    assert!(bitmap(2, 2, 16).is_whole());
+    for (w, h, n) in [(2, 2, 15), (0, 2, 0), (u32::MAX, u32::MAX, 4)] {
+        assert!(!bitmap(w, h, n).is_whole(), "{w}x{h} with {n}");
+    }
+    let shown = Signal::new(Shown(bitmap(2, 2, 16)));
+    let read = shown.clone();
+    let mut ui = ui(image("Frame", move || read.get().0, 8.0), 40.0, 30.0);
+    shown.set(Shown(bitmap(2, 2, 16)));
+    assert!(!ui.update().is_empty(), "another picture is painted");
+    let node = ui
+        .semantics()
+        .into_iter()
+        .find(|n| n.semantics.role == Role::Image);
+    assert_eq!(
+        node.and_then(|n| n.semantics.label).as_deref(),
+        Some("Frame")
+    );
+}
+
+#[derive(Clone)]
+struct Shown(Rc<Bitmap>);
+
+impl PartialEq for Shown {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
 }

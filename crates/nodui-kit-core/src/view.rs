@@ -703,6 +703,9 @@ pub use grid::{CellRange, Grid, GridSelection, MAX_FROZEN, grid, grid_with_heade
 mod measure;
 pub use measure::measured_list;
 
+mod image;
+pub use image::image;
+
 mod outline;
 pub use outline::{Outline, OutlineRow};
 

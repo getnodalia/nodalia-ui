@@ -88,6 +88,10 @@ impl Screen {
                                 );
                             }
                         }
+                        Command::Image { rect, bitmap, .. } => {
+                            let ink = hash(&format!("{:p}{opacity}", Rc::as_ptr(bitmap)));
+                            self.fill(rect.translate(placed.origin), &cut, ink);
+                        }
                         Command::Shaped { at, layout, color } => {
                             let ink = hash(&format!("{color:?}{opacity}"));
                             let r = Rect::from_size(*at, layout.size());
