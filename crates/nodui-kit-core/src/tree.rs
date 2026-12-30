@@ -119,6 +119,12 @@ pub trait Widget: 'static {
     fn takes_focus(&self) -> bool {
         false
     }
+
+    /// Whether a press on the element or inside it sends it [`Event::Dismiss`], even when something inside
+    /// takes the press.
+    fn dismisses_on_press(&self) -> bool {
+        false
+    }
 }
 
 /// The text that has the keyboard. See [`Ui::text_input`].
@@ -1428,6 +1434,7 @@ impl Ui {
             }
             Event::PointerDown { pointer, button } => {
                 self.hover(Some(pointer.position));
+                self.dismiss_pressed();
                 let target = self.hit(pointer.position);
                 if pointer.kind == PointerKind::Touch
                     && *button == Button::Primary
@@ -1662,6 +1669,18 @@ impl Ui {
             at = above(id);
         }
         out
+    }
+
+    /// Tell what is under the pointer and goes away with a press that there is one.
+    fn dismiss_pressed(&mut self) {
+        for id in self.hovered.clone() {
+            if self
+                .node(id)
+                .is_some_and(|n| n.widget.as_ref().is_some_and(|w| w.dismisses_on_press()))
+            {
+                self.send(id, &Event::Dismiss);
+            }
+        }
     }
 
     /// Returns whether it is over something else than before.

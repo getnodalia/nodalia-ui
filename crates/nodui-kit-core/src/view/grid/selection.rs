@@ -51,6 +51,8 @@ pub struct GridSelection {
     grid: Grid,
     range: Signal<Option<CellRange>>,
     editor: Option<GridEditor>,
+    /// Whether headings choose whole columns and rows.
+    lines: bool,
 }
 
 /// Two presses on a cell closer than this in time open it.
@@ -95,6 +97,7 @@ impl GridSelection {
             grid,
             range: Signal::new(first),
             editor: None,
+            lines: false,
         }
     }
 
@@ -204,6 +207,33 @@ impl GridSelection {
         true
     }
 
+    /// Choose a whole column or row, or all of them from the anchor to it, without scrolling.
+    fn select_line(&self, column: bool, index: usize, extend: bool) {
+        let (Some(bottom), Some(right)) = (
+            self.grid.rows.len().checked_sub(1),
+            self.grid.columns.len().checked_sub(1),
+        ) else {
+            return;
+        };
+        self.commit();
+        let from = self.current().filter(|_| extend);
+        let from = from.map(|range| {
+            if column {
+                range.anchor.1
+            } else {
+                range.anchor.0
+            }
+        });
+        let from = from.unwrap_or(index);
+        // The active cell is the first of the line.
+        let (anchor, active) = if column {
+            ((bottom, from), (0, index))
+        } else {
+            ((from, right), (index, 0))
+        };
+        self.range.set(Some(CellRange { anchor, active }));
+    }
+
     /// The first cell of the merge that has this one, or the cell itself.
     fn first_of(&self, (row, column): (usize, usize)) -> (usize, usize) {
         self.grid
@@ -221,6 +251,14 @@ impl GridSelection {
             active
         };
         self.range.set(Some(CellRange { anchor, active }));
+    }
+
+    /// Let a press on a heading of [`Self::with_headers`] choose its whole column or row, and a drag
+    /// or a press with Shift several of them.
+    #[must_use]
+    pub fn selecting_lines(mut self) -> Self {
+        self.lines = true;
+        self
     }
 
     /// A selectable table with the same mounting budget as the plain grid.
@@ -243,6 +281,10 @@ impl GridSelection {
         row: impl Fn(usize) -> View + 'static,
         cell: impl Fn(usize, usize) -> View + 'static,
     ) -> View {
+        let model = self.clone();
+        let choose = self.lines.then(|| -> headers::Choose {
+            Rc::new(move |across, index, extend| model.select_line(across, index, extend))
+        });
         headers::wrap(
             self.grid.clone(),
             bands,
@@ -250,6 +292,7 @@ impl GridSelection {
             column,
             row,
             self.table(cell),
+            choose.as_ref(),
         )
     }
 

@@ -1,6 +1,7 @@
 //! A fixed corner and two clipped bands around a virtual table.
 
 use super::{Constraints, Event, EventCx, Grid, LayoutCx, Point, Size, View, Widget, grid};
+use crate::event::{Button, Cursor, PointerKind};
 use alloc::rc::Rc;
 
 /// A [`grid`] with a fixed corner, column headings above it and row labels to its left.
@@ -31,7 +32,7 @@ pub fn grid_with_headers(
     cell: impl Fn(usize, usize) -> View + 'static,
 ) -> View {
     let body = grid(state.clone(), cell);
-    wrap(state, bands, corner, column, row, body)
+    wrap(state, bands, corner, column, row, body, None)
 }
 
 pub(super) fn wrap(
@@ -41,6 +42,7 @@ pub(super) fn wrap(
     column: impl Fn(usize) -> View + 'static,
     row: impl Fn(usize) -> View + 'static,
     body: View,
+    choose: Option<&Choose>,
 ) -> View {
     let length = |n: f32| if n.is_finite() { n.max(0.0) } else { 0.0 };
     let bands = Size::new(length(bands.width), length(bands.height));
@@ -62,6 +64,10 @@ pub(super) fn wrap(
                     across: true,
                     frozen,
                     label: Rc::clone(&label),
+                    over: false,
+                    drag: None,
+                    choose: choose.cloned(),
+                    pressed: None,
                 },
                 Vec::new(),
             ));
@@ -80,6 +86,10 @@ pub(super) fn wrap(
                     across: false,
                     frozen,
                     label: Rc::clone(&label),
+                    over: false,
+                    drag: None,
+                    choose: choose.cloned(),
+                    pressed: None,
                 },
                 Vec::new(),
             ));
@@ -158,11 +168,190 @@ impl Widget for Corner {
     }
 }
 
+/// How close to the edge between two headings the pointer has to be to take it.
+const EDGE: f32 = 4.0;
+/// The smallest a row or a column can be dragged to.
+pub(super) const LEAST_SIZE: f64 = 8.0;
+
+/// What a press on a heading does: whether it is one of a column, which one, and whether it extends
+/// what was chosen.
+pub(super) type Choose = Rc<dyn Fn(bool, usize, bool)>;
+
 struct Band {
     state: Grid,
     across: bool,
     frozen: bool,
     label: Rc<dyn Fn(usize) -> View>,
+    /// The pointer is on an edge that can be dragged.
+    over: bool,
+    drag: Option<Drag>,
+    choose: Option<Choose>,
+    /// The heading under a pointer that is down.
+    pressed: Option<usize>,
+}
+
+#[derive(Clone, Copy)]
+struct Drag {
+    index: usize,
+    length: f32,
+    from: f32,
+}
+
+impl Band {
+    /// The item under `at`.
+    fn item(&self, at: Point) -> Option<usize> {
+        let sizes = if self.across {
+            &self.state.columns
+        } else {
+            &self.state.rows
+        };
+        let at = self.offset() + f64::from(self.along(at).max(0.0));
+        let index = sizes.row_at(at);
+        (index < sizes.len()).then_some(index)
+    }
+
+    /// Whether the event was one of choosing whole columns or rows.
+    fn choosing(&mut self, cx: &mut EventCx, event: &Event) -> bool {
+        let Some(choose) = &self.choose else {
+            return false;
+        };
+        match event {
+            Event::PointerDown {
+                pointer,
+                button: Button::Primary,
+            } => {
+                let Some(index) = self.item(pointer.position) else {
+                    return false;
+                };
+                self.pressed = Some(index);
+                cx.capture_press();
+                // A finger may yet scroll: it chooses when it is lifted.
+                if pointer.kind != PointerKind::Touch {
+                    choose(self.across, index, pointer.modifiers.shift);
+                }
+            }
+            Event::PointerMove(pointer) if self.pressed.is_some() => {
+                let under = self.item(pointer.position);
+                if let Some(index) = under.filter(|index| Some(*index) != self.pressed) {
+                    self.pressed = Some(index);
+                    if pointer.kind != PointerKind::Touch {
+                        choose(self.across, index, true);
+                    }
+                }
+            }
+            Event::PointerUp {
+                pointer,
+                button: Button::Primary,
+            } => {
+                let Some(index) = self.pressed.take() else {
+                    return false;
+                };
+                if pointer.kind == PointerKind::Touch && self.item(pointer.position) == Some(index)
+                {
+                    choose(self.across, index, pointer.modifiers.shift);
+                }
+            }
+            Event::PointerCancel => return self.pressed.take().is_some(),
+            _ => return false,
+        }
+        true
+    }
+
+    /// What this band scrolls by: nothing for a frozen one.
+    fn offset(&self) -> f64 {
+        let (across, down) = self.state.covered();
+        match (self.across, self.frozen) {
+            (_, true) => 0.0,
+            (true, false) => across + self.state.x.shown(),
+            (false, false) => down + self.state.y.shown(),
+        }
+    }
+
+    fn along(&self, at: Point) -> f32 {
+        if self.across { at.x } else { at.y }
+    }
+
+    /// The item whose far edge is under `at`, and its size.
+    fn edge(&self, at: Point) -> Option<(usize, f32)> {
+        if !self.state.resizable {
+            return None;
+        }
+        let (sizes, frozen) = if self.across {
+            (&self.state.columns, self.state.frozen.1)
+        } else {
+            (&self.state.rows, self.state.frozen.0)
+        };
+        let at = self.along(at);
+        // The edge of the last frozen item is where the scrolled band starts.
+        if !self.frozen && frozen > 0 && at <= EDGE {
+            return Some((frozen - 1, sizes.geometry(frozen - 1).1));
+        }
+        let offset = self.offset();
+        let under = sizes.row_at(offset + f64::from(at));
+        [under.checked_sub(1), Some(under)]
+            .into_iter()
+            .flatten()
+            .filter(|index| *index < sizes.len())
+            .find_map(|index| {
+                let (start, length) = sizes.geometry(index);
+                let end = (start - offset) as f32 + length;
+                ((end - at).abs() <= EDGE).then_some((index, length))
+            })
+    }
+
+    fn resize(&self, index: usize, length: f64) {
+        let sizes = if self.across {
+            &self.state.columns
+        } else {
+            &self.state.rows
+        };
+        sizes.set(index, length.max(LEAST_SIZE) as f32);
+    }
+
+    /// Whether the event was one of taking an edge and dragging it.
+    fn resizing(&mut self, cx: &mut EventCx, event: &Event) -> bool {
+        match event {
+            Event::PointerDown {
+                pointer,
+                button: Button::Primary,
+            } => {
+                let Some((index, length)) = self.edge(pointer.position) else {
+                    return false;
+                };
+                self.drag = Some(Drag {
+                    index,
+                    length,
+                    from: self.along(pointer.position),
+                });
+                cx.capture_pointer();
+            }
+            Event::PointerMove(pointer) => {
+                let Some(drag) = self.drag else {
+                    self.over = self.edge(pointer.position).is_some();
+                    return self.over;
+                };
+                let moved = self.along(pointer.position) - drag.from;
+                self.resize(drag.index, f64::from(drag.length + moved));
+            }
+            Event::PointerUp {
+                button: Button::Primary,
+                ..
+            } if self.drag.is_some() => self.drag = None,
+            Event::PointerCancel => {
+                let Some(drag) = self.drag.take() else {
+                    return false;
+                };
+                self.over = false;
+                self.resize(drag.index, f64::from(drag.length));
+            }
+            Event::PointerLeave => {
+                self.over = false;
+                return false;
+            }
+            _ => return false,
+        }
+        true
+    }
 }
 
 impl Widget for Band {
@@ -204,6 +393,9 @@ impl Widget for Band {
     }
 
     fn event(&mut self, cx: &mut EventCx, event: &Event) -> bool {
+        if self.resizing(cx, event) || self.choosing(cx, event) {
+            return true;
+        }
         // Revealing an interactive heading must never move the other axis.
         if matches!(event, Event::Reveal(_)) {
             return if self.across {
@@ -213,6 +405,14 @@ impl Widget for Band {
             };
         }
         self.state.input(cx, event)
+    }
+
+    fn cursor(&self) -> Option<Cursor> {
+        (self.over || self.drag.is_some()).then_some(if self.across {
+            Cursor::ResizeHorizontal
+        } else {
+            Cursor::ResizeVertical
+        })
     }
 
     fn accepts_horizontal_pan(&self) -> bool {

@@ -9,6 +9,10 @@ pub enum Role {
     Label,
     Button,
     CheckBox,
+    /// One of several that exclude each other.
+    RadioButton,
+    /// One of a strip that chooses what is shown.
+    Tab,
     List,
     ListItem,
     /// A virtual outline. The size of its set is the visible projection.
@@ -20,8 +24,11 @@ pub enum Role {
         selected: bool,
     },
     Canvas,
+    Image,
     Menu,
     MenuItem,
+    /// A value between two others, such as a capsule or the divider of two panes.
+    Slider,
     /// One line that can be written.
     TextField,
     /// Text of any length that can be written.

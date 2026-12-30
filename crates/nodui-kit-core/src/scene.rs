@@ -118,6 +118,26 @@ impl TextStyle {
     }
 }
 
+/// The pixels of a picture: rows from the top, four bytes each, sRGB with separate opacity.
+///
+/// Two bitmaps are the same picture only when they are the same object.
+#[derive(Debug)]
+pub struct Bitmap {
+    pub width: u32,
+    pub height: u32,
+    pub pixels: alloc::vec::Vec<u8>,
+}
+
+impl Bitmap {
+    /// Whether it has a size and exactly the pixels that the size says.
+    pub fn is_whole(&self) -> bool {
+        let bytes = (self.width as usize)
+            .checked_mul(self.height as usize)
+            .and_then(|pixels| pixels.checked_mul(4));
+        self.width > 0 && self.height > 0 && bytes == Some(self.pixels.len())
+    }
+}
+
 /// One thing to draw, in the coordinates of the element that draws it.
 #[derive(Clone)]
 pub enum Command {
@@ -126,6 +146,12 @@ pub enum Command {
         radius: f32,
         fill: Color,
         stroke: Stroke,
+    },
+    /// A picture that covers `rect`, cut at its edges to keep the proportions.
+    Image {
+        rect: Rect,
+        bitmap: Rc<Bitmap>,
+        radius: f32,
     },
     /// Straight lines through the points.
     Line { points: Rc<[Point]>, stroke: Stroke },
@@ -161,6 +187,18 @@ impl PartialEq for Command {
                     stroke: s,
                 },
             ) => (rect, radius, fill, stroke) == (r, a, f, s),
+            (
+                Self::Image {
+                    rect,
+                    bitmap,
+                    radius,
+                },
+                Self::Image {
+                    rect: r,
+                    bitmap: b,
+                    radius: a,
+                },
+            ) => (rect, radius) == (r, a) && Rc::ptr_eq(bitmap, b),
             (
                 Self::Line { points, stroke },
                 Self::Line {
@@ -199,6 +237,9 @@ impl core::fmt::Debug for Command {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             Self::Rect { rect, fill, .. } => write!(f, "Rect({rect:?}, {fill:?})"),
+            Self::Image { rect, bitmap, .. } => {
+                write!(f, "Image({rect:?}, {}x{})", bitmap.width, bitmap.height)
+            }
             Self::Line { points, stroke } => write!(f, "Line({points:?}, {stroke:?})"),
             Self::Text { rect, text, .. } => write!(f, "Text({rect:?}, {text:?})"),
             Self::Shaped { at, layout, .. } => write!(f, "Shaped({at:?}, {:?})", layout.size()),
@@ -210,6 +251,7 @@ impl Command {
     /// A rectangle that holds everything the command draws.
     pub fn bounds(&self) -> Rect {
         match self {
+            Self::Image { rect, .. } => *rect,
             Self::Rect { rect, stroke, .. } => rect.expand(stroke.width.max(0.0) / 2.0),
             Self::Line { points, stroke } => {
                 let mut points = points.iter();

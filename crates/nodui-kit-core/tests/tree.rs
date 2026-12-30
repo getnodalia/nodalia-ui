@@ -14,9 +14,9 @@ use nodui_kit_core::region::Region;
 use nodui_kit_core::scene::{Color, Command, FixedMeasurer, Stroke, TextStyle};
 use nodui_kit_core::tree::{MAX_DEPTH, Ui, Work};
 use nodui_kit_core::view::{
-    Align, FrameStyle, Scroll, ScrollBarStyle, View, button, canvas, column, column_with, dynamic,
-    empty, enabled, frame, list, list_with, menu_item, popup, row, row_with, scroll, scroll_bar,
-    sized, stack, styled_text, text, toggle, with_cursor,
+    Align, FrameStyle, Scroll, ScrollBarStyle, View, button, canvas, column, column_with, dropdown,
+    dynamic, empty, enabled, frame, hint, list, list_with, menu_item, popup, radio, row, row_with,
+    scroll, scroll_bar, sized, stack, styled_text, tab, text, toggle, with_cursor,
 };
 
 const W: usize = 240;
@@ -87,6 +87,10 @@ impl Screen {
                                     hash(&format!("{stroke:?}{opacity}")),
                                 );
                             }
+                        }
+                        Command::Image { rect, bitmap, .. } => {
+                            let ink = hash(&format!("{:p}{opacity}", Rc::as_ptr(bitmap)));
+                            self.fill(rect.translate(placed.origin), &cut, ink);
                         }
                         Command::Shaped { at, layout, color } => {
                             let ink = hash(&format!("{color:?}{opacity}"));
@@ -1338,4 +1342,154 @@ fn what_comes_under_a_still_pointer_knows_it() {
     ui.update();
     assert_eq!(over(&ui), ["5 over"]);
     assert!(!ui.needs_update());
+}
+
+#[test]
+fn a_hint_opens_after_the_pointer_rests_and_leaves_with_a_press_or_the_pointer() {
+    let log = Signal::new(Vec::new());
+    let mut ui = ui(column([
+        hint("Saves the file", noted("Save", &log), || {
+            text("Saves the file")
+        }),
+        sized(Some(200.0), Some(80.0), text("elsewhere")),
+    ]));
+    let shown = |ui: &Ui| {
+        let nodes = ui.semantics();
+        nodes
+            .iter()
+            .any(|n| n.semantics.label.as_deref() == Some("Saves the file"))
+    };
+    ui.tick(1.0);
+    ui.update();
+    let move_to = |ui: &mut Ui, y: f32| {
+        ui.event(&Event::PointerMove(Pointer::mouse(5.0, y)));
+    };
+    move_to(&mut ui, 5.0);
+    ui.tick(1.3);
+    ui.update();
+    assert!(!shown(&ui), "not at once");
+    ui.tick(1.6);
+    ui.update();
+    assert!(shown(&ui), "after resting");
+    click(&mut ui, 5.0, 5.0);
+    ui.update();
+    assert_eq!(
+        (shown(&ui), log.get().len()),
+        (false, 1),
+        "a press hides it"
+    );
+    ui.tick(5.0);
+    ui.update();
+    assert!(!shown(&ui), "and it stays away");
+    move_to(&mut ui, 100.0);
+    move_to(&mut ui, 5.0);
+    ui.tick(6.0);
+    ui.update();
+    assert!(shown(&ui), "until the pointer comes back");
+    move_to(&mut ui, 100.0);
+    ui.update();
+    assert!(!shown(&ui), "leaving hides it");
+    move_to(&mut ui, 5.0);
+    move_to(&mut ui, 100.0);
+    ui.tick(9.0);
+    ui.update();
+    assert!(!shown(&ui), "passing over opens nothing");
+    assert_eq!(ui.next_frame(), None, "and nothing is waited for");
+}
+
+#[test]
+fn a_dropdown_shows_its_choice_and_takes_another_with_pointer_or_keys() {
+    let chosen = Signal::new(0_usize);
+    let mut ui = ui(column([dropdown(
+        "Font",
+        vec!["Inter".into(), "Serif".into(), "Mono".into()],
+        chosen.clone(),
+        |_| empty(),
+        |option, _| sized(Some(100.0), Some(20.0), text(option)),
+    )]));
+    ui.update();
+    let labels = |ui: &Ui, role: Role| -> Vec<String> {
+        let nodes = ui.semantics();
+        let named = nodes.iter().filter(|n| n.semantics.role == role);
+        named.filter_map(|n| n.semantics.label.clone()).collect()
+    };
+    assert_eq!(labels(&ui, Role::Button), ["Font: Inter"]);
+    assert!(labels(&ui, Role::MenuItem).is_empty(), "closed");
+    key(&mut ui, Key::Tab);
+    key(&mut ui, Key::Enter);
+    ui.update();
+    assert_eq!(labels(&ui, Role::MenuItem), ["Inter", "Serif", "Mono"]);
+    key(&mut ui, Key::Down);
+    key(&mut ui, Key::Enter);
+    ui.update();
+    assert_eq!(chosen.get(), 1);
+    assert_eq!(labels(&ui, Role::Button), ["Font: Serif"]);
+    assert!(labels(&ui, Role::MenuItem).is_empty(), "and closes");
+    let button = ui.semantics();
+    let button = button.iter().find(|n| n.semantics.role == Role::Button);
+    ui.activate(button.expect("there").id);
+    ui.update();
+    let nodes = ui.semantics();
+    let mono = nodes
+        .iter()
+        .find(|n| n.semantics.label.as_deref() == Some("Mono"))
+        .expect("open");
+    let at = (mono.bounds.min.x + 2.0, mono.bounds.min.y + 2.0);
+    click(&mut ui, at.0, at.1);
+    ui.update();
+    assert_eq!(chosen.get(), 2);
+    assert!(labels(&ui, Role::MenuItem).is_empty());
+    chosen.set(9);
+    ui.update();
+    assert_eq!(
+        labels(&ui, Role::Button),
+        ["Font"],
+        "a choice that is not there"
+    );
+}
+
+#[test]
+fn radio_buttons_and_tabs_hold_one_choice_among_them() {
+    let align = Signal::new(0_usize);
+    let sheet = Signal::new(1_usize);
+    let look = |name: &'static str| move |_, _| sized(Some(60.0), Some(20.0), text(name));
+    let mut ui = ui(column([
+        radio("Left", 0, align.clone(), look("Left")),
+        radio("Right", 1, align.clone(), look("Right")),
+        row([
+            tab("Sheet1", 0, sheet.clone(), look("Sheet1")),
+            tab("Sheet2", 1, sheet.clone(), look("Sheet2")),
+        ]),
+    ]));
+    ui.update();
+    let states = |ui: &Ui, role: Role| -> Vec<(String, Option<bool>)> {
+        let nodes = ui.semantics();
+        nodes
+            .iter()
+            .filter(|n| n.semantics.role == role)
+            .filter_map(|n| Some((n.semantics.label.clone()?, n.semantics.checked)))
+            .collect()
+    };
+    let on =
+        |a: &str, x: bool, b: &str, y: bool| vec![(a.to_owned(), Some(x)), (b.to_owned(), Some(y))];
+    assert_eq!(
+        states(&ui, Role::RadioButton),
+        on("Left", true, "Right", false)
+    );
+    assert_eq!(states(&ui, Role::Tab), on("Sheet1", false, "Sheet2", true));
+    key(&mut ui, Key::Tab);
+    key(&mut ui, Key::Tab);
+    key(&mut ui, Key::Space);
+    ui.update();
+    assert_eq!((align.get(), sheet.get()), (1, 1));
+    assert_eq!(
+        states(&ui, Role::RadioButton),
+        on("Left", false, "Right", true)
+    );
+    key(&mut ui, Key::Space);
+    assert_eq!(align.get(), 1, "choosing again changes nothing");
+    key(&mut ui, Key::Tab);
+    key(&mut ui, Key::Enter);
+    ui.update();
+    assert_eq!(states(&ui, Role::Tab), on("Sheet1", true, "Sheet2", false));
 }

@@ -21,13 +21,13 @@ No row goes up without its evidence.
 | Lists with only the rows in view | 1 | `a_list_of_millions_holds_only_the_rows_in_view`, `a_list_with_a_gap_has_none_after_its_last_row`, `rows::tests` for explicit heights, `view::measure::tests` for natural heights and scroll anchoring | real panels, changing the row count in variable lists |
 | Scrolling anything, scroll bars | 1 | `a_scroll_bar_shows_and_moves_its_content`, `a_scroll_bar_rests_thin_and_answers_in_all_its_width`, `the_keyboard_brings_what_it_reaches_into_view` | horizontal bars |
 | Inertia and the bounce at an end | 1 | `motion::tests`, `a_trackpad_stretches_the_end_of_a_list_and_a_wheel_does_not`, `momentum_bounces_once_…`, `a_finger_drags_flings_and_catches_a_list_…`, and next to egui's: `a_list_moves_like_a_scroll_area_of_egui` | a real trackpad and a real touch screen |
-| Tables with explicit widths and heights | 1 | `view::grid::tests` covers two-axis jumps, fixed headers, frozen rows and columns, merged cells, writing in a cell, rectangular selection, edge scrolling, recycling, changed membership and matching full frames | a real panel, a device test of horizontal touch |
+| Tables with explicit widths and heights | 1 | `view::grid::tests` covers two-axis jumps, fixed headers, frozen rows and columns, merged cells, writing in a cell, resizing by dragging the headings, choosing whole columns and rows from them, rectangular selection, edge scrolling, recycling, changed membership and matching full frames | a real panel, a device test of horizontal touch |
 | Virtual trees with fixed topology | 1 | `view::outline::tests` covers nested folds, revealing hidden paths, bulk expansion, separate selection and viewport anchors, stable keys, parent navigation, cancelled presses and fresh-frame comparisons | a real panel and editable topology |
 | Spreadsheet editing | 0 | | editing across cells |
-| Buttons, check boxes | 1 | `a_button_works_with_the_pointer_and_the_keyboard` | a look taken from nodalia-design |
+| Buttons, check boxes, radio buttons, tabs | 1 | `a_button_works_with_the_pointer_and_the_keyboard`, `radio_buttons_and_tabs_hold_one_choice_among_them` | arrow keys inside a group, a look taken from nodalia-design |
 | Disabled parts, pointer shapes | 1 | `what_is_disabled_takes_nothing_and_is_faded`, `the_pointer_takes_the_shape_of_what_it_is_over` | |
-| Menus, dialogs, popups | 1 | `a_menu_takes_the_keyboard_…`, `a_dialog_blocks_the_rest_…`, `a_menu_covers_the_rest_of_the_window_…` | submenus that open on hover, menus of the system |
-| Hints on hover | 0 | they can be shown (`a_hint_shows_and_takes_nothing`), but nothing opens them after a while | that something opens them; the clock is there |
+| Menus, dialogs, popups, dropdowns | 1 | `a_dropdown_shows_its_choice_…`, `a_menu_takes_the_keyboard_…`, `a_dialog_blocks_the_rest_…`, `a_menu_covers_the_rest_of_the_window_…` | submenus that open on hover, menus of the system, a dropdown that opens on its choice and scrolls a long list |
+| Hints on hover | 1 | `a_hint_shows_and_takes_nothing`, `a_hint_opens_after_the_pointer_rests_…` | hints for what has the keyboard, a look taken from nodalia-design |
 | Docking, tabs, ribbon | 0 | | |
 | Canvas | 1 | the catalogue | paths, images, zoom and pan |
 | Timelines, node editors, plots, colour pickers | 0 | | |

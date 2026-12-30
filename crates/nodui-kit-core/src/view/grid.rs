@@ -28,6 +28,8 @@ pub struct Grid {
     /// Leading rows and columns that do not scroll.
     frozen: (usize, usize),
     merges: Merged,
+    /// Whether headings can be dragged by their edges.
+    resizable: bool,
 }
 
 impl Grid {
@@ -39,6 +41,7 @@ impl Grid {
             y: Scroll::default(),
             frozen: (0, 0),
             merges: Signal::new(Rc::default()),
+            resizable: false,
         }
     }
 
@@ -50,6 +53,14 @@ impl Grid {
             rows.min(MAX_FROZEN).min(self.rows.len()),
             columns.min(MAX_FROZEN).min(self.columns.len()),
         );
+        self
+    }
+
+    /// Let a drag on the edge between two headings change the size of the one before it. Set it before
+    /// building the table.
+    #[must_use]
+    pub fn resizable(mut self) -> Self {
+        self.resizable = true;
         self
     }
 
@@ -541,11 +552,13 @@ impl Widget for Row {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::event::Cursor;
     use crate::event::{Button, Modifiers, Pointer, PointerKind, WheelSource};
     use crate::geometry::Rect;
     use crate::scene::{Command, FixedMeasurer};
     use crate::tree::{NodeId, Ui};
-    use crate::view::text;
+    use crate::view::grid::headers::LEAST_SIZE;
+    use crate::view::{empty, text};
 
     fn headed(state: &Grid, size: Size, bands: Size) -> Ui {
         let table = grid_with_headers(
@@ -1257,6 +1270,97 @@ mod tests {
             pointer: finger(x, y),
             button: Button::Primary,
         }
+    }
+
+    #[test]
+    fn dragging_the_edge_of_a_heading_resizes_that_column_or_row() {
+        let state = sheet().resizable();
+        let view = grid_with_headers(
+            state.clone(),
+            Size::new(56.0, 24.0),
+            empty(),
+            |_| empty(),
+            |_| empty(),
+            |_, _| empty(),
+        );
+        let mut ui = Ui::new(view, Size::new(400.0, 240.0), Rc::new(FixedMeasurer));
+        ui.update();
+        let width = |column| state.columns.top(column + 1) - state.columns.top(column);
+        let height = |row| state.rows.top(row + 1) - state.rows.top(row);
+        let drag = |ui: &mut Ui, from: (f32, f32), to: (f32, f32)| {
+            ui.event(&mouse_down(from.0, from.1));
+            ui.event(&Event::PointerMove(Pointer::mouse(to.0, to.1)));
+            ui.event(&Event::PointerUp {
+                pointer: Pointer::mouse(to.0, to.1),
+                button: Button::Primary,
+            });
+            ui.update();
+        };
+        ui.event(&Event::PointerMove(Pointer::mouse(137.0, 12.0)));
+        assert_eq!(ui.cursor(), Cursor::ResizeHorizontal);
+        ui.event(&Event::PointerMove(Pointer::mouse(100.0, 12.0)));
+        assert_eq!(ui.cursor(), Cursor::Default);
+        drag(&mut ui, (134.0, 12.0), (164.0, 12.0));
+        assert_eq!((width(0), width(1)), (110.0, 80.0));
+        // The edge is where the column now ends.
+        drag(&mut ui, (167.0, 12.0), (0.0, 12.0));
+        assert_eq!(width(0), LEAST_SIZE);
+        ui.event(&Event::PointerMove(Pointer::mouse(20.0, 43.0)));
+        assert_eq!(ui.cursor(), Cursor::ResizeVertical);
+        drag(&mut ui, (20.0, 45.0), (20.0, 55.0));
+        assert_eq!((height(0), height(1)), (30.0, 20.0));
+        ui.event(&mouse_down(20.0, 54.0));
+        ui.event(&Event::PointerMove(Pointer::mouse(20.0, 90.0)));
+        ui.event(&Event::PointerCancel);
+        assert_eq!(height(0), 30.0, "a cancelled drag changes nothing");
+    }
+
+    #[test]
+    fn pressing_a_heading_selects_its_whole_column_or_row() {
+        let state = sheet().resizable();
+        let selection = GridSelection::new(state.clone()).selecting_lines();
+        let view = selection.with_headers(
+            Size::new(56.0, 24.0),
+            empty(),
+            |_| empty(),
+            |_| empty(),
+            |_, _| empty(),
+        );
+        let mut ui = Ui::new(view, Size::new(400.0, 240.0), Rc::new(FixedMeasurer));
+        ui.update();
+        let bottom = state.rows.len() - 1;
+        let right = state.columns.len() - 1;
+        let press = |ui: &mut Ui, x: f32, y: f32, shift: bool| {
+            let mut pointer = Pointer::mouse(x, y);
+            pointer.modifiers.shift = shift;
+            ui.event(&Event::PointerDown {
+                pointer,
+                button: Button::Primary,
+            });
+            ui.event(&Event::PointerUp {
+                pointer,
+                button: Button::Primary,
+            });
+            ui.update();
+        };
+        let range = || {
+            let range = selection.current().unwrap();
+            (range.anchor, range.active)
+        };
+        press(&mut ui, 180.0, 12.0, false);
+        assert_eq!(range(), ((bottom, 1), (0, 1)), "a column");
+        press(&mut ui, 260.0, 12.0, true);
+        assert_eq!(range(), ((bottom, 1), (0, 2)), "and the next");
+        press(&mut ui, 20.0, 74.0, false);
+        assert_eq!(range(), ((2, right), (2, 0)), "a row");
+        assert_eq!((state.x.at(), state.y.at()), (0.0, 0.0), "nothing moves");
+        ui.event(&mouse_down(20.0, 54.0));
+        ui.event(&Event::PointerMove(Pointer::mouse(20.0, 94.0)));
+        ui.event(&Event::PointerUp {
+            pointer: Pointer::mouse(20.0, 94.0),
+            button: Button::Primary,
+        });
+        assert_eq!(range(), ((1, right), (3, 0)), "a drag takes several");
     }
 
     #[test]

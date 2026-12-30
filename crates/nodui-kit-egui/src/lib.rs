@@ -39,7 +39,7 @@ extern crate alloc;
 
 mod text;
 
-use alloc::rc::Rc;
+use alloc::rc::{Rc, Weak};
 use alloc::sync::Arc;
 use core::time::Duration;
 use std::collections::HashMap;
@@ -56,7 +56,9 @@ use nodui_kit_core::event::{
     Button, Cursor, Event, Ime, Key, Modifiers, Pointer, PointerKind, WheelSource,
 };
 use nodui_kit_core::geometry::{Point, Rect, Size};
-use nodui_kit_core::scene::{Color, Command, Family, Stroke, TextMeasurer, TextStyle, Wrap};
+use nodui_kit_core::scene::{
+    Bitmap, Color, Command, Family, Stroke, TextMeasurer, TextStyle, Wrap,
+};
 use nodui_kit_core::text::TextLayout;
 use nodui_kit_core::tree::{self, Blink, NodeId, Work};
 use nodui_kit_core::view::View;
@@ -68,6 +70,7 @@ pub struct Host {
     ui: tree::Ui,
     /// What egui is asked to draw, in order.
     drawn: Vec<Drawn>,
+    pictures: Pictures,
     origin: egui::Pos2,
     /// Laid out in every pass. egui forgets it, with everything else, when the fonts or the scale change
     /// or the glyphs are thrown out of the atlas, and then the shapes above point to nothing.
@@ -193,6 +196,7 @@ impl Host {
         Self {
             ui,
             drawn: Vec::new(),
+            pictures: Pictures::default(),
             origin: egui::Pos2::ZERO,
             sentinel: None,
             wake,
@@ -367,6 +371,7 @@ impl Host {
         // Filled only when the order is not the one before.
         let mut rest: HashMap<NodeId, Drawn> = HashMap::new();
         let mut drawn = Vec::with_capacity(old.len());
+        let pictures = &mut self.pictures;
         self.ui.replay_all(|placed| {
             let kept = old.next_if(|d| d.id == placed.id).or_else(|| {
                 rest.extend(old.by_ref().map(|d| (d.id, d)));
@@ -385,7 +390,7 @@ impl Host {
             } else {
                 let commands = placed.commands.iter();
                 commands
-                    .map(|c| to_shape(ctx, c, at, placed.opacity))
+                    .map(|c| to_shape(ctx, pictures, c, at, placed.opacity))
                     .collect()
             };
             drawn.push(Drawn {
@@ -399,6 +404,7 @@ impl Host {
             });
         });
         self.drawn = drawn;
+        self.pictures.forget_dropped();
     }
 
     // ---------------------------------------------------------------- input
@@ -726,6 +732,10 @@ impl Host {
                     Role::Label => accesskit::Role::Label,
                     Role::Button => accesskit::Role::Button,
                     Role::CheckBox => accesskit::Role::CheckBox,
+                    Role::RadioButton => accesskit::Role::RadioButton,
+                    Role::Tab => accesskit::Role::Tab,
+                    Role::Slider => accesskit::Role::Slider,
+                    Role::Image => accesskit::Role::Image,
                     Role::List => accesskit::Role::List,
                     Role::ListItem => accesskit::Role::ListItem,
                     Role::Tree => accesskit::Role::Tree,
@@ -803,7 +813,7 @@ impl Host {
                 }
                 let pressed = matches!(
                     item.semantics.role,
-                    Role::Button | Role::CheckBox | Role::MenuItem
+                    Role::Button | Role::CheckBox | Role::RadioButton | Role::Tab | Role::MenuItem
                 );
                 if pressed && item.enabled {
                     node.add_action(accesskit::Action::Click);
@@ -903,10 +913,71 @@ fn to_color(c: Color) -> Color32 {
     Color32::from_rgba_unmultiplied(c.r, c.g, c.b, c.a)
 }
 
-fn to_shape(ctx: &Context, command: &Command, by: egui::Vec2, opacity: f32) -> Shape {
+/// The textures of the pictures that are shown, one for each bitmap.
+#[derive(Default)]
+struct Pictures(HashMap<usize, (Weak<Bitmap>, egui::TextureHandle)>);
+
+impl Pictures {
+    /// Nothing for a bitmap that egui cannot take.
+    fn texture(&mut self, ctx: &Context, bitmap: &Rc<Bitmap>) -> Option<egui::TextureId> {
+        // The weak pointer keeps the address from being given to another bitmap while it is here.
+        let key = Rc::as_ptr(bitmap) as usize;
+        if let Some((_, texture)) = self.0.get(&key) {
+            return Some(texture.id());
+        }
+        let largest = ctx.input(|i| i.max_texture_side);
+        let size = [bitmap.width as usize, bitmap.height as usize];
+        if !bitmap.is_whole() || size.iter().any(|side| *side > largest) {
+            return None;
+        }
+        let pixels = egui::ColorImage::from_rgba_unmultiplied(size, &bitmap.pixels);
+        let texture = ctx.load_texture("nodui-image", pixels, egui::TextureOptions::LINEAR);
+        let id = texture.id();
+        self.0.insert(key, (Rc::downgrade(bitmap), texture));
+        Some(id)
+    }
+
+    fn forget_dropped(&mut self) {
+        self.0.retain(|_, (bitmap, _)| bitmap.strong_count() > 0);
+    }
+}
+
+/// The part of a `width` by `height` picture that covers `rect` without being stretched.
+fn cover(rect: egui::Rect, width: f32, height: f32) -> egui::Rect {
+    let scale = (rect.width() / width).max(rect.height() / height);
+    let part = if scale > 0.0 && scale.is_finite() {
+        egui::vec2(rect.width() / width, rect.height() / height) / scale
+    } else {
+        egui::vec2(1.0, 1.0)
+    };
+    egui::Rect::from_center_size(egui::pos2(0.5, 0.5), part)
+}
+
+fn to_shape(
+    ctx: &Context,
+    pictures: &mut Pictures,
+    command: &Command,
+    by: egui::Vec2,
+    opacity: f32,
+) -> Shape {
     let to_color = |c: Color| to_color(c).gamma_multiply(opacity);
     let to_stroke = |s: Stroke| egui::Stroke::new(s.width, to_color(s.color));
     match command {
+        Command::Image {
+            rect,
+            bitmap,
+            radius,
+        } => {
+            let Some(texture) = pictures.texture(ctx, bitmap) else {
+                return Shape::Noop;
+            };
+            let rect = to_rect(*rect).translate(by);
+            let part = cover(rect, bitmap.width as f32, bitmap.height as f32);
+            let tint = Color32::WHITE.gamma_multiply(opacity);
+            egui::epaint::RectShape::filled(rect, *radius, tint)
+                .with_texture(texture, part)
+                .into()
+        }
         Command::Rect {
             rect,
             radius,
@@ -1185,5 +1256,41 @@ mod display_changes {
         );
         assert_eq!(picked.get(), "Left");
         assert_eq!(again.built, 0);
+    }
+}
+
+#[cfg(test)]
+mod picture_tests {
+    use super::*;
+
+    #[test]
+    fn a_bitmap_is_uploaded_once_and_forgotten_when_dropped() {
+        let ctx = Context::default();
+        let mut pictures = Pictures::default();
+        let bitmap = |pixels| {
+            Rc::new(Bitmap {
+                width: 2,
+                height: 2,
+                pixels: vec![0; pixels],
+            })
+        };
+        assert_eq!(pictures.texture(&ctx, &bitmap(3)), None, "egui would panic");
+        let good = bitmap(16);
+        let texture = pictures.texture(&ctx, &good);
+        assert!(texture.is_some());
+        assert_eq!(pictures.texture(&ctx, &good), texture);
+        drop(good);
+        pictures.forget_dropped();
+        assert!(pictures.0.is_empty());
+    }
+
+    #[test]
+    fn a_picture_is_cut_and_never_stretched() {
+        let square = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(10.0, 10.0));
+        let part = cover(square, 200.0, 100.0);
+        assert_eq!((part.width(), part.height()), (0.5, 1.0));
+        let part = cover(square, 100.0, 200.0);
+        assert_eq!((part.width(), part.height()), (1.0, 0.5));
+        assert!(cover(egui::Rect::ZERO, 2.0, 2.0).is_finite());
     }
 }

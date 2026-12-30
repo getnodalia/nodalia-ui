@@ -6,6 +6,7 @@
 //! None of these has a look of its own. [`button`] and [`toggle`] know how a button and a check box
 //! behave, and a function given to them draws every state, so a theme never repeats the behaviour.
 
+use alloc::format;
 use alloc::rc::Rc;
 use core::cell::{Cell, RefCell};
 
@@ -702,8 +703,17 @@ pub use grid::{CellRange, Grid, GridSelection, MAX_FROZEN, grid, grid_with_heade
 mod measure;
 pub use measure::measured_list;
 
+mod image;
+pub use image::image;
+
 mod outline;
 pub use outline::{Outline, OutlineRow};
+
+mod slider;
+pub use slider::{SliderStyle, slider};
+
+mod split;
+pub use split::{SplitStyle, split};
 
 enum Rows {
     Outline(Box<outline::Input>),
@@ -1216,6 +1226,113 @@ pub fn popup(
     View::new(widget, vec![anchor.key(0)])
 }
 
+// -------------------------------------------------------------------- dropdowns
+
+/// A button that shows one of `options`, the one `chosen` says, and opens a menu of all of them to take
+/// another.
+///
+/// `field` draws the button from its state, and `item` each entry from its text and state. `label` says what
+/// is chosen here, for those who cannot see it. Choosing closes the menu.
+pub fn dropdown(
+    label: &str,
+    options: Vec<Rc<str>>,
+    chosen: Signal<usize>,
+    field: impl FnOnce(PressState) -> View,
+    item: impl Fn(Rc<str>, PressState) -> View + 'static,
+) -> View {
+    let open = Signal::new(false);
+    let options: Rc<[Rc<str>]> = options.into();
+    let name = {
+        let (label, options, chosen) =
+            (Rc::<str>::from(label), Rc::clone(&options), chosen.clone());
+        move || -> Rc<str> {
+            match options.get(chosen.get()) {
+                Some(option) => format!("{label}: {option}").into(),
+                None => Rc::clone(&label),
+            }
+        }
+    };
+    let show = open.clone();
+    let anchor = button(name, move || show.set(!show.get()), field);
+    let item = Rc::new(item);
+    let close = open.clone();
+    popup(
+        label,
+        open,
+        OverlayKind::Menu,
+        Placement::Below,
+        anchor,
+        move || {
+            column((0..options.len()).filter_map(|index| {
+                let option = Rc::clone(options.get(index)?);
+                let (chosen, close, item) = (chosen.clone(), close.clone(), Rc::clone(&item));
+                let text = Rc::clone(&option);
+                Some(menu_item(
+                    option,
+                    move || {
+                        chosen.set(index);
+                        close.set(false);
+                    },
+                    move |state| item(text, state),
+                ))
+            }))
+        },
+    )
+}
+
+// -------------------------------------------------------------------- hints
+
+/// Seconds the pointer rests on something before its hint opens.
+const HINT_DELAY: f64 = 0.5;
+
+struct Hinted {
+    open: Signal<bool>,
+}
+
+impl Widget for Hinted {
+    fn layout(&mut self, cx: &mut LayoutCx<'_>, constraints: Constraints) -> Size {
+        let size = cx.layout_child(0, constraints);
+        cx.place_child(0, Point::ZERO);
+        size
+    }
+
+    fn event(&mut self, cx: &mut EventCx, event: &Event) -> bool {
+        match event {
+            Event::PointerEnter => cx.request_frame_in(HINT_DELAY),
+            Event::PointerLeave | Event::Dismiss => {
+                cx.forget_frame();
+                self.open.set(false);
+            }
+            Event::Frame(_) => self.open.set(true),
+            _ => return false,
+        }
+        true
+    }
+
+    fn dismisses_on_press(&self) -> bool {
+        true
+    }
+}
+
+/// `anchor`, with a hint above it once the pointer has rested on it.
+///
+/// The hint is what `content` builds. A
+/// press or the pointer leaving hides it, and it takes neither the pointer nor the keyboard. `label` names it
+/// for those who cannot see it. It needs a host that says what time it is ([`crate::tree::Ui::tick`]).
+pub fn hint(label: &str, anchor: View, content: impl Fn() -> View + 'static) -> View {
+    let open = Signal::new(false);
+    let widget = Hinted { open: open.clone() };
+    let child = popup(
+        label,
+        open,
+        OverlayKind::Hint,
+        Placement::Above,
+        anchor,
+        content,
+    );
+    View::new(widget, vec![child])
+}
+
 // -------------------------------------------------------------------- drawing by hand
 
 struct Canvas {
@@ -1326,7 +1443,7 @@ struct Pressable {
     armed: bool,
     label: Prop<Rc<str>>,
     role: Role,
-    checked: Option<Signal<bool>>,
+    checked: Option<Box<dyn Fn() -> bool>>,
     on_press: Box<dyn Fn()>,
 }
 
@@ -1394,7 +1511,7 @@ impl Widget for Pressable {
 
     fn semantics(&self) -> Option<Semantics> {
         let mut semantics = Semantics::new(self.role).label(&*self.label.get());
-        semantics.checked = self.checked.as_ref().map(Signal::get);
+        semantics.checked = self.checked.as_ref().map(|checked| checked());
         Some(semantics)
     }
 
@@ -1410,7 +1527,7 @@ impl Widget for Pressable {
 fn press<M>(
     role: Role,
     label: impl IntoProp<Rc<str>, M>,
-    checked: Option<Signal<bool>>,
+    checked: Option<Box<dyn Fn() -> bool>>,
     on_press: impl Fn() + 'static,
     look: impl FnOnce(PressState) -> View,
 ) -> View {
@@ -1461,7 +1578,46 @@ pub fn toggle<M>(
         move || checked.set(!checked.get())
     };
     let shown = checked.clone();
-    press(Role::CheckBox, label, Some(checked), flip, |state| {
+    let read = Box::new(move || checked.get());
+    press(Role::CheckBox, label, Some(read), flip, |state| {
         look(state, shown)
     })
+}
+
+/// One of several choices that exclude each other: pressing it makes `chosen` its `value`. `look` draws it
+/// from its state and from whether it is the chosen one.
+pub fn radio<M>(
+    label: impl IntoProp<Rc<str>, M>,
+    value: usize,
+    chosen: Signal<usize>,
+    look: impl FnOnce(PressState, Memo<bool>) -> View,
+) -> View {
+    choice(Role::RadioButton, label, value, chosen, look)
+}
+
+/// A [`radio`] that stands for a page or a sheet, in a strip of them.
+pub fn tab<M>(
+    label: impl IntoProp<Rc<str>, M>,
+    value: usize,
+    chosen: Signal<usize>,
+    look: impl FnOnce(PressState, Memo<bool>) -> View,
+) -> View {
+    choice(Role::Tab, label, value, chosen, look)
+}
+
+fn choice<M>(
+    role: Role,
+    label: impl IntoProp<Rc<str>, M>,
+    value: usize,
+    chosen: Signal<usize>,
+    look: impl FnOnce(PressState, Memo<bool>) -> View,
+) -> View {
+    let is = {
+        let chosen = chosen.clone();
+        Memo::new(move || chosen.get() == value)
+    };
+    let shown = is.clone();
+    let read = Box::new(move || is.get());
+    let take = move || chosen.set(value);
+    press(role, label, Some(read), take, |state| look(state, shown))
 }
