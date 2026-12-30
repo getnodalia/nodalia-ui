@@ -1,0 +1,20 @@
+[package]
+name = "nodui-kit-core"
+version = "0.1.0"
+authors = ["Nodalia"]
+description = "Nodui's own core: reactive state, a retained element tree, incremental layout and precise repaint. No egui."
+edition.workspace = true
+rust-version.workspace = true
+homepage = "https://github.com/getnodalia/nodui"
+license.workspace = true
+readme = "README.md"
+repository = "https://github.com/getnodalia/nodui"
+categories = ["gui"]
+keywords = ["gui", "reactive", "retained", "layout"]
+include = ["../../LICENSE-APACHE", "../../LICENSE-MIT", "**/*.rs", "Cargo.toml", "README.md"]
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]

@@ -1,7 +1,7 @@
-Nodalia UI
+Nodui
 Licensed under MIT OR Apache-2.0 (LICENSE-MIT, LICENSE-APACHE).
 
-Nodalia UI is based on egui 0.37.0 (https://github.com/emilk/egui), copyright (c) 2018-2021 Emil
+Nodui is based on egui 0.37.0 (https://github.com/emilk/egui), copyright (c) 2018-2021 Emil
 Ernerfeldt and the egui contributors, MIT OR Apache-2.0. The licence files are upstream's, unchanged.
 
 The changes on top of egui, listed one by one in PATCHES.md, were written by:

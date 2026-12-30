@@ -1,4 +1,4 @@
-# Nodalia UI: patches on egui 0.37.0
+# Nodui: patches on egui 0.37.0
 
 Base: upstream tag `0.37.0` (`841a328b`). The table lists each patch, who wrote it and where it stands
 upstream. The commit ids are those of the full history, which this repository does not carry (it starts
@@ -17,6 +17,22 @@ CAD app Torno's code began as (SolidCraft), over the same egui 0.37.0.
 
 | # | Commit | Crate | Change | Upstream | Why | Author |
 |---|---|---|---|---|---|---|
+| C16 | (this repository) | nodui-kit-core, nodui-kit-egui | share paragraph selection and sparse visual row lookup | original Nodui component | select CRLF as a unit and skip previously traversed rows | Nodalia |
+| C15 | (this repository) | nodui-kit-core, nodui-kit-egui | share a lazy UTF-8 scalar index across fixed layouts and the host | original Nodui component | avoid a table for ASCII and visit only selected rows | Nodalia |
+| C14 | (this repository) | nodui-kit-egui | detect focus loss from the raw window state when there is no focus event | original Nodui component | cancel a stale release while preserving new clicks on panels without keyboard focus | Nodalia |
+| C13 | (this repository) | nodui-kit-core, nodui-kit-egui | bind pointer capture to its initiating button and cancel it on window focus loss | original Nodui component | prevent a late release from activating a control after switching windows | Nodalia |
+| C12 | (this repository) | nodui-kit-core | resolve initial input and recheck directed actions after a viewport change | original Nodui component | accept the first click and reject stale virtual rows before paint | Nodalia |
+| C11 | (this repository) | nodui-kit-core, nodui-kit-egui | resolve display changes before dispatching input | original Nodui component | keep pointer and semantic targets aligned with the new layout during resize and scale changes | Nodalia |
+| C10 | (this repository) | nodui-kit-core, nodui-kit-egui | expose virtual outlines and their actions through AccessKit | original Nodui component | name and navigate mounted tree items while keeping one tree tab stop | Nodalia |
+| C9 | (this repository) | nodui-kit-core | reveal a source row and fold or expand whole subtrees | original Nodui component | follow search results and keep selection and scroll anchors across a single rebuild | Nodalia |
+| C8 | (this repository) | nodui-kit-core | add sparse expandable outlines to the virtual list | original Nodui component | keep row identity, parent selection and scroll position across folds | Nodalia |
+| C7 | (this repository) | nodui-kit-core | scroll a range under a captured pointer at the edges | original Nodui component | extend a selection beyond the viewport and stop work on release | Nodalia |
+| C6 | (this repository) | nodui-kit-core | opt in to reactive rectangular selection on virtual tables | original Nodui component | keep the anchor across row eviction and let a touch pan cancel a pending tap | Nodalia |
+| C5 | (this repository) | nodui-kit-core | virtualize fixed headings and a corner around a table | original Nodui component | keep row and column labels in sight while scrolling | Nodalia |
+| C4 | (this repository) | nodui-kit-core | opt in to starting horizontal touch pans in a grid | original Nodui component | cancel the pending cell tap and keep vertical gestures intact | Nodalia |
+| C3 | (this repository) | nodui-kit-core | virtualize both axes of a table with sparse measurements | original Nodui component | keep the mounted cells bounded on large sheets | Nodalia |
+| C2 | (this repository) | nodui-kit-core | measure rows at their actual width and anchor scrolling | original Nodui component | keep the same text in view while rows wrap | Nodalia |
+| C1 | (this repository) | nodui-kit-core | sparse height index and variable list with keyboard navigation | original Nodui component | keep rows of different heights virtualized | Nodalia |
 | E1 | `8f3abf06` | eframe | `NativeOptions::viewport_hooks` (`ViewportHooks`): each viewport's native window on create/remove, and every viewport's raw input before egui (immediate viewports included); honoured by `run_native` and `create_native` | not proposed upstream yet | native Wayland pen input | skylartaylor |
 | E2+E3 | `9dd799ab` | egui-wgpu | fit a surface within `max_texture_dimension_2d`; first configure and renderer creation inside wgpu error scopes, returned as `WgpuError::ConfigureSurface` / `CreateRenderer` | not proposed; the surface fit would close emilk/egui#8361 | crash reports from a PDF editor and a spreadsheet | aiongg, jcl-bit, aAffliu |
 | E4 | `66bacf23` | egui-winit | Wayland: copy and paste through winit's clipboard (`winit::platform::wayland::Clipboard`, W15), so smithay-clipboard doesn't bind a second data device; PRIMARY goes through arboard meanwhile | emilk/egui#8657 (draft) | clipboard reports on Hyprland; ported from the 0.36.2 patch `c01acc2`; needs winit W15 | Carmine Paolino |
@@ -53,11 +69,13 @@ CAD app Torno's code began as (SolidCraft), over the same egui 0.37.0.
 | E35 | (this repository) | egui, egui-winit | pens: `Event::Pen` (which end, contact, pressure, tilt, rotation, barrel button) from winit's W32, `InputState::pen`, and `InputState::pointer_path`: every report of the pointer since the last pass with the pressure of its moment, and `InputState::pointer_press_path` from the press on. The Painting demo draws with it | not proposed | drawing tablets in the Creator and Office apps, the same on every platform | Nodalia |
 | E36 | (this repository) | eframe (web) | pens: every joined report of a `PointerEvent`, the eraser button, no second copy of the pen as a mouse or as a touch, and the hand that holds the pen does nothing | not proposed | the same on the web | Nodalia |
 | E37 | (this repository) | egui-winit | a held mouse button counts as held for E28 without `simulate_touch_screen` too | not proposed | E28 joined the points of a drag into the last one of each frame, so strokes lost their shape | Nodalia |
-| E38 | (this repository) | egui | `Context::register_accesskit_parent` is public | not proposed | accessibility nodes of an interface that is not made of egui widgets (`nodalia-ui-egui`) need their place in the tree | Nodalia |
+| E38 | (this repository) | egui | `Context::register_accesskit_parent` is public | not proposed | accessibility nodes of an interface that is not made of egui widgets (`nodui-kit-egui`) need their place in the tree | Nodalia |
 | E39 | (this repository) | egui | `Options::decimal_separator`: `DragValue`, `Slider` and `RangeSlider` show the decimal mark of the person's region and read both it and `.`; custom formatters and parsers keep working with `.` | not proposed | apps follow the system's regional format | Nodalia |
 | E40 | (this repository) | epaint | a face keeps the last 16 shape plans (script, direction, language, variation) instead of making one for every run of text | not proposed | making the plan was 41 % of laying out a label; the first frame of 480 labels takes a third less | Nodalia |
-| E41 | (this repository) | egui | text typed or composed in a `TextEdit` leaves the caret by what was written where the direction of the text changes, as pasting already did | not proposed | the caret jumped to the other side of a Hebrew or Arabic letter typed next to Latin ones; found comparing it with the field of `nodalia-ui-core` | Nodalia |
+| E41 | (this repository) | egui | text typed or composed in a `TextEdit` leaves the caret by what was written where the direction of the text changes, as pasting already did | not proposed | the caret jumped to the other side of a Hebrew or Arabic letter typed next to Latin ones; found comparing it with the field of `nodui-kit-core` | Nodalia |
 | E42 | (this repository) | egui | a shift-click or a drag starts a new column for up and down | not proposed | they went back to the column of before the mouse moved the caret; found the same way | Nodalia |
+| E43 | (this repository) | egui, egui-winit | `set_wintab_pens`: an app can ask for WinTab pens (winit W34), for tablet drivers used with Windows Ink off | not proposed | drawing tablets as Lienzo supported them, now for every app | Nodalia |
+| E44 | (this repository) | epaint | separate text and emoji presentation in the face cache and prefer an installed color face for emoji | not proposed | Arco digits, hearts and signs hid color keycaps, selectors and joined sequences | Nodalia |
 
 E1 changes from `e7e37ad`: the hooks are installed in `init_native`, so `create_native` uses them too, and a
 unit test covers installing and replacing them. E2+E3 is the same change as `b02321d` with a `surface_fit`

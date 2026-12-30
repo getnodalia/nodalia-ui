@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fetch the reference images of the kittest snapshot tests.
 
-They are upstream egui's own images. Upstream keeps them in Git LFS; Nodalia UI does not use LFS, and
+They are upstream egui's own images. Upstream keeps them in Git LFS; Nodui does not use LFS, and
 does not commit them either, so that apps depending on this repository do not download them. This
 script gets them from the upstream release tag and checks each one against `snapshots.tsv`
 (path, SHA-256, size). A tracked file is left alone: an image Nodalia changes on purpose is committed

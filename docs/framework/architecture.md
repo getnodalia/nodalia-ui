@@ -1,6 +1,6 @@
-# Architecture of Nodalia UI's own core
+# Architecture of Nodui's own core
 
-Decided 2026-12-22. Status: first cycle done, in `crates/nodalia-ui-core`.
+Decided 2026-12-22. Status: first cycle done, in `crates/nodui-kit-core`.
 
 ## The problem
 
@@ -48,7 +48,7 @@ language of its own. This table comes from their documentation; none of them has
 
 ## How apps get there
 
-`nodalia-ui-egui` shows a core interface inside an egui app: it uses the app's fonts, takes part in focus
+`nodui-kit-egui` shows a core interface inside an egui app: it uses the app's fonts, takes part in focus
 and clicks, and gives its elements to the screen reader. An app moves one panel at a time and nothing has
 to be rewritten at once. egui stays underneath until the core has its own renderer and window.
 

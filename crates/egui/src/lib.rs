@@ -501,7 +501,7 @@ pub use self::{
             KeyboardShortcut, ModifierNames, Modifiers, MouseWheelSource, MouseWheelUnit,
             NUM_POINTER_BUTTONS, Pen, PenTool, PointerButton, PointerPathKind, PointerPathPoint,
             RawInput, SafeAreaInsets, TouchDeviceId, TouchId, TouchPhase, ViewportEvent,
-            ViewportInfo,
+            ViewportInfo, set_wintab_pens, wintab_pens,
         },
         output::{
             self, CursorIcon, CustomCursorImage, FullOutput, ImeChangeCause, LogicOutput, OpenUrl,

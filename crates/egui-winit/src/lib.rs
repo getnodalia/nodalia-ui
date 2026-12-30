@@ -134,6 +134,10 @@ pub struct State {
     pointer_buttons_down: Vec<winit::event::MouseButton>,
     current_cursor_icon: Option<egui::CursorIcon>,
 
+    /// Whether the window reads pens through `WinTab` ([`egui::set_wintab_pens`]).
+    #[cfg(target_os = "windows")]
+    wintab_pens: bool,
+
     /// Cached `CustomCursor` for the last RGBA bitmap pushed through
     /// `PlatformOutput::cursor_image`. We dedupe by `Arc::as_ptr` so the
     /// integration only re-uploads the bitmap to the OS when the app
@@ -570,6 +574,8 @@ impl State {
             pointer_pos_in_points: None,
             pointer_buttons_down: Vec::new(),
             current_cursor_icon: None,
+            #[cfg(target_os = "windows")]
+            wintab_pens: false,
             current_custom_cursor: None,
 
             clipboard,
@@ -2067,6 +2073,16 @@ impl State {
 
         // Completed clipboard reads are revalidated and emitted exactly once here, before the
         // input is handed to egui. A worker only wakes this viewport; it never inspects egui.
+        #[cfg(target_os = "windows")]
+        {
+            let wintab_pens = egui::wintab_pens(&self.egui_ctx);
+            if wintab_pens != self.wintab_pens {
+                use winit::platform::windows::WindowExtWindows as _;
+                window.set_wintab(wintab_pens);
+                self.wintab_pens = wintab_pens;
+            }
+        }
+
         self.rebind_clipboard_target(window);
         self.install_pending_image_copy(window);
         self.drain_clipboard_pastes(window);

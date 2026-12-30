@@ -38,6 +38,7 @@ use crate::platform_impl::wayland::types::kwin_blur::KWinBlurManager;
 use crate::platform_impl::wayland::types::wp_fractional_scaling::FractionalScalingManager;
 use crate::platform_impl::wayland::types::wp_viewporter::ViewporterState;
 use crate::platform_impl::wayland::types::xdg_activation::XdgActivationState;
+use crate::platform_impl::wayland::types::xdg_foreign::XdgForeignState;
 use crate::platform_impl::wayland::window::{WindowRequests, WindowState};
 use crate::platform_impl::wayland::{WaylandError, WindowId};
 use crate::platform_impl::OsError;
@@ -111,6 +112,9 @@ pub struct WinitState {
 
     /// Xdg activation.
     pub xdg_activation: Option<XdgActivationState>,
+
+    /// Importing other programs' windows, as parents of ours.
+    pub xdg_foreign: Option<XdgForeignState>,
 
     /// Touchpad pinch and rotation gestures.
     pub pointer_gestures: Option<PointerGesturesState>,
@@ -256,6 +260,7 @@ impl WinitState {
 
             xdg_shell: XdgShell::bind(globals, queue_handle).map_err(WaylandError::Bind)?,
             xdg_activation: XdgActivationState::bind(globals, queue_handle).ok(),
+            xdg_foreign: XdgForeignState::bind(globals, queue_handle),
 
             // Bind zwp_pointer_gestures_v1 when the compositor has it.
             pointer_gestures: PointerGesturesState::new(globals, queue_handle).ok(),

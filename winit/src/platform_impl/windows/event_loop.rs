@@ -1086,6 +1086,16 @@ fn latest_touch_pressure(pointer_id: u32) -> Option<u32> {
     unsafe { (get(pointer_id, info.as_mut_ptr()) != 0).then(|| info.assume_init().pressure) }
 }
 
+/// Send the samples of a WinTab pen.
+fn send_wintab(window: HWND, userdata: &WindowData, samples: Vec<Option<crate::event::Pen>>) {
+    for pen in samples {
+        userdata.send_event(Event::WindowEvent {
+            window_id: RootWindowId(WindowId(window)),
+            event: WindowEvent::Pen { device_id: DEVICE_ID, pen },
+        });
+    }
+}
+
 /// Send one entry of a pen's frame history as pointer events.
 fn send_pen(
     window: HWND,
@@ -1251,6 +1261,12 @@ unsafe fn public_window_callback_inner(
     userdata: &WindowData,
 ) -> LRESULT {
     let mut result = ProcResult::DefWindowProc(wparam);
+
+    // With WinTab on, a pen's samples come before the driver's mouse messages.
+    if matches!(msg, WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONDOWN | WM_RBUTTONUP)
+    {
+        send_wintab(window, userdata, super::wintab::take(window));
+    }
 
     // Send new modifiers before sending key events.
     let mods_changed_callback = || match msg {
@@ -1418,6 +1434,7 @@ unsafe fn public_window_callback_inner(
         },
 
         WM_DESTROY => {
+            super::wintab::remove(window);
             use crate::event::WindowEvent::Destroyed;
             userdata.ime_reset_alive.store(false, Ordering::Release);
             unsafe { RevokeDragDrop(window) };
@@ -2361,6 +2378,7 @@ unsafe fn public_window_callback_inner(
         },
 
         WM_SETFOCUS => {
+            super::wintab::focus(window, true);
             let (active_focus_changed, caret) = {
                 let mut w = userdata.window_state_lock();
                 (w.set_focused(true), w.system_caret.set_focused(true))
@@ -2373,6 +2391,7 @@ unsafe fn public_window_callback_inner(
         },
 
         WM_KILLFOCUS => {
+            super::wintab::focus(window, false);
             let (active_focus_changed, caret) = {
                 let mut w = userdata.window_state_lock();
                 (w.set_focused(false), w.system_caret.set_focused(false))
@@ -2671,6 +2690,10 @@ unsafe fn public_window_callback_inner(
         },
 
         _ => {
+            if super::wintab::is_message(msg) {
+                let samples = super::wintab::message(window, msg, wparam, lparam);
+                send_wintab(window, userdata, samples);
+            }
             if msg == DESTROY_MSG_ID.get() {
                 unsafe { DestroyWindow(window) };
                 result = ProcResult::Value(0);

@@ -12,6 +12,58 @@ use crate::text::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct FamilyKey(pub(crate) usize);
 
+/// A text glyph and an emoji can share their first scalar (e.g. "1" and "1️⃣").
+/// Resolve the Unicode default only on cache misses, keeping ordinary text cheap.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum Presentation {
+    Default,
+    Text,
+    Emoji,
+}
+
+impl Presentation {
+    fn for_cluster(base: char, cluster: &str) -> Self {
+        if !cfg!(feature = "color_fonts") || base.len_utf8() == cluster.len() {
+            return Self::Default;
+        }
+        let rest = &cluster[base.len_utf8()..];
+        if rest.starts_with('\u{fe0e}') {
+            return Self::Text;
+        }
+        if base.is_ascii() {
+            // Digits, # and * are emoji bases only as part of keycaps.
+            if matches!(base, '0'..='9' | '#' | '*') && rest.ends_with('\u{20e3}') {
+                return Self::Emoji;
+            }
+            return Self::Default;
+        }
+        if rest.starts_with('\u{fe0f}')
+            || rest.contains('\u{200d}')
+            || matches!(rest.chars().next(), Some('\u{1f3fb}'..='\u{1f3ff}'))
+        {
+            return Self::Emoji;
+        }
+        Self::Default
+    }
+
+    #[cfg(feature = "color_fonts")]
+    fn wants_color(self, base: char) -> bool {
+        use unicode_properties::emoji::{EmojiStatus, UnicodeEmoji as _};
+
+        match self {
+            Self::Text => false,
+            Self::Emoji => base.emoji_status() != EmojiStatus::NonEmoji,
+            Self::Default => matches!(
+                base.emoji_status(),
+                EmojiStatus::EmojiPresentation
+                    | EmojiStatus::EmojiPresentationAndModifierBase
+                    | EmojiStatus::EmojiPresentationAndEmojiComponent
+                    | EmojiStatus::EmojiPresentationAndModifierAndEmojiComponent
+            ),
+        }
+    }
+}
+
 /// The fallback chain of one [`FontFamily`], and the caches for resolving chars against it.
 ///
 /// This is the only place that decides which face renders a given char:
@@ -26,11 +78,11 @@ pub(crate) struct Family {
     /// Configured fonts first, then any discovered by the [`FontProviders`].
     chain: Vec<FontFaceKey>,
 
-    /// Cache: `char → which face in the fallback chain owns this char`.
+    /// Cache: `(char, presentation) → which face in the fallback chain owns this char`.
     ///
-    /// Location-independent (fallback choice depends only on charmap support,
+    /// Location-independent (fallback choice depends on charmap support and presentation,
     /// not on variation coordinates).
-    face_cache: ahash::HashMap<char, FontFaceKey>,
+    face_cache: ahash::HashMap<(char, Presentation), FontFaceKey>,
 
     /// Lazily calculated: every supported char, and the names of the faces that have it.
     characters: Option<BTreeMap<char, Vec<String>>>,
@@ -114,10 +166,11 @@ impl Family {
         let Some(base_char) = cluster.chars().next() else {
             return self.notdef_face();
         };
-        if let Some(font_key) = self.face_cache.get(&base_char) {
+        let presentation = Presentation::for_cluster(base_char, cluster);
+        if let Some(font_key) = self.face_cache.get(&(base_char, presentation)) {
             return *font_key;
         }
-        self.resolve_slow(faces, providers, cluster, base_char)
+        self.resolve_slow(faces, providers, cluster, base_char, presentation)
     }
 
     #[cold]
@@ -127,11 +180,24 @@ impl Family {
         providers: &mut FontProviders,
         cluster: &str,
         c: char,
+        presentation: Presentation,
     ) -> FontFaceKey {
-        let font_key = self
-            // All the installed fonts, i.e. the configured ones
-            // and then the ones we have already discovered…
-            .find_face_for_char(c, faces)
+        // The base can be an ordinary text character in the primary font. Look for an
+        // installed color face before falling back to the usual order for that character.
+        #[cfg(feature = "color_fonts")]
+        let color = if presentation.wants_color(c) {
+            self.chain.iter().copied().find(|&key| {
+                faces.get_mut(key).is_some_and(|face| {
+                    face.has_color_tables() && face.glyph_id_resolution(c).is_some()
+                })
+            })
+        } else {
+            None
+        };
+        #[cfg(not(feature = "color_fonts"))]
+        let color: Option<FontFaceKey> = None;
+        let font_key = color
+            .or_else(|| self.find_face_for_char(c, faces))
             // …and if none of them has the char, ask the providers for a new font:
             .or_else(|| self.discover(faces, providers, cluster))
             // No font has the char, so we will render the `.notdef` glyph ("tofu"):
@@ -143,7 +209,7 @@ impl Family {
                 );
                 self.notdef_face()
             });
-        self.face_cache.insert(c, font_key);
+        self.face_cache.insert((c, presentation), font_key);
         font_key
     }
 
@@ -214,5 +280,47 @@ impl Family {
             }
             characters
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Presentation;
+
+    #[cfg(not(feature = "color_fonts"))]
+    #[test]
+    fn monochrome_builds_share_the_base_face_across_presentations() {
+        for cluster in ["1", "1️⃣", "❤︎", "❤️", "❤️‍🔥", "⚡", "⚡︎"] {
+            let base = cluster.chars().next().unwrap();
+            assert_eq!(
+                Presentation::for_cluster(base, cluster),
+                Presentation::Default
+            );
+        }
+    }
+
+    #[cfg(feature = "color_fonts")]
+    #[test]
+    fn text_and_emoji_with_the_same_base_do_not_share_a_cache_entry() {
+        for (text, emoji) in [
+            ("1", "1️⃣"),
+            ("#", "#⃣"),
+            ("*", "*️⃣"),
+            ("❤", "❤️"),
+            ("❤", "❤‍🔥"),
+            ("©", "©️"),
+            ("⚡︎", "⚡"),
+        ] {
+            let base = text.chars().next().unwrap();
+            let plain = Presentation::for_cluster(base, text);
+            let color = Presentation::for_cluster(base, emoji);
+            assert_ne!(plain, color);
+            assert!(!plain.wants_color(base), "{text}");
+            assert!(color.wants_color(base), "{emoji}");
+        }
+        for text in ["1", "1\u{fe0f}", "a\u{301}", "क्‍ष", "✖", "™"] {
+            let base = text.chars().next().unwrap();
+            assert!(!Presentation::for_cluster(base, text).wants_color(base));
+        }
     }
 }

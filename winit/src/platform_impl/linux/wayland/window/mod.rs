@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use sctk::reexports::client::protocol::wl_display::WlDisplay;
+use sctk::reexports::client::protocol::wl_shm::Format;
 use sctk::reexports::client::protocol::wl_surface::WlSurface;
 use sctk::reexports::client::{Proxy, QueueHandle};
 
@@ -14,11 +15,12 @@ use sctk::reexports::protocols::xdg::activation::v1::client::xdg_activation_v1::
 use sctk::shell::xdg::window::{Window as SctkWindow, WindowDecorations};
 use sctk::shell::WaylandSurface;
 
+use std::io;
 use tracing::warn;
 
 use crate::dpi::{LogicalSize, PhysicalPosition, PhysicalSize, Position, Size};
 use crate::error::{ExternalError, NotSupportedError, OsError as RootOsError};
-use crate::event::{Ime, WindowEvent};
+use crate::event::{ElementState, Ime, MouseButton, WindowEvent};
 use crate::event_loop::AsyncRequestSerial;
 use crate::platform_impl::{
     Fullscreen, MonitorHandle as PlatformMonitorHandle, OsError, PlatformIcon,
@@ -28,11 +30,12 @@ use crate::window::{
     WindowAttributes, WindowButtons, WindowLevel,
 };
 
+use super::clipboard::{premultiplied_argb, ClipboardFiles, DragIcon, DragImage};
 use super::event_loop::sink::EventSink;
 use super::output::MonitorHandle;
 use super::state::WinitState;
 use super::types::xdg_activation::XdgActivationTokenData;
-use super::{ActiveEventLoop, WaylandError, WindowId};
+use super::{ActiveEventLoop, DeviceId, WaylandError, WindowId};
 
 pub(crate) mod state;
 
@@ -516,6 +519,68 @@ impl Window {
     #[inline]
     pub fn set_cursor_visible(&self, visible: bool) {
         self.window_state.lock().unwrap().set_cursor_visible(visible);
+    }
+
+    /// Drags `files` out of the window, from the button held down on it.
+    pub fn start_file_drag(
+        &self,
+        files: &ClipboardFiles,
+        icon: Option<&DragIcon>,
+    ) -> io::Result<()> {
+        let image = icon.map(|icon| self.drag_image(icon)).transpose()?;
+        let window_id = crate::window::WindowId(self.window_id);
+        let clipboard = self.window_state.lock().unwrap().clipboard.clone();
+        clipboard.start_file_drag(window_id, self.window.wl_surface(), files, image)?;
+
+        // The compositor takes the pointer until the drop, so the window never hears the button
+        // go up.
+        let released = WindowEvent::MouseInput {
+            device_id: crate::event::DeviceId(crate::platform_impl::DeviceId::Wayland(DeviceId)),
+            state: ElementState::Released,
+            button: MouseButton::Left,
+        };
+        self.window_events_sink.lock().unwrap().push_window_event(released, self.window_id);
+        self.event_loop_awakener.ping();
+        Ok(())
+    }
+
+    fn drag_image(&self, icon: &DragIcon) -> io::Result<DragImage> {
+        let invalid = || io::Error::new(io::ErrorKind::InvalidInput, "the drag icon is not valid");
+        let scale = icon.scale.max(1);
+        let sized = icon.width > 0 && icon.width <= 1024 && icon.height > 0 && icon.height <= 1024;
+        if !sized
+            || scale > 8
+            || icon.width % scale != 0
+            || icon.height % scale != 0
+            || icon.rgba.len() != 4 * icon.width as usize * icon.height as usize
+        {
+            return Err(invalid());
+        }
+
+        let pool = self.window_state.lock().unwrap().custom_cursor_pool();
+        let mut pool = pool.lock().unwrap();
+        let (width, height) = (icon.width as i32, icon.height as i32);
+        let (buffer, canvas) = pool
+            .create_buffer(width, height, 4 * width, Format::Argb8888)
+            .map_err(|error| io::Error::new(io::ErrorKind::Other, error))?;
+        premultiplied_argb(&icon.rgba, canvas);
+
+        let surface = self.compositor.create_surface(&self.queue_handle);
+        if surface.version() >= 3 {
+            surface.set_buffer_scale(scale as i32);
+        }
+        Ok(DragImage { surface, buffer })
+    }
+
+    /// Makes the window another program exported as `handle` (`xdg_foreign`) this one's parent.
+    pub fn set_parent_from_handle(&self, handle: &str, modal: bool) -> io::Result<()> {
+        // A request string cannot hold a NUL, and the compositor's handles are short.
+        if handle.is_empty() || handle.len() > 1024 || handle.contains('\0') {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "not a window handle"));
+        }
+        self.window_state.lock().unwrap().set_foreign_parent(handle.to_owned(), modal)?;
+        self.event_loop_awakener.ping();
+        Ok(())
     }
 
     pub fn request_user_attention(&self, request_type: Option<UserAttentionType>) {

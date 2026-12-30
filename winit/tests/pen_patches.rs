@@ -11,6 +11,9 @@ mod event {
 #[path = "../src/platform_impl/windows/pointer_pen.rs"]
 mod pointer_pen;
 
+#[path = "../src/platform_impl/windows/wintab_pen.rs"]
+mod wintab_pen;
+
 #[path = "../src/platform_impl/macos/pen.rs"]
 mod macos_pen;
 

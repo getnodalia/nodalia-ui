@@ -1024,6 +1024,13 @@ impl Window {
     }
 
     #[inline]
+    pub fn set_wintab(&self, enabled: bool) {
+        let window = self.window;
+        // A WinTab context belongs to the thread that runs the window.
+        self.thread_executor.execute_in_thread(move || super::wintab::set_enabled(window, enabled));
+    }
+
+    #[inline]
     pub fn set_undecorated_shadow(&self, shadow: bool) {
         let window = self.window;
         let window_state = Arc::clone(&self.window_state);

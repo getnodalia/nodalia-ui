@@ -273,6 +273,14 @@ pub trait WindowExtWindows {
     /// Whether to show or hide the window icon in the taskbar.
     fn set_skip_taskbar(&self, skip: bool);
 
+    /// Read pens through WinTab 1.4, for a tablet whose driver has Windows Ink turned off: the
+    /// driver moves the mouse, and [`WindowEvent::Pen`] carries the pressure, tilt, rotation and
+    /// eraser end. Off by default, where Windows Ink pens report by themselves. Without a WinTab
+    /// driver this only logs a warning.
+    ///
+    /// [`WindowEvent::Pen`]: crate::event::WindowEvent::Pen
+    fn set_wintab(&self, enabled: bool);
+
     /// Shows or hides the background drop shadow for undecorated windows.
     ///
     /// Enabling the shadow causes a thin 1px line to appear on the top of the window.
@@ -372,6 +380,11 @@ impl WindowExtWindows for Window {
     #[inline]
     fn set_skip_taskbar(&self, skip: bool) {
         self.window.set_skip_taskbar(skip)
+    }
+
+    #[inline]
+    fn set_wintab(&self, enabled: bool) {
+        self.window.set_wintab(enabled)
     }
 
     #[inline]
