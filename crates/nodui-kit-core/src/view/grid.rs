@@ -4,6 +4,7 @@ use super::{
     Event, EventCx, Key, LayoutCx, MOST_ROWS, Role, RowHeights, Scroll, Semantics, Signal, View,
     Widget,
 };
+use crate::event::Cursor;
 use crate::geometry::{Constraints, Point, Size};
 use alloc::rc::Rc;
 use core::ops::Range;
@@ -397,6 +398,9 @@ impl Widget for Table {
     fn clips(&self) -> bool {
         true
     }
+    fn cursor(&self) -> Option<Cursor> {
+        self.input.as_ref()?.cursor()
+    }
     fn focusable(&self) -> bool {
         true
     }
@@ -552,7 +556,6 @@ impl Widget for Row {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::event::Cursor;
     use crate::event::{Button, Modifiers, Pointer, PointerKind, WheelSource};
     use crate::geometry::Rect;
     use crate::scene::{Command, FixedMeasurer};
@@ -1361,6 +1364,101 @@ mod tests {
             button: Button::Primary,
         });
         assert_eq!(range(), ((1, right), (3, 0)), "a drag takes several");
+    }
+
+    #[test]
+    fn a_secondary_press_chooses_the_cell_unless_it_is_already_chosen() {
+        let selection = GridSelection::new(sheet());
+        let mut ui = selectable(&selection);
+        let secondary = |ui: &mut Ui, x: f32, y: f32| {
+            ui.event(&Event::PointerDown {
+                pointer: Pointer::mouse(x, y),
+                button: Button::Secondary,
+            });
+            ui.event(&Event::PointerUp {
+                pointer: Pointer::mouse(x, y),
+                button: Button::Secondary,
+            });
+        };
+        assert!(selection.select(0, 0, false));
+        assert!(selection.select(2, 2, true));
+        secondary(&mut ui, 90.0, 26.0);
+        let range = selection.current().unwrap();
+        assert_eq!((range.anchor, range.active), ((0, 0), (2, 2)), "inside");
+        secondary(&mut ui, 250.0, 90.0);
+        let range = selection.current().unwrap();
+        assert_eq!((range.anchor, range.active), ((4, 3), (4, 3)), "outside");
+    }
+
+    #[test]
+    fn dragging_the_corner_of_the_selection_fills_along_one_axis() {
+        let grid = sheet();
+        let filled = Rc::new(core::cell::RefCell::new(Vec::new()));
+        let log = Rc::clone(&filled);
+        let selection = GridSelection::new(grid.clone())
+            .fillable(move |from, to| log.borrow_mut().push((from, to)));
+        let mut ui = selectable(&selection);
+        let cell = |row: usize, column: usize| {
+            let (left, width) = grid.columns.geometry(column);
+            let (top, height) = grid.rows.geometry(row);
+            (left as f32, top as f32, width, height)
+        };
+        let middle = |row, column| {
+            let (x, y, width, height) = cell(row, column);
+            (x + width / 2.0, y + height / 2.0)
+        };
+        let corner = |row, column| {
+            let (x, y, width, height) = cell(row, column);
+            (x + width, y + height)
+        };
+        let up = |x, y| Event::PointerUp {
+            pointer: Pointer::mouse(x, y),
+            button: Button::Primary,
+        };
+        let range = |anchor, active| CellRange { anchor, active };
+        assert!(selection.select(0, 0, false));
+        assert!(selection.select(1, 1, true));
+        assert!(selection.fill_handle(1, 1).get());
+        assert!(!selection.fill_handle(0, 0).get());
+
+        let (x, y) = corner(1, 1);
+        assert!(ui.event(&Event::PointerMove(Pointer::mouse(x, y))));
+        assert_eq!(ui.cursor(), Cursor::Crosshair);
+        assert!(ui.event(&mouse_down(x, y)));
+        let (x, y) = middle(4, 2);
+        assert!(ui.event(&drag(x, y)));
+        assert!(selection.filling(4, 1).get(), "the longer way wins");
+        assert!(!selection.filling(4, 2).get());
+        assert!(!selection.filling(1, 1).get(), "not the source");
+        assert!(filled.borrow().is_empty());
+        assert!(ui.event(&up(x, y)));
+        assert!(!selection.filling(4, 1).get());
+        assert_eq!(
+            filled.borrow_mut().pop(),
+            Some((range((0, 0), (1, 1)), range((0, 0), (4, 1))))
+        );
+        assert_eq!(selection.current(), Some(range((0, 0), (4, 1))));
+
+        // Escape drops it.
+        let (x, y) = corner(4, 1);
+        assert!(ui.event(&mouse_down(x, y)));
+        let (x, y) = middle(4, 4);
+        assert!(ui.event(&drag(x, y)));
+        ui.event(&Event::Key {
+            key: Key::Escape,
+            modifiers: Modifiers::NONE,
+        });
+        ui.event(&up(x, y));
+        assert!(filled.borrow().is_empty());
+        assert_eq!(selection.current(), Some(range((0, 0), (4, 1))));
+
+        // Back inside the selection nothing is written.
+        let (x, y) = corner(4, 1);
+        assert!(ui.event(&mouse_down(x, y)));
+        let (x, y) = middle(2, 0);
+        assert!(ui.event(&drag(x, y)));
+        assert!(ui.event(&up(x, y)));
+        assert!(filled.borrow().is_empty());
     }
 
     #[test]
