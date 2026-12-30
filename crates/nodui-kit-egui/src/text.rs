@@ -2,7 +2,7 @@
 
 use alloc::sync::Arc;
 use core::any::Any;
-use core::cell::OnceCell;
+use core::cell::{OnceCell, RefCell};
 use core::ops::Range;
 
 use egui::epaint::text::cursor::LayoutCursor;
@@ -12,24 +12,17 @@ use egui::text_selection::accesskit_text::update_accesskit_for_text_widget;
 use egui::text_selection::text_cursor_state::{ccursor_next_word, ccursor_previous_word};
 use egui::{Context, Galley, Rangef};
 use nodui_kit_core::geometry::{Point, Rect, Size};
-use nodui_kit_core::text::{Caret, Motion, Selection, TextLayout};
+use nodui_kit_core::text::{
+    Caret, Motion, Selection, SelectionRows, TextLayout, TextOffsets, logical_line, paragraph_range,
+};
 
 /// A galley, answering in bytes what egui answers in characters.
 pub struct Shaped {
     pub galley: Arc<Galley>,
     /// How high a row is that has no characters.
     row_height: f32,
-    /// How many characters start before each block of bytes, and in the whole text.
-    before: OnceCell<Vec<usize>>,
-}
-
-/// Counting is a hundred times faster than keeping where each character starts, and in a long text it is
-/// done after every key.
-const BLOCK: usize = 256;
-
-/// How many characters start in these bytes.
-fn count(bytes: &[u8]) -> usize {
-    bytes.iter().filter(|b| **b & 0xC0 != 0x80).count()
+    offsets: OnceCell<TextOffsets>,
+    rows: RefCell<SelectionRows>,
 }
 
 impl Shaped {
@@ -37,7 +30,8 @@ impl Shaped {
         Self {
             galley,
             row_height,
-            before: OnceCell::new(),
+            offsets: OnceCell::new(),
+            rows: RefCell::default(),
         }
     }
 
@@ -45,33 +39,16 @@ impl Shaped {
         self.galley.text()
     }
 
-    fn before(&self) -> &[usize] {
-        self.before.get_or_init(|| {
-            let blocks = self.text().as_bytes().chunks(BLOCK).map(count);
-            let sums = blocks.scan(0, |sum, n| {
-                *sum += n;
-                Some(*sum)
-            });
-            core::iter::once(0).chain(sums).collect()
-        })
+    fn offsets(&self) -> &TextOffsets {
+        self.offsets.get_or_init(|| TextOffsets::new(self.text()))
     }
 
     fn to_char(&self, byte: usize) -> CharIndex {
-        let bytes = self.text().as_bytes();
-        let byte = byte.min(bytes.len());
-        let block = byte / BLOCK;
-        let before = self.before().get(block).copied().unwrap_or_default();
-        CharIndex(before + bytes.get(block * BLOCK..byte).map_or(0, count))
+        CharIndex(self.offsets().scalar(self.text(), byte))
     }
 
     fn to_byte(&self, index: CharIndex) -> usize {
-        let text = self.text();
-        let block = self.before().partition_point(|n| *n <= index.0);
-        let block = block.saturating_sub(1);
-        let before = self.before().get(block).copied().unwrap_or_default();
-        let bytes = text.as_bytes().iter().enumerate().skip(block * BLOCK);
-        let mut starts = bytes.filter(|(_, b)| **b & 0xC0 != 0x80);
-        starts.nth(index.0 - before).map_or(text.len(), |(i, _)| i)
+        self.offsets().byte(self.text(), index.0)
     }
 
     pub fn cursor(&self, caret: Caret) -> CCursor {
@@ -86,15 +63,6 @@ impl Shaped {
             index: self.to_byte(cursor.index),
             after: cursor.prefer_next_row,
         }
-    }
-
-    fn line(&self, index: usize) -> Range<usize> {
-        let text = self.text();
-        let index = index.min(text.len());
-        let end = |c: char| matches!(c, '\n' | '\r');
-        let before = text.get(..index).and_then(|t| t.rfind(end));
-        let after = text.get(index..).and_then(|t| t.find(end));
-        before.map_or(0, |i| i + 1)..after.map_or(text.len(), |i| index + i)
     }
 }
 
@@ -155,21 +123,18 @@ impl TextLayout for Shaped {
 
     fn word(&self, index: usize) -> Range<usize> {
         // Never past the line, or the end of a line would count as a word.
-        let line = self.line(index);
+        let line = logical_line(self.text(), index);
         let text = self.text().get(line.clone()).unwrap_or_default();
         let first = self.to_char(line.start);
-        let at = CCursor::new(CharIndex(self.to_char(index).0.saturating_sub(first.0)));
+        let at = CCursor::new(CharIndex(
+            self.to_char(index.min(line.end)).0.saturating_sub(first.0),
+        ));
         let byte = |cursor: CCursor| self.to_byte(first + cursor.index.0);
         byte(ccursor_previous_word(text, at))..byte(ccursor_next_word(text, at))
     }
 
     fn paragraph(&self, index: usize) -> Range<usize> {
-        let line = self.line(index);
-        let rest = self.text().get(line.end..).unwrap_or_default();
-        let end = ["\r\n", "\n", "\r"]
-            .into_iter()
-            .find(|end| rest.starts_with(end));
-        line.start..line.end + end.map_or(0, str::len)
+        paragraph_range(self.text(), index)
     }
 
     fn rects(&self, range: Range<usize>) -> Vec<Rect> {
@@ -177,12 +142,18 @@ impl TextLayout for Shaped {
         let corner = galley.rect.min;
         let (from, to) = (self.to_char(range.start).0, self.to_char(range.end).0);
         let mut rects = Vec::new();
-        let mut first = 0;
-        for (index, placed) in galley.rows.iter().enumerate() {
+        if from >= to {
+            return rects;
+        }
+        let (row, mut first) = self
+            .rows
+            .borrow_mut()
+            .locate(&galley.rows, from, |r| r.char_count_including_newline().0);
+        for (index, placed) in galley.rows.iter().enumerate().skip(row) {
             let count = placed.char_count_excluding_newline().0;
             let next = first + placed.char_count_including_newline().0;
             let has = from.max(first)..to.min(next);
-            if first >= to && index > 0 {
+            if first >= to {
                 break;
             }
             if has.start < has.end {

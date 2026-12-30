@@ -53,6 +53,7 @@ mod motion;
 pub mod overlay;
 pub mod reactive;
 pub mod region;
+mod rows;
 pub mod scene;
 pub mod text;
 pub mod tree;

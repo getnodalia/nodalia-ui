@@ -14,7 +14,7 @@ use core::cell::RefCell;
 use core::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
 
-use crate::access::{SemanticNode, Semantics};
+use crate::access::{Role, SemanticNode, Semantics, TreeAction};
 use crate::event::{Button, Cursor, Event, Key, PointerKind, WheelSource};
 use crate::geometry::{Constraints, Point, Rect, Size};
 use crate::overlay::{Overlay, OverlayKind};
@@ -67,8 +67,24 @@ pub trait Widget: 'static {
         None
     }
 
+    /// Describe a virtual outline child by its stable key, when applicable.
+    fn tree_item(&self, _key: u64) -> Option<Semantics> {
+        None
+    }
+
+    /// Handle an action on a current child without synthesizing input.
+    fn tree_action(&self, _key: u64, _action: TreeAction) -> bool {
+        false
+    }
+
     /// Whether children are cut off at the edges of the element.
     fn clips(&self) -> bool {
+        false
+    }
+
+    /// Whether a predominantly horizontal touch drag can begin scrolling here.
+    /// Vertical scroll areas leave this false so a sideways swipe stays with the child.
+    fn accepts_horizontal_pan(&self) -> bool {
         false
     }
 
@@ -240,9 +256,14 @@ pub struct Ui {
     touched: Vec<NodeId>,
     damage: Region,
     work: Work,
+    // Resizing and changing the font atlas can move targets before the next paint.
+    refit_before_input: bool,
+    input_work: Work,
     built: usize,
     focus: Option<NodeId>,
     capture: Option<NodeId>,
+    /// Only the button that began the gesture can finish it.
+    capture_button: Button,
     /// Whether a finger that has it may scroll instead.
     capture_yields: bool,
     /// The elements under the pointer, outermost first.
@@ -312,9 +333,12 @@ impl Ui {
             touched: Vec::new(),
             damage: Region::default(),
             work: Work::default(),
+            refit_before_input: true,
+            input_work: Work::default(),
             built: 0,
             focus: None,
             capture: None,
+            capture_button: Button::Primary,
             capture_yields: false,
             hovered: Vec::new(),
             pointer: None,
@@ -491,6 +515,7 @@ impl Ui {
     pub fn resize(&mut self, size: Size) {
         if size != self.size {
             self.size = size;
+            self.refit_before_input = true;
             self.damage.clear();
             self.damage.add(Rect::from_size(Point::ZERO, size));
             if let Some(root) = self.root {
@@ -505,6 +530,7 @@ impl Ui {
     pub fn set_overlay_bounds(&mut self, bounds: Rect) {
         if self.overlay_bounds != Some(bounds) {
             self.overlay_bounds = Some(bounds);
+            self.refit_before_input |= !self.overlays.is_empty();
             self.refit_overlays();
         }
     }
@@ -534,6 +560,7 @@ impl Ui {
 
     /// Lay out and paint everything again: the fonts or the scale changed.
     pub fn invalidate_all(&mut self) {
+        self.refit_before_input = true;
         self.fonts += 1;
         let ids: Vec<NodeId> = self.ids().collect();
         for id in ids {
@@ -707,10 +734,24 @@ impl Ui {
         }
     }
 
+    /// Resolve initial geometry and display changes before looking up an input target.
+    /// Event dispatch and directed actions do this automatically. Hosts routing by
+    /// semantic node can call this before querying the tree. Repeated calls without
+    /// another geometry change do no work. Painting, damage and accounting stay
+    /// with the next [`Self::update`].
+    pub fn prepare_input(&mut self) {
+        if core::mem::take(&mut self.refit_before_input) {
+            core::mem::swap(&mut self.work, &mut self.input_work);
+            self.arrange();
+            core::mem::swap(&mut self.work, &mut self.input_work);
+        }
+    }
+
     /// Bring everything up to date and return what has to be drawn again. Empty means that the window
     /// already shows the right thing.
     pub fn update(&mut self) -> Region {
-        self.work = Work::default();
+        self.refit_before_input = false;
+        self.work = core::mem::take(&mut self.input_work);
         self.arrange();
         // What moved may be under a pointer that did not.
         let moved = self.work.laid_out + self.work.moved > 0;
@@ -1111,7 +1152,24 @@ impl Ui {
         self.visit(|id, node, _| {
             let above = node.parent.and_then(|p| inside.get(&p).copied());
             let widget = node.widget.as_ref();
-            if let Some(semantics) = widget.and_then(|w| untracked(|| w.semantics())) {
+            let mut info = widget.and_then(|w| untracked(|| w.semantics()));
+            // The row already has an identity. Keep its label and all descendant
+            // controls without mounting an extra view or adding a tab stop.
+            if matches!(
+                info.as_ref().map(|s| s.role),
+                None | Some(Role::Label | Role::Group)
+            ) && let Some(parent) = node.parent.and_then(|p| self.node(p))
+                && let Some(owner) = parent.widget.as_ref()
+                && let Some(item) = untracked(|| owner.tree_item(node.key))
+            {
+                let row = info.get_or_insert_with(|| Semantics::new(item.role));
+                row.role = item.role;
+                row.position = item.position;
+                if item.label.is_some() {
+                    row.label = item.label;
+                }
+            }
+            if let Some(semantics) = info {
                 nodes.push(SemanticNode {
                     id,
                     parent: above,
@@ -1294,11 +1352,35 @@ impl Ui {
     }
 
     /// Whether an element is enabled, and no dialog is in front of it.
-    fn is_reached(&self, id: NodeId) -> bool {
+    fn is_reached(&mut self, id: NodeId) -> bool {
+        // A resize may have unmounted the requested row or changed its enabled state.
+        self.prepare_input();
         let holding = self.holding();
         let within = self.overlay_of(id).map(|(id, _)| id);
         let reached = holding.is_empty() || holding.iter().any(|(id, _)| Some(*id) == within);
         reached && self.is_enabled(id)
+    }
+
+    /// Direct an assistive request to a mounted outline row. Stale ids,
+    /// disabled trees and controls behind a modal cannot take focus.
+    pub fn tree_action(&mut self, id: NodeId, action: TreeAction) -> bool {
+        if !self.is_reached(id) {
+            return false;
+        }
+        let Some(node) = self.node(id) else {
+            return false;
+        };
+        let Some(parent) = node.parent else {
+            return false;
+        };
+        let Some(owner) = self.node(parent).and_then(|n| n.widget.as_ref()) else {
+            return false;
+        };
+        if !untracked(|| owner.tree_action(node.key, action)) {
+            return false;
+        }
+        self.set_focus(Some(parent));
+        true
     }
 
     /// Press an element as an assistive technology does, without a pointer.
@@ -1322,7 +1404,14 @@ impl Ui {
     /// the event counts as unused: the host can give it to what comes next, or send Tab again to start
     /// over.
     pub fn event(&mut self, event: &Event) -> bool {
+        self.prepare_input();
         match event {
+            Event::PointerDown { button, .. } | Event::PointerUp { button, .. }
+                if self.capture.is_some() && self.capture_button != *button =>
+            {
+                // A chord must not transfer focus or release the active drag.
+                false
+            }
             Event::PointerDown { pointer, button } => {
                 self.hover(Some(pointer.position));
                 let target = self.hit(pointer.position);
@@ -1444,14 +1533,30 @@ impl Ui {
             touch.trail.retain(|(then, _)| now - then <= TOUCH_TRAIL);
             touch.trail.push((now, at));
         }
+        let mut horizontal = false;
         if !touch.scrolls {
             // Something that follows the pointer, like the thumb of a scroll bar, keeps it.
             let kept = self.capture.is_some() && !self.capture_yields;
             let (across, along) = (moved.x.abs(), moved.y.abs());
-            if kept || across > TOUCH_SLOP && across > along {
+            if kept {
                 return false;
             }
-            if along <= TOUCH_SLOP {
+            if across > TOUCH_SLOP && across > along {
+                let mut path = touch.target.into_iter().chain(self.ancestors(touch.target));
+                let Some(owner) = path.find(|id| {
+                    self.node(*id).is_some_and(|node| {
+                        node.enabled
+                            && node
+                                .widget
+                                .as_ref()
+                                .is_some_and(|w| w.accepts_horizontal_pan())
+                    })
+                }) else {
+                    return false;
+                };
+                horizontal = true;
+                touch.target = Some(owner);
+            } else if along <= TOUCH_SLOP {
                 self.touch = Some(touch);
                 return false;
             }
@@ -1475,13 +1580,16 @@ impl Ui {
             if found.is_none() && !self.outer_scroll {
                 found = self.first_to_use(touch.target, &over);
             }
+            // Even at an edge with bounce disabled, a pan is no longer a tap.
+            if (horizontal || found.is_some())
+                && let Some(pressed) = self.capture.take()
+            {
+                self.send(pressed, &Event::PointerCancel);
+            }
             if found.is_none() {
                 return false;
             }
             (touch.target, touch.scrolls) = (found, true);
-            if let Some(pressed) = self.capture.take() {
-                self.send(pressed, &Event::PointerCancel);
-            }
         }
         touch.last = at;
         self.touch = Some(touch);
@@ -1638,6 +1746,11 @@ impl Ui {
             self.request_paint(id);
         }
         if let Some(yields) = capture {
+            if let Event::PointerDown { button, .. } = event {
+                self.capture_button = button;
+            } else if self.capture.is_none() {
+                self.capture_button = Button::Primary;
+            }
             (self.capture, self.capture_yields) = (Some(id), yields);
         }
         if let Some(wait) = frame {
@@ -1901,5 +2014,135 @@ impl EventCx {
     /// Whether what scrolls may give way past its ends.
     pub fn bounces(&self) -> bool {
         self.bounce && self.frame_time > 0.0
+    }
+}
+
+#[cfg(test)]
+mod display_changes {
+    use super::*;
+    use crate::{
+        event::Pointer,
+        scene::FixedMeasurer,
+        view::{button, row, text},
+    };
+    use core::cell::Cell;
+
+    #[test]
+    fn the_first_click_can_arrive_before_the_first_paint() {
+        let clicked = Rc::new(Cell::new(false));
+        let flag = Rc::clone(&clicked);
+        let view = button("Apply", move || flag.set(true), |_| text("Apply"));
+        let mut ui = Ui::new(view, Size::new(120., 40.), Rc::new(FixedMeasurer));
+        let pointer = Pointer::mouse(22., 9.);
+        assert!(ui.event(&Event::PointerDown {
+            pointer,
+            button: Button::Primary,
+        }));
+        assert!(ui.event(&Event::PointerUp {
+            pointer,
+            button: Button::Primary,
+        }));
+        assert!(clicked.get());
+        assert_eq!(ui.work(), Work::default());
+        assert!(!ui.update().is_empty());
+        assert!(ui.work().laid_out > 0);
+        assert!(ui.work().painted > 0);
+        assert!(ui.update().is_empty());
+        assert_eq!(ui.work(), Work::default());
+    }
+
+    #[test]
+    fn a_secondary_release_cannot_steal_a_press_before_cancellation() {
+        let clicked = Rc::new(Cell::new(false));
+        let flag = Rc::clone(&clicked);
+        let view = button("Apply", move || flag.set(true), |_| text("Apply"));
+        let mut ui = Ui::new(view, Size::new(120., 40.), Rc::new(FixedMeasurer));
+        let pointer = Pointer::mouse(22., 9.);
+        let down = Event::PointerDown {
+            pointer,
+            button: Button::Primary,
+        };
+        let up = |button| Event::PointerUp { pointer, button };
+        assert!(ui.event(&down));
+        let owner = ui.capture;
+        assert!(owner.is_some());
+        ui.event(&up(Button::Secondary));
+        assert_eq!(ui.capture, owner);
+        ui.event(&Event::PointerCancel);
+        ui.event(&up(Button::Primary));
+        assert!(!clicked.get());
+        assert!(ui.event(&down));
+        assert!(ui.event(&up(Button::Primary)));
+        assert!(clicked.get());
+    }
+
+    #[test]
+    fn resize_during_a_press_keeps_capture_and_updates_the_release_bounds() {
+        let picked = Rc::new(Cell::new(""));
+        let option = |name: &'static str| {
+            let selected = Rc::clone(&picked);
+            button(name, move || selected.set(name), |_| text(name)).flex(1.)
+        };
+        let mut ui = Ui::new(
+            row([option("Left"), option("Right")]),
+            Size::new(360., 60.),
+            Rc::new(FixedMeasurer),
+        );
+        ui.update();
+        let pointer = Pointer::mouse(123., 9.);
+        let down = Event::PointerDown {
+            pointer,
+            button: Button::Primary,
+        };
+        let up = Event::PointerUp {
+            pointer,
+            button: Button::Primary,
+        };
+        assert!(ui.event(&down));
+        assert!(ui.capture.is_some());
+        ui.update();
+        ui.resize(Size::new(168., 60.));
+        assert!(ui.event(&up));
+        assert!(ui.capture.is_none());
+        assert_eq!(picked.get(), "");
+        assert!(!ui.update().is_empty());
+        assert!(ui.work().laid_out > 0);
+        assert_eq!(ui.work().built, 0);
+        assert!(ui.event(&down));
+        assert!(ui.event(&up));
+        assert_eq!(picked.get(), "Right");
+        ui.update();
+        assert!(ui.update().is_empty());
+        assert_eq!(ui.work(), Work::default());
+    }
+
+    #[test]
+    fn pending_layout_is_visible_to_semantics_without_losing_damage_or_work() {
+        let mut ui = Ui::new(
+            row([button("Apply", || {}, |_| text("Apply")).flex(1.)]),
+            Size::new(360., 60.),
+            Rc::new(FixedMeasurer),
+        );
+        ui.update();
+        let last = ui.work();
+        let outside = Point::new(270., 9.);
+        let button_bounds = |ui: &Ui| {
+            ui.semantics()
+                .into_iter()
+                .find(|node| node.semantics.role == Role::Button)
+                .unwrap()
+                .bounds
+        };
+        assert!(button_bounds(&ui).contains(outside));
+        ui.resize(Size::new(168., 60.));
+        ui.prepare_input();
+        assert!(!button_bounds(&ui).contains(outside));
+        ui.prepare_input();
+        assert_eq!(ui.work(), last);
+        assert!(!ui.update().is_empty());
+        assert!(ui.work().laid_out > 0);
+        assert_eq!(ui.work().built, 0);
+        assert!(ui.update().is_empty());
+        assert_eq!(ui.work(), Work::default());
     }
 }

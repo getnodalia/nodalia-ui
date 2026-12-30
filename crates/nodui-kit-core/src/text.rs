@@ -3,7 +3,13 @@
 //! The host lays text out, because it has the fonts and knows the scripts. What it returns answers
 //! every question an editor has, so that the editor itself knows nothing of either.
 
+mod offsets;
+mod selection;
+pub use offsets::TextOffsets;
+pub use selection::{SelectionRows, logical_line, paragraph_range};
+
 use core::any::Any;
+use core::cell::OnceCell;
 use core::ops::Range;
 
 use crate::geometry::{Point, Rect, Size};
@@ -154,6 +160,8 @@ pub trait TextLayout: 'static {
 /// See [`FixedMeasurer`](crate::scene::FixedMeasurer).
 pub(crate) struct FixedLayout {
     text: String,
+    offsets: OnceCell<TextOffsets>,
+    widest: usize,
     /// Without what ends a line.
     rows: Vec<Range<usize>>,
     advance: f32,
@@ -170,14 +178,17 @@ impl FixedLayout {
             usize::MAX
         };
         let mut rows = Vec::new();
+        let mut widest = 0;
         let mut start = 0;
         let mut count = 0;
         for (i, c) in text.char_indices() {
             if c == '\n' && style.wrap == Wrap::Words {
+                widest = widest.max(count);
                 rows.push(start..i);
                 (start, count) = (i + 1, 0);
             } else {
                 if count == per_row {
+                    widest = widest.max(count);
                     rows.push(start..i);
                     (start, count) = (i, 0);
                 }
@@ -187,6 +198,8 @@ impl FixedLayout {
         rows.push(start..text.len());
         Self {
             text: text.to_owned(),
+            offsets: OnceCell::new(),
+            widest: widest.max(count),
             rows,
             advance,
             height: style.size * 1.25,
@@ -211,12 +224,20 @@ impl FixedLayout {
         }
     }
 
+    fn offsets(&self) -> &TextOffsets {
+        self.offsets.get_or_init(|| TextOffsets::new(&self.text))
+    }
+
     fn x(&self, row: usize, index: usize) -> f32 {
         let start = self.rows.get(row).map_or(0, |r| r.start);
-        self.slice(start..index.min(self.text.len()))
-            .chars()
-            .count() as f32
-            * self.advance
+        let end = floor(&self.text, index);
+        let count = if end.saturating_sub(start) <= 256 {
+            self.slice(start..end).chars().count()
+        } else {
+            let map = self.offsets();
+            map.scalar(&self.text, end) - map.scalar(&self.text, start)
+        };
+        count as f32 * self.advance
     }
 
     fn at_x(&self, row: usize, x: f32) -> Caret {
@@ -228,6 +249,15 @@ impl FixedLayout {
         } else {
             0
         };
+        if count > 256 && range.len() > 256 {
+            let map = self.offsets();
+            let at = map.scalar(&self.text, range.start).saturating_add(count);
+            let index = map.byte(&self.text, at).min(range.end);
+            return Caret {
+                index,
+                after: index < range.end,
+            };
+        }
         let line = self.slice(range.clone());
         let along = line.char_indices().nth(count).map(|(i, _)| i);
         Caret {
@@ -247,10 +277,8 @@ impl TextLayout for FixedLayout {
     }
 
     fn size(&self) -> Size {
-        let count = |r: &Range<usize>| self.slice(r.clone()).chars().count();
-        let widest = self.rows.iter().map(count).max().unwrap_or(0);
         Size::new(
-            widest as f32 * self.advance,
+            self.widest as f32 * self.advance,
             self.rows.len() as f32 * self.height,
         )
     }
@@ -331,14 +359,18 @@ impl TextLayout for FixedLayout {
     }
 
     fn paragraph(&self, index: usize) -> Range<usize> {
-        let (start, _) = self.go(Caret::new(index), Motion::ParagraphStart, None);
-        let (end, _) = self.go(Caret::new(index), Motion::ParagraphEnd, None);
-        start.index..(end.index + 1).min(self.text.len())
+        paragraph_range(&self.text, index)
     }
 
     fn rects(&self, range: Range<usize>) -> Vec<Rect> {
-        let rows = self.rows.iter().enumerate();
-        rows.filter(|(_, r)| r.start < range.end && range.start <= r.end)
+        let first = self.rows.partition_point(|r| r.end < range.start);
+        self.rows
+            .get(first..)
+            .unwrap_or_default()
+            .iter()
+            .take_while(|r| r.start < range.end)
+            .enumerate()
+            .map(|(i, r)| (i + first, r))
             .map(|(row, r)| {
                 let (from, to) = (range.start.max(r.start), range.end.min(r.end));
                 // The end of a line is something that can be selected too.
@@ -355,5 +387,25 @@ impl TextLayout for FixedLayout {
     fn sides(&self, selection: Selection) -> [Caret; 2] {
         let range = selection.range();
         [Caret::new(range.start), Caret::new(range.end)]
+    }
+}
+
+#[test]
+fn triple_click_uses_logical_lines_including_the_whole_separator() {
+    let source = "ñ\r\n日\ré\n\n";
+    let layout = FixedLayout::new(source, TextStyle::new(8.0), f32::INFINITY);
+    for (index, expected) in [
+        (0, 0..4),
+        (1, 0..4),
+        (2, 0..4),
+        (3, 0..4),
+        (4, 4..8),
+        (6, 4..8),
+        (7, 4..8),
+        (8, 8..11),
+        (11, 11..12),
+        (usize::MAX, 12..12),
+    ] {
+        assert_eq!(layout.paragraph(index), expected, "index {index}");
     }
 }

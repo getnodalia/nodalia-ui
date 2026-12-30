@@ -9,12 +9,13 @@
 use alloc::rc::Rc;
 use core::cell::{Cell, RefCell};
 
-use crate::access::{Role, Semantics};
+use crate::access::{Role, Semantics, TreeAction};
 use crate::event::{Button, Cursor, Event, Key, WheelSource};
 use crate::geometry::{Constraints, Point, Rect, Size};
 use crate::motion::{self, Fade, Give, Moving};
 use crate::overlay::{Overlay, OverlayKind, Placement};
 use crate::reactive::{Memo, Signal, Tracker};
+pub use crate::rows::RowHeights;
 use crate::scene::{Color, Command, Painter, Stroke, TextStyle};
 use crate::tree::{EventCx, LayoutCx, Widget};
 
@@ -36,7 +37,7 @@ impl View {
         }
     }
 
-    /// Take a share of the free space in a [`row`] or [`column`], in proportion to `share`.
+    /// Take a share of the free space in a [`row`] or [`column()`], in proportion to `share`.
     pub fn flex(mut self, share: f32) -> Self {
         self.flex = if share.is_finite() {
             share.max(0.0)
@@ -617,16 +618,36 @@ impl Scroll {
         }
     }
 
+    fn step_item(&self, sizes: &RowHeights, forward: bool) -> bool {
+        let offset = self.at();
+        let index = sizes.row_at(offset);
+        let target = if forward {
+            sizes.top(index.saturating_add(1))
+        } else if sizes.top(index) < offset {
+            sizes.top(index)
+        } else {
+            sizes.top(index.saturating_sub(1))
+        };
+        self.scroll_to(target)
+    }
+
     /// The wheel, the fingers and the keys. `line` is what an arrow moves.
     fn event(&self, cx: &mut EventCx, event: &Event, line: f64) -> bool {
+        self.axis_event(cx, event, line, false)
+    }
+
+    fn axis_event(&self, cx: &mut EventCx, event: &Event, line: f64, horizontal: bool) -> bool {
         let (at, page) = (self.at(), self.view.get());
+        let along = |point: Point| if horizontal { point.x } else { point.y };
         match event {
             Event::Wheel { delta, source, .. } => match source {
                 // Its end is only the end for a wheel, and what is beyond may scroll.
-                WheelSource::Wheel => self.scroll_to(at + f64::from(delta.y)),
-                source => self.pull(cx, f64::from(delta.y), *source, false),
+                WheelSource::Wheel => self.scroll_to(at + f64::from(along(*delta))),
+                source => self.pull(cx, f64::from(along(*delta)), *source, false),
             },
-            Event::Overscroll { delta, source } => self.pull(cx, f64::from(delta.y), *source, true),
+            Event::Overscroll { delta, source } => {
+                self.pull(cx, f64::from(along(*delta)), *source, true)
+            }
             Event::Catch => {
                 let mut drive = self.drive.get();
                 let moving = drive.speed != 0.0 || self.stretch.get() != 0.0;
@@ -640,8 +661,8 @@ impl Scroll {
                 let mut drive = self.drive.get();
                 drive.held = false;
                 // From past an end it only comes back.
-                if self.stretch.get() == 0.0 && speed.y.is_finite() && cx.frame_time() > 0.0 {
-                    drive.speed = f64::from(speed.y);
+                if self.stretch.get() == 0.0 && along(*speed).is_finite() && cx.frame_time() > 0.0 {
+                    drive.speed = f64::from(along(*speed));
                 }
                 self.drive.set(drive);
                 cx.request_frame();
@@ -660,7 +681,7 @@ impl Scroll {
                 self.hovered.set(false);
                 false
             }
-            Event::Reveal(place) => self.reveal(place.min.y, place.max.y),
+            Event::Reveal(place) => self.reveal(along(place.min), along(place.max)),
             Event::Key { key, .. } => match key {
                 Key::Up => self.scroll_to(at - line),
                 Key::Down => self.scroll_to(at + line),
@@ -675,24 +696,59 @@ impl Scroll {
     }
 }
 
+mod grid;
+pub use grid::{CellRange, Grid, GridSelection, grid, grid_with_headers};
+
+mod measure;
+pub use measure::measured_list;
+
+mod outline;
+pub use outline::{Outline, OutlineRow};
+
+enum Rows {
+    Outline(Box<outline::Input>),
+    Fixed {
+        count: Prop<usize>,
+        height: f32,
+        gap: f32,
+    },
+    Measured(RowHeights, Measurement),
+}
+
+enum Measurement {
+    Explicit,
+    Natural { width: Option<f32> },
+}
+
 struct List {
-    count: Prop<usize>,
-    row_height: f32,
-    /// Between two rows.
-    gap: f32,
+    rows: Rows,
     row: Box<dyn Fn(usize) -> View>,
     scroll: Scroll,
 }
 
-impl List {
-    /// From the start of a row to the start of the next.
-    fn pitch(&self) -> f64 {
-        f64::from(self.row_height) + f64::from(self.gap)
+impl Rows {
+    fn count(&self) -> usize {
+        match self {
+            Self::Outline(input) => input.model.visible_count(),
+            Self::Fixed { count, .. } => count.get(),
+            Self::Measured(rows, _) => rows.len(),
+        }
     }
 
-    /// The height of all the rows, with no gap after the last.
-    fn content(&self) -> f64 {
-        (self.count.get() as f64 * self.pitch() - f64::from(self.gap)).max(0.0)
+    fn pitch(&self) -> f64 {
+        match self {
+            Self::Outline(input) => f64::from(input.height()),
+            Self::Fixed { height, gap, .. } => f64::from(*height) + f64::from(*gap),
+            Self::Measured(rows, _) => f64::from(rows.estimate()),
+        }
+    }
+
+    fn content(&self, count: usize) -> f64 {
+        match self {
+            Self::Outline(_) => count as f64 * self.pitch(),
+            Self::Fixed { gap, .. } => (count as f64 * self.pitch() - f64::from(*gap)).max(0.0),
+            Self::Measured(rows, _) => rows.total(),
+        }
     }
 }
 
@@ -704,8 +760,8 @@ const MOST_ROWS: usize = 1_000;
 
 impl Widget for List {
     fn layout(&mut self, cx: &mut LayoutCx<'_>, constraints: Constraints) -> Size {
-        let count = self.count.get();
-        let pitch = self.pitch();
+        let count = self.rows.count();
+        let pitch = self.rows.pitch();
         // Without a limit of its own, a list would build every row; it shows a screenful instead.
         let limit = if constraints.max.height.is_finite() {
             constraints.max.height
@@ -717,37 +773,98 @@ impl Widget for List {
         } else {
             constraints.min.width
         };
+        if let Rows::Measured(rows, Measurement::Natural { width: previous }) = &mut self.rows {
+            let size = Size::new(width, limit);
+            measure::layout(cx, size, rows, previous, &self.scroll, &*self.row);
+            return size;
+        }
         self.scroll.view.set(f64::from(limit));
-        self.scroll.content.set(self.content());
+        self.scroll.content.set(self.rows.content(count));
         // Fewer rows than before may leave the list scrolled past its end.
         let (offset, shown) = (self.scroll.at(), self.scroll.shown());
-        let first = ((offset / pitch) as usize).saturating_sub(OVERSCAN);
-        let last = (((offset + f64::from(limit)) / pitch).ceil() as usize)
+        let end = offset + f64::from(limit);
+        let (start, stop) = match &self.rows {
+            Rows::Fixed { .. } | Rows::Outline(_) => {
+                ((offset / pitch) as usize, (end / pitch).ceil() as usize)
+            }
+            Rows::Measured(rows, _) => {
+                let stop = rows.row_at(end);
+                (
+                    rows.row_at(offset),
+                    stop.saturating_add(usize::from(rows.top(stop) < end)),
+                )
+            }
+        };
+        let first = start.saturating_sub(OVERSCAN);
+        let last = stop
             .saturating_add(OVERSCAN)
             .min(first.saturating_add(MOST_ROWS))
             .min(count);
-        let keys: Vec<u64> = (first..last).map(|i| i as u64).collect();
+        let keys: Vec<u64> = match &self.rows {
+            Rows::Outline(input) => input.keys(first..last),
+            _ => (first..last).map(|i| i as u64).collect(),
+        };
         cx.set_children(&keys, |key| (self.row)(key as usize));
-        let row = Constraints::tight(Size::new(width, self.row_height));
         for (child, key) in keys.iter().enumerate() {
-            cx.layout_child(child, row);
-            // In f64 until the last step: in f32, row a million would be some pixels off.
-            let y = (*key as f64 * pitch - shown) as f32;
-            cx.place_child(child, Point::new(0.0, y));
+            let (top, height) = match &self.rows {
+                Rows::Outline(input) => ((first + child) as f64 * pitch, input.height()),
+                Rows::Fixed { height, .. } => (*key as f64 * pitch, *height),
+                Rows::Measured(rows, _) => rows.geometry(*key as usize),
+            };
+            cx.layout_child(child, Constraints::tight(Size::new(width, height)));
+            // Keep the subtraction in f64 even when the row is millions of pixels down.
+            cx.place_child(child, Point::new(0.0, (top - shown) as f32));
         }
         Size::new(width, limit)
     }
 
     fn event(&mut self, cx: &mut EventCx, event: &Event) -> bool {
+        if let Rows::Outline(input) = &mut self.rows {
+            let used = input.event(cx, event);
+            if used || matches!(event, Event::Key { .. }) {
+                return used;
+            }
+        }
         // The count may be another since the last layout.
-        self.scroll.content.set(self.content());
-        self.scroll.event(cx, event, self.pitch())
+        self.scroll
+            .content
+            .set(self.rows.content(self.rows.count()));
+        if let (
+            Rows::Measured(rows, _),
+            Event::Key {
+                key: Key::Up | Key::Down,
+                ..
+            },
+        ) = (&self.rows, event)
+        {
+            return self
+                .scroll
+                .step_item(rows, matches!(event, Event::Key { key: Key::Down, .. }));
+        }
+        self.scroll.event(cx, event, self.rows.pitch())
     }
 
     fn semantics(&self) -> Option<Semantics> {
+        if let Rows::Outline(input) = &self.rows {
+            return Some(input.semantics());
+        }
         let mut semantics = Semantics::new(Role::List);
-        semantics.position = Some((0, self.count.get()));
+        semantics.position = Some((0, self.rows.count()));
         Some(semantics)
+    }
+
+    fn tree_item(&self, key: u64) -> Option<Semantics> {
+        let Rows::Outline(input) = &self.rows else {
+            return None;
+        };
+        input.item(usize::try_from(key).ok()?)
+    }
+
+    fn tree_action(&self, key: u64, action: TreeAction) -> bool {
+        let Rows::Outline(input) = &self.rows else {
+            return false;
+        };
+        usize::try_from(key).is_ok_and(|index| input.act(index, action))
     }
 
     fn clips(&self) -> bool {
@@ -789,13 +906,34 @@ pub fn list_with<M>(
         }
     };
     let widget = List {
-        count: count.into_prop(),
-        row_height: usable(row_height, 1.0),
-        gap: usable(gap, 0.0),
+        rows: Rows::Fixed {
+            count: count.into_prop(),
+            height: usable(row_height, 1.0),
+            gap: usable(gap, 0.0),
+        },
         row: Box::new(row),
         scroll: scroll.into(),
     };
     View::new(widget, Vec::new())
+}
+
+/// A virtual list with explicit, independently adjustable [`RowHeights`].
+///
+/// Only the visible range and a small margin have elements. Keep a clone of
+/// `heights` and call [`RowHeights::set`] as measurements become available.
+pub fn variable_list(
+    heights: RowHeights,
+    scroll: impl Into<Scroll>,
+    row: impl Fn(usize) -> View + 'static,
+) -> View {
+    View::new(
+        List {
+            rows: Rows::Measured(heights, Measurement::Explicit),
+            row: Box::new(row),
+            scroll: scroll.into(),
+        },
+        Vec::new(),
+    )
 }
 
 // -------------------------------------------------------------------- scrolling

@@ -11,6 +11,14 @@ pub enum Role {
     CheckBox,
     List,
     ListItem,
+    /// A virtual outline. The size of its set is the visible projection.
+    Tree,
+    /// An item in a flat preorder projection. Levels start at zero.
+    TreeItem {
+        level: usize,
+        expanded: Option<bool>,
+        selected: bool,
+    },
     Canvas,
     Menu,
     MenuItem,
@@ -20,6 +28,14 @@ pub enum Role {
     TextArea,
     /// Nothing outside it can be used while it is open.
     Dialog,
+}
+
+/// An explicit request on a mounted outline row. Expansion is idempotent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TreeAction {
+    Select,
+    Expand,
+    Collapse,
 }
 
 /// The role, name and state of an element.
