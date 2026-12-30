@@ -171,18 +171,27 @@ impl GridSelection {
 
     fn hit(&self, at: Point) -> Option<(usize, usize)> {
         let grid = &self.grid;
-        let coordinate = |value: f32, scroll: &super::Scroll| {
+        let (across, down) = grid.covered();
+        let coordinate = |value: f32, covered: f64, scroll: &super::Scroll| {
             let value = f64::from(value);
-            (0.0..scroll.view.get())
+            (0.0..covered + scroll.view.get())
                 .contains(&value)
-                .then(|| value + scroll.shown())
+                .then(|| {
+                    if value < covered {
+                        value
+                    } else {
+                        value + scroll.shown()
+                    }
+                })
         };
-        let x = coordinate(at.x, &grid.x)?;
-        let y = coordinate(at.y, &grid.y)?;
+        let x = coordinate(at.x, across, &grid.x)?;
+        let y = coordinate(at.y, down, &grid.y)?;
         let row = grid.rows.row_at(y);
         let col = grid.columns.row_at(x);
         let (rows, cols) = grid.ranges();
-        if !rows.contains(&row) || !cols.contains(&col) {
+        if !(row < grid.frozen.0 || rows.contains(&row))
+            || !(col < grid.frozen.1 || cols.contains(&col))
+        {
             return None;
         }
         let (left, width) = grid.columns.geometry(col);
@@ -258,10 +267,46 @@ impl Input {
             }
             return;
         }
-        let (col, across) = advance(&grid.columns, &grid.x, at.x, elapsed);
-        let (row, down) = advance(&grid.rows, &grid.y, at.y, elapsed);
+        let (scrolled_rows, scrolled_columns) = grid.scrolled();
+        let (left, top) = grid.covered();
+        // Dragging into the frozen area scrolls back first, then reaches the frozen items.
+        let reach = |sizes: &super::RowHeights,
+                     all: &super::RowHeights,
+                     scroll: &super::Scroll,
+                     pointer: f32,
+                     covered: f64,
+                     frozen: usize| {
+            if sizes.is_empty() {
+                return (all.row_at(f64::from(pointer.max(0.0))), false);
+            }
+            let (index, moving) = advance(sizes, scroll, pointer - covered as f32, elapsed);
+            let index = if frozen > 0 && f64::from(pointer) < covered && scroll.at() <= 0.0 {
+                all.row_at(f64::from(pointer.max(0.0)))
+            } else {
+                index + frozen
+            };
+            (index, moving)
+        };
+        let (col, across) = reach(
+            &scrolled_columns,
+            &grid.columns,
+            &grid.x,
+            at.x,
+            left,
+            grid.frozen.1,
+        );
+        let (row, down) = reach(
+            &scrolled_rows,
+            &grid.rows,
+            &grid.y,
+            at.y,
+            top,
+            grid.frozen.0,
+        );
         let (rows, cols) = grid.ranges();
-        if rows.contains(&row) && cols.contains(&col) {
+        if (row < grid.frozen.0 || rows.contains(&row))
+            && (col < grid.frozen.1 || cols.contains(&col))
+        {
             self.model.set_active((row, col), true);
         }
         if (across || down) && cx.now().is_some() {

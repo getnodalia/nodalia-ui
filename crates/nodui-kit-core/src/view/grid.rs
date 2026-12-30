@@ -22,6 +22,8 @@ pub struct Grid {
     pub columns: RowHeights,
     pub x: Scroll,
     pub y: Scroll,
+    /// Leading rows and columns that do not scroll.
+    frozen: (usize, usize),
 }
 
 impl Grid {
@@ -31,7 +33,37 @@ impl Grid {
             columns,
             x: Scroll::default(),
             y: Scroll::default(),
+            frozen: (0, 0),
         }
+    }
+
+    /// Keep the first `rows` rows and `columns` columns in place, as a spreadsheet's frozen
+    /// panes. Set it before building the table; at most [`MAX_FROZEN`] of each stay put.
+    #[must_use]
+    pub fn frozen(mut self, rows: usize, columns: usize) -> Self {
+        self.frozen = (
+            rows.min(MAX_FROZEN).min(self.rows.len()),
+            columns.min(MAX_FROZEN).min(self.columns.len()),
+        );
+        self
+    }
+
+    /// The row and column sizes that scroll, after the frozen ones.
+    fn scrolled(&self) -> (RowHeights, RowHeights) {
+        (
+            self.rows.window(self.frozen.0, usize::MAX),
+            self.columns.window(self.frozen.1, usize::MAX),
+        )
+    }
+
+    /// How much of the viewport the frozen items take from its start, with the gap after them.
+    fn covered(&self) -> (f64, f64) {
+        let across = self.columns.top(self.frozen.1);
+        let down = self.rows.top(self.frozen.0);
+        (
+            if self.frozen.1 == 0 { 0.0 } else { across },
+            if self.frozen.0 == 0 { 0.0 } else { down },
+        )
     }
 
     fn size(&self, constraints: Constraints, bands: Size) -> Size {
@@ -58,23 +90,25 @@ impl Grid {
         ))
     }
 
+    /// The scrolled rows and columns to mount, numbered in the whole table.
     fn ranges(&self) -> (Range<usize>, Range<usize>) {
-        let rows = visible(&self.rows, &self.y, MOST_ROWS);
+        let (down, across) = self.scrolled();
+        let rows = visible(&down, &self.y, MOST_ROWS);
         let columns = visible(
-            &self.columns,
+            &across,
             &self.x,
-            MOST_ROWS.min(MAX_CELLS / rows.len().max(1)),
+            MOST_ROWS.min(MAX_CELLS / (rows.len() + self.frozen.0).max(1)),
         );
-        (rows, columns)
+        let (first_row, first_column) = self.frozen;
+        (
+            rows.start + first_row..rows.end + first_row,
+            columns.start + first_column..columns.end + first_column,
+        )
     }
 
     fn input(&self, cx: &mut EventCx, event: &Event) -> bool {
-        let Self {
-            x,
-            y,
-            rows,
-            columns,
-        } = self;
+        let (x, y) = (&self.x, &self.y);
+        let (rows, columns) = &self.scrolled();
         if let Event::Key { key, modifiers } = event {
             return match key {
                 Key::Left | Key::Right => x.step_item(columns, *key == Key::Right),
@@ -107,8 +141,14 @@ impl Grid {
             scroll.content.set(sizes.total());
             scroll.scroll_to(scroll.at().clamp(low, start))
         };
-        let x = show(&self.x, column, &self.columns);
-        let y = show(&self.y, row, &self.rows);
+        let (rows, columns) = self.scrolled();
+        // A frozen row or column is in view already.
+        let x = column
+            .checked_sub(self.frozen.1)
+            .is_some_and(|column| show(&self.x, column, &columns));
+        let y = row
+            .checked_sub(self.frozen.0)
+            .is_some_and(|row| show(&self.y, row, &rows));
         x || y
     }
 }
@@ -135,18 +175,65 @@ fn table(
     cell: impl Fn(usize, usize) -> View + 'static,
     input: Option<Box<selection::Input>>,
 ) -> View {
+    let cell: BuildCell = Rc::new(cell);
+    let pane = |part| {
+        View::new(
+            Pane {
+                state: state.clone(),
+                part,
+                cell: Rc::clone(&cell),
+                columns: Signal::new(Rc::default()),
+            },
+            Vec::new(),
+        )
+    };
+    // The scrolled pane comes first: the frozen ones are drawn and hit over it.
+    let mut parts = vec![Part::default()];
+    let (rows, columns) = state.frozen;
+    if rows > 0 {
+        parts.push(Part {
+            top: true,
+            left: false,
+        });
+    }
+    if columns > 0 {
+        parts.push(Part {
+            top: false,
+            left: true,
+        });
+    }
+    if rows > 0 && columns > 0 {
+        parts.push(Part {
+            top: true,
+            left: true,
+        });
+    }
+    // With nothing frozen the body is its own pane, one node less.
+    let (body, panes) = if parts.len() == 1 {
+        let whole = Pane {
+            state: state.clone(),
+            part: Part::default(),
+            cell: Rc::clone(&cell),
+            columns: Signal::new(Rc::default()),
+        };
+        (Some(whole), Vec::new())
+    } else {
+        (None, parts.iter().map(|&part| pane(part)).collect())
+    };
     View::new(
         Table {
             state,
             input,
-            cell: Rc::new(cell),
-            columns: Signal::new(Rc::default()),
+            body,
+            parts,
         },
-        Vec::new(),
+        panes,
     )
 }
 
 const MAX_CELLS: usize = 16_384;
+/// The most rows or columns a grid keeps frozen.
+pub const MAX_FROZEN: usize = 100;
 const MARGIN: usize = 2;
 
 type BuildCell = Rc<dyn Fn(usize, usize) -> View>;
@@ -161,9 +248,26 @@ struct Column {
 // Compute the column coordinates once, even when many rows share them.
 type Columns = Signal<Rc<Vec<Column>>>;
 
+/// Which frozen bands a pane belongs to. Neither is the part that scrolls.
+#[derive(Clone, Copy, Default)]
+struct Part {
+    top: bool,
+    left: bool,
+}
+
+/// The whole body: it takes the input and lays its panes out.
 struct Table {
     state: Grid,
     input: Option<Box<selection::Input>>,
+    /// The only pane, when nothing is frozen.
+    body: Option<Pane>,
+    /// Otherwise, the frozen bands each child is.
+    parts: Vec<Part>,
+}
+
+struct Pane {
+    state: Grid,
+    part: Part,
     cell: BuildCell,
     columns: Columns,
 }
@@ -196,22 +300,91 @@ impl Widget for Table {
         let grid = &self.state;
         let size = grid.size(constraints, Size::ZERO);
         let empty = grid.rows.is_empty() || grid.columns.is_empty();
-        grid.x.view.set(f64::from(size.width));
-        grid.y.view.set(f64::from(size.height));
+        let (rows, columns) = grid.scrolled();
+        let (across, down) = grid.covered();
+        let across = (across as f32).min(size.width);
+        let down = (down as f32).min(size.height);
+        grid.x.view.set(f64::from(size.width - across));
+        grid.y.view.set(f64::from(size.height - down));
         grid.x
             .content
-            .set(if empty { 0.0 } else { grid.columns.total() });
-        grid.y
-            .content
-            .set(if empty { 0.0 } else { grid.rows.total() });
-        if empty || size.width == 0.0 || size.height == 0.0 {
+            .set(if empty { 0.0 } else { columns.total() });
+        grid.y.content.set(if empty { 0.0 } else { rows.total() });
+        if let Some(body) = &mut self.body {
+            body.layout(cx, Constraints::tight(size));
+            return size;
+        }
+        for (child, part) in self.parts.iter().enumerate() {
+            let (left, width) = if part.left {
+                (0.0, across)
+            } else {
+                (across, size.width - across)
+            };
+            let (top, height) = if part.top {
+                (0.0, down)
+            } else {
+                (down, size.height - down)
+            };
+            cx.layout_child(child, Constraints::tight(Size::new(width, height)));
+            cx.place_child(child, Point::new(left, top));
+        }
+        size
+    }
+
+    fn event(&mut self, cx: &mut EventCx, event: &Event) -> bool {
+        if let Some(input) = &mut self.input {
+            if matches!(event, Event::Key { modifiers, .. } if modifiers.alt || modifiers.control) {
+                return false;
+            }
+            if input.event(cx, event) {
+                return true;
+            }
+        }
+        self.state.input(cx, event)
+    }
+
+    fn semantics(&self) -> Option<Semantics> {
+        let mut info = Semantics::new(Role::List);
+        info.position = Some((0, self.state.rows.len()));
+        Some(info)
+    }
+
+    fn accepts_horizontal_pan(&self) -> bool {
+        self.state.x.end() > 0.0
+    }
+
+    fn clips(&self) -> bool {
+        true
+    }
+    fn focusable(&self) -> bool {
+        true
+    }
+}
+
+impl Widget for Pane {
+    fn layout(&mut self, cx: &mut LayoutCx<'_>, constraints: Constraints) -> Size {
+        let grid = &self.state;
+        let size = constraints.max;
+        if grid.rows.is_empty()
+            || grid.columns.is_empty()
+            || size.width == 0.0
+            || size.height == 0.0
+        {
             self.columns.set(Rc::default());
             cx.set_children(&[], |_| super::empty());
             return size;
         }
-        let (rows, columns) = grid.ranges();
-        let x = grid.x.shown();
-        let y = grid.y.shown();
+        let (scrolled_rows, scrolled_columns) = grid.ranges();
+        let (rows, y) = if self.part.top {
+            (0..grid.frozen.0, 0.0)
+        } else {
+            (scrolled_rows, grid.covered().1 + grid.y.shown())
+        };
+        let (columns, x) = if self.part.left {
+            (0..grid.frozen.1, 0.0)
+        } else {
+            (scrolled_columns, grid.covered().0 + grid.x.shown())
+        };
         self.columns.set(Rc::new(
             columns
                 .map(|index| {
@@ -244,32 +417,7 @@ impl Widget for Table {
         size
     }
 
-    fn event(&mut self, cx: &mut EventCx, event: &Event) -> bool {
-        if let Some(input) = &mut self.input {
-            if matches!(event, Event::Key { modifiers, .. } if modifiers.alt || modifiers.control) {
-                return false;
-            }
-            if input.event(cx, event) {
-                return true;
-            }
-        }
-        self.state.input(cx, event)
-    }
-
-    fn semantics(&self) -> Option<Semantics> {
-        let mut info = Semantics::new(Role::List);
-        info.position = Some((0, self.state.rows.len()));
-        Some(info)
-    }
-
-    fn accepts_horizontal_pan(&self) -> bool {
-        self.state.x.end() > 0.0
-    }
-
     fn clips(&self) -> bool {
-        true
-    }
-    fn focusable(&self) -> bool {
         true
     }
 }
@@ -1118,5 +1266,104 @@ mod tests {
             assert!(ui.update().is_empty());
             assert_eq!(ui.work().laid_out, 0);
         }
+    }
+
+    fn frozen(size: Size) -> (Grid, Ui) {
+        let state = sheet().frozen(2, 1);
+        let ui = mount(&state, size);
+        (state, ui)
+    }
+
+    #[test]
+    fn frozen_rows_and_columns_stay_while_the_rest_scrolls_under_them() {
+        let size = Size::new(376.0, 144.0);
+        let (state, mut ui) = frozen(size);
+        assert!(state.y.scroll_to(20.0 * 500.0));
+        assert!(state.x.scroll_to(80.0 * 40.0));
+        ui.update();
+        let at = |ui: &Ui, label| ui.bounds(id(ui, label)).unwrap().min;
+        // The sheet's columns are 80 wide and its rows 20 high.
+        assert_eq!(at(&ui, "0/0"), Point::new(0.0, 0.0));
+        assert_eq!(at(&ui, "1/41"), Point::new(80.0, 20.0));
+        assert_eq!(at(&ui, "502/0"), Point::new(0.0, 40.0));
+        assert_eq!(at(&ui, "502/41"), Point::new(80.0, 40.0));
+        assert_eq!(ui.hit(Point::new(5.0, 5.0)), Some(id(&ui, "0/0")));
+        assert_eq!(ui.hit(Point::new(90.0, 25.0)), Some(id(&ui, "1/41")));
+        assert_eq!(ui.hit(Point::new(90.0, 41.0)), Some(id(&ui, "502/41")));
+        assert!(ui.len() < 140);
+        let drawn = frame(&ui);
+        ui.invalidate_all();
+        ui.update();
+        assert_eq!(drawn, frame(&ui));
+        assert_eq!(drawn, frame(&mount(&state, size)));
+    }
+
+    #[test]
+    fn showing_a_cell_counts_the_frozen_area_as_covered() {
+        let (state, mut ui) = frozen(Size::new(376.0, 144.0));
+        assert!(!state.show_cell(1, 0));
+        assert_eq!((state.x.offset.get(), state.y.offset.get()), (0.0, 0.0));
+        assert!(state.show_cell(100, 30));
+        ui.update();
+        let cell = ui.bounds(id(&ui, "100/30")).unwrap();
+        assert!(cell.min.x >= 80.0 && cell.max.x <= 376.0);
+        assert!(cell.min.y >= 40.0 && cell.max.y <= 144.0);
+        assert!(state.show_cell(2, 1));
+        ui.update();
+        assert_eq!(
+            ui.bounds(id(&ui, "2/1")).unwrap().min,
+            Point::new(80.0, 40.0)
+        );
+    }
+
+    #[test]
+    fn a_wheel_over_a_frozen_cell_scrolls_the_table() {
+        let (state, mut ui) = frozen(Size::new(376.0, 144.0));
+        assert!(ui.event(&Event::Wheel {
+            position: Point::new(5.0, 5.0),
+            delta: Point::new(30.0, 25.0),
+            source: WheelSource::Wheel,
+        }));
+        assert!(state.x.offset.get() > 0.0 && state.y.offset.get() > 0.0);
+    }
+
+    #[test]
+    fn frozen_headings_stay_with_their_frozen_cells() {
+        let state = sheet().frozen(2, 1);
+        let size = Size::new(376.0, 144.0);
+        let bands = Size::new(56.0, 24.0);
+        let mut ui = headed(&state, size, bands);
+        assert!(state.y.scroll_to(20.0 * 500.0));
+        assert!(state.x.scroll_to(80.0 * 40.0));
+        ui.update();
+        let at = |ui: &Ui, label| ui.bounds(id(ui, label)).unwrap().min;
+        assert_eq!(at(&ui, "column 0"), Point::new(56.0, 0.0));
+        assert_eq!(at(&ui, "row 1"), Point::new(0.0, 44.0));
+        assert_eq!(at(&ui, "column 41"), Point::new(136.0, 0.0));
+        assert_eq!(at(&ui, "row 502"), Point::new(0.0, 64.0));
+        assert_eq!(at(&ui, "502/41"), Point::new(136.0, 64.0));
+        assert_eq!(ui.hit(Point::new(60.0, 4.0)), Some(id(&ui, "column 0")));
+        assert_eq!(ui.hit(Point::new(140.0, 4.0)), Some(id(&ui, "column 41")));
+        assert_eq!(frame(&ui), frame(&headed(&state, size, bands)));
+    }
+
+    #[test]
+    fn a_selection_crosses_from_frozen_cells_to_scrolled_ones() {
+        let state = sheet().frozen(2, 1);
+        let selection = GridSelection::new(state.clone());
+        let mut ui = selectable(&selection);
+        state.y.scroll_to(20.0 * 500.0);
+        ui.update();
+        assert!(ui.event(&down(5.0, 25.0)));
+        assert!(ui.event(&up(5.0, 25.0)));
+        ui.update();
+        assert_eq!(selection.current().unwrap().active, (1, 0));
+        assert!(ui.event(&Event::Key {
+            key: Key::Down,
+            modifiers: Modifiers::NONE,
+        }));
+        ui.update();
+        assert_eq!(selection.current().unwrap().active, (2, 0));
+        assert_eq!(state.y.offset.get(), 0.0);
     }
 }

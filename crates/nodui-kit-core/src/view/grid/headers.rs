@@ -1,6 +1,7 @@
 //! A fixed corner and two clipped bands around a virtual table.
 
 use super::{Constraints, Event, EventCx, Grid, LayoutCx, Point, Size, View, Widget, grid};
+use alloc::rc::Rc;
 
 /// A [`grid`] with a fixed corner, column headings above it and row labels to its left.
 ///
@@ -47,35 +48,69 @@ pub(super) fn wrap(
         return body;
     }
     let mut children = vec![body];
+    let mut places = Vec::new();
     if bands.height > 0.0 {
-        children.push(View::new(
-            Band {
-                state: state.clone(),
-                across: true,
-                label: column,
-            },
-            Vec::new(),
-        ));
+        let label: Rc<dyn Fn(usize) -> View> = Rc::new(column);
+        for frozen in [false, true] {
+            if frozen && state.frozen.1 == 0 {
+                continue;
+            }
+            places.push(Place::Top { frozen });
+            children.push(View::new(
+                Band {
+                    state: state.clone(),
+                    across: true,
+                    frozen,
+                    label: Rc::clone(&label),
+                },
+                Vec::new(),
+            ));
+        }
     }
     if bands.width > 0.0 {
-        children.push(View::new(
-            Band {
-                state: state.clone(),
-                across: false,
-                label: row,
-            },
-            Vec::new(),
-        ));
+        let label: Rc<dyn Fn(usize) -> View> = Rc::new(row);
+        for frozen in [false, true] {
+            if frozen && state.frozen.0 == 0 {
+                continue;
+            }
+            places.push(Place::Side { frozen });
+            children.push(View::new(
+                Band {
+                    state: state.clone(),
+                    across: false,
+                    frozen,
+                    label: Rc::clone(&label),
+                },
+                Vec::new(),
+            ));
+        }
         if bands.height > 0.0 {
+            places.push(Place::Corner);
             children.push(View::new(Corner, vec![corner]));
         }
     }
-    View::new(Frame { state, bands }, children)
+    View::new(
+        Frame {
+            state,
+            bands,
+            places,
+        },
+        children,
+    )
+}
+
+/// Where each child after the body goes. A frozen band lies over the scrolled one.
+#[derive(Clone, Copy)]
+enum Place {
+    Top { frozen: bool },
+    Side { frozen: bool },
+    Corner,
 }
 
 struct Frame {
     state: Grid,
     bands: Size,
+    places: Vec<Place>,
 }
 
 impl Widget for Frame {
@@ -93,13 +128,16 @@ impl Widget for Frame {
         };
         // The body establishes the actual viewport before the bands read either axis.
         place(x, y, width, height);
-        if self.bands.height > 0.0 {
-            place(x, 0.0, width, y);
-        }
-        if self.bands.width > 0.0 {
-            place(0.0, y, x, height);
-            if self.bands.height > 0.0 {
-                place(0.0, 0.0, x, y);
+        let (across, down) = self.state.covered();
+        let across = (across as f32).min(width);
+        let down = (down as f32).min(height);
+        for slot in &self.places {
+            match *slot {
+                Place::Top { frozen: false } => place(x + across, 0.0, width - across, y),
+                Place::Top { frozen: true } => place(x, 0.0, across, y),
+                Place::Side { frozen: false } => place(0.0, y + down, x, height - down),
+                Place::Side { frozen: true } => place(0.0, y, x, down),
+                Place::Corner => place(0.0, 0.0, x, y),
             }
         }
         size
@@ -120,13 +158,14 @@ impl Widget for Corner {
     }
 }
 
-struct Band<F> {
+struct Band {
     state: Grid,
     across: bool,
-    label: F,
+    frozen: bool,
+    label: Rc<dyn Fn(usize) -> View>,
 }
 
-impl<F: Fn(usize) -> View + 'static> Widget for Band<F> {
+impl Widget for Band {
     fn layout(&mut self, cx: &mut LayoutCx<'_>, constraints: Constraints) -> Size {
         let state = &self.state;
         let size = constraints.max;
@@ -140,14 +179,13 @@ impl<F: Fn(usize) -> View + 'static> Widget for Band<F> {
             cx.set_children(&[], |_| super::super::empty());
             return size;
         }
-        let (range, sizes, offset) = if self.across {
-            (state.ranges().1, &state.columns, state.x.shown())
-        } else {
-            (
-                super::visible(&state.rows, &state.y, super::MOST_ROWS),
-                &state.rows,
-                state.y.shown(),
-            )
+        let (across, down) = state.covered();
+        let (rows, columns) = state.ranges();
+        let (range, sizes, offset) = match (self.across, self.frozen) {
+            (true, false) => (columns, &state.columns, across + state.x.shown()),
+            (true, true) => (0..state.frozen.1, &state.columns, 0.0),
+            (false, false) => (rows, &state.rows, down + state.y.shown()),
+            (false, true) => (0..state.frozen.0, &state.rows, 0.0),
         };
         let keys: Vec<_> = range.clone().map(|index| index as u64).collect();
         cx.set_children(&keys, |key| (self.label)(key as usize));

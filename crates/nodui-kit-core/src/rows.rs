@@ -66,6 +66,10 @@ fn change(node: &mut Link, count: usize, index: usize, value: f64, estimate: f64
 /// ```
 #[derive(Clone)]
 pub struct RowHeights {
+    /// The rows a window of these heights leaves out before its first one.
+    first: usize,
+    /// The rows the index covers, of which a window shows `count`.
+    whole: usize,
     count: usize,
     estimate: f64,
     gap: f64,
@@ -81,6 +85,8 @@ impl RowHeights {
     /// The gap is between rows only. A non-finite length takes the minimum.
     pub fn with_gap(count: usize, estimate: f32, gap: f32) -> Self {
         Self {
+            first: 0,
+            whole: count,
             count,
             estimate: f64::from(if estimate.is_finite() {
                 estimate.max(1.0)
@@ -95,6 +101,17 @@ impl RowHeights {
 
     pub fn len(&self) -> usize {
         self.count
+    }
+
+    /// The rows from `first` on, `count` of them at most, numbered from zero and measured
+    /// from the first one. It shares its heights with this list.
+    pub(crate) fn window(&self, first: usize, count: usize) -> Self {
+        let first = first.min(self.count);
+        Self {
+            first: self.first + first,
+            count: count.min(self.count - first),
+            ..self.clone()
+        }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -123,8 +140,8 @@ impl RowHeights {
         };
         let changed = change(
             &mut self.root.borrow_mut(),
-            self.count,
-            index,
+            self.whole,
+            self.first + index,
             value,
             self.estimate,
         );
@@ -137,6 +154,13 @@ impl RowHeights {
     /// Height of all the rows and the gaps between them.
     pub fn total(&self) -> f64 {
         self.changed.get();
+        if self.count < self.whole {
+            let Some(last) = self.count.checked_sub(1) else {
+                return 0.0;
+            };
+            let (top, height) = self.geometry(last);
+            return top + f64::from(height);
+        }
         height(self.root.borrow().as_deref(), self.count, self.estimate)
             + self.count.saturating_sub(1) as f64 * self.gap
     }
@@ -150,12 +174,25 @@ impl RowHeights {
     }
 
     /// Top and height in a single descent.
-    pub(crate) fn geometry(&self, mut index: usize) -> (f64, f32) {
+    pub(crate) fn geometry(&self, index: usize) -> (f64, f32) {
+        let (top, height) = self.locate(self.first + index);
+        if self.first == 0 {
+            return (top, height);
+        }
+        (top - self.locate(self.first).0, height)
+    }
+
+    /// Top and height of a row of the whole index. One past the last is where it would start.
+    fn locate(&self, mut index: usize) -> (f64, f32) {
         self.changed.get();
         let root = self.root.borrow();
         let mut node = root.as_deref();
-        let mut n = self.count;
+        let mut n = self.whole;
         let mut y = index as f64 * self.gap;
+        if index >= n {
+            y += height(node, n, self.estimate);
+            return (y, self.estimate());
+        }
         while let Some(here) = node {
             if n == 1 {
                 return (y, here.sum as f32);
@@ -181,12 +218,15 @@ impl RowHeights {
         if y >= self.total() {
             return self.count;
         }
+        if self.first > 0 {
+            y += self.locate(self.first).0;
+        }
         let root = self.root.borrow();
         let mut node = root.as_deref();
-        let (mut index, mut n) = (0, self.count);
+        let (mut index, mut n) = (0_usize, self.whole);
         while let Some(here) = node {
             if n == 1 {
-                return index;
+                return index.saturating_sub(self.first).min(self.count - 1);
             }
             let half = n / 2;
             let split = height(here.left.as_deref(), half, self.estimate) + half as f64 * self.gap;
@@ -200,7 +240,8 @@ impl RowHeights {
                 n -= half;
             }
         }
-        index + ((y / (self.estimate + self.gap)) as usize).min(n - 1)
+        let index = index + ((y / (self.estimate + self.gap)) as usize).min(n - 1);
+        index.saturating_sub(self.first).min(self.count - 1)
     }
 }
 
@@ -212,6 +253,28 @@ mod tests {
     use crate::scene::{Command, FixedMeasurer};
     use crate::tree::Ui;
     use crate::view::{Scroll, text, variable_list};
+
+    #[test]
+    fn a_window_agrees_with_the_whole_list() {
+        let rows = RowHeights::with_gap(103, 13.5, 1.25);
+        let window = rows.window(7, 50);
+        rows.set(3, 40.0);
+        rows.set(9, 27.0);
+        assert!(window.set(30, 55.0));
+        assert_eq!(rows.geometry(37).1, 55.0);
+        assert_eq!(window.len(), 50);
+        for i in 0..50 {
+            let top = rows.top(7 + i) - rows.top(7);
+            assert_eq!(window.top(i), top, "row {i}");
+            assert_eq!(window.row_at(top), i);
+        }
+        let end = rows.top(57) - 1.25 - rows.top(7);
+        assert_eq!(window.total(), end);
+        assert_eq!(window.row_at(end), 50);
+        assert!(!window.set(50, 1.0));
+        assert_eq!(rows.window(200, 5).total(), 0.0);
+        assert_eq!(rows.window(100, 50).len(), 3);
+    }
 
     #[test]
     fn only_different_heights_have_storage() {
