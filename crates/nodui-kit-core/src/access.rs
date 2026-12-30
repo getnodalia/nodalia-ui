@@ -26,6 +26,8 @@ pub enum Role {
     Canvas,
     Menu,
     MenuItem,
+    /// A value between two others, such as a capsule or the divider of two panes.
+    Slider,
     /// One line that can be written.
     TextField,
     /// Text of any length that can be written.

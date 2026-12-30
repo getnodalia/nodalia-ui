@@ -706,6 +706,12 @@ pub use measure::measured_list;
 mod outline;
 pub use outline::{Outline, OutlineRow};
 
+mod slider;
+pub use slider::{SliderStyle, slider};
+
+mod split;
+pub use split::{SplitStyle, split};
+
 enum Rows {
     Outline(Box<outline::Input>),
     Fixed {
