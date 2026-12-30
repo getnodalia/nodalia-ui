@@ -42,7 +42,7 @@ pub(super) fn wrap(
     column: impl Fn(usize) -> View + 'static,
     row: impl Fn(usize) -> View + 'static,
     body: View,
-    choose: Option<Choose>,
+    choose: Option<&Choose>,
 ) -> View {
     let length = |n: f32| if n.is_finite() { n.max(0.0) } else { 0.0 };
     let bands = Size::new(length(bands.width), length(bands.height));
@@ -66,7 +66,7 @@ pub(super) fn wrap(
                     label: Rc::clone(&label),
                     over: false,
                     drag: None,
-                    choose: choose.clone(),
+                    choose: choose.cloned(),
                     pressed: None,
                 },
                 Vec::new(),
@@ -88,7 +88,7 @@ pub(super) fn wrap(
                     label: Rc::clone(&label),
                     over: false,
                     drag: None,
-                    choose: choose.clone(),
+                    choose: choose.cloned(),
                     pressed: None,
                 },
                 Vec::new(),

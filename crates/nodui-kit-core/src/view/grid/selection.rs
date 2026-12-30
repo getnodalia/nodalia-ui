@@ -282,6 +282,9 @@ impl GridSelection {
         cell: impl Fn(usize, usize) -> View + 'static,
     ) -> View {
         let model = self.clone();
+        let choose = self.lines.then(|| -> headers::Choose {
+            Rc::new(move |across, index, extend| model.select_line(across, index, extend))
+        });
         headers::wrap(
             self.grid.clone(),
             bands,
@@ -289,9 +292,7 @@ impl GridSelection {
             column,
             row,
             self.table(cell),
-            self.lines.then(|| -> headers::Choose {
-                Rc::new(move |across, index, extend| model.select_line(across, index, extend))
-            }),
+            choose.as_ref(),
         )
     }
 
