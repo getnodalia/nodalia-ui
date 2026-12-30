@@ -1316,6 +1316,54 @@ mod tests {
     }
 
     #[test]
+    fn pressing_a_heading_selects_its_whole_column_or_row() {
+        let state = sheet().resizable();
+        let selection = GridSelection::new(state.clone()).selecting_lines();
+        let view = selection.with_headers(
+            Size::new(56.0, 24.0),
+            empty(),
+            |_| empty(),
+            |_| empty(),
+            |_, _| empty(),
+        );
+        let mut ui = Ui::new(view, Size::new(400.0, 240.0), Rc::new(FixedMeasurer));
+        ui.update();
+        let bottom = state.rows.len() - 1;
+        let right = state.columns.len() - 1;
+        let press = |ui: &mut Ui, x: f32, y: f32, shift: bool| {
+            let mut pointer = Pointer::mouse(x, y);
+            pointer.modifiers.shift = shift;
+            ui.event(&Event::PointerDown {
+                pointer,
+                button: Button::Primary,
+            });
+            ui.event(&Event::PointerUp {
+                pointer,
+                button: Button::Primary,
+            });
+            ui.update();
+        };
+        let range = || {
+            let range = selection.current().unwrap();
+            (range.anchor, range.active)
+        };
+        press(&mut ui, 180.0, 12.0, false);
+        assert_eq!(range(), ((bottom, 1), (0, 1)), "a column");
+        press(&mut ui, 260.0, 12.0, true);
+        assert_eq!(range(), ((bottom, 1), (0, 2)), "and the next");
+        press(&mut ui, 20.0, 74.0, false);
+        assert_eq!(range(), ((2, right), (2, 0)), "a row");
+        assert_eq!((state.x.at(), state.y.at()), (0.0, 0.0), "nothing moves");
+        ui.event(&mouse_down(20.0, 54.0));
+        ui.event(&Event::PointerMove(Pointer::mouse(20.0, 94.0)));
+        ui.event(&Event::PointerUp {
+            pointer: Pointer::mouse(20.0, 94.0),
+            button: Button::Primary,
+        });
+        assert_eq!(range(), ((1, right), (3, 0)), "a drag takes several");
+    }
+
+    #[test]
     fn horizontal_touch_scrolls_the_grid_and_cancels_the_cell_press() {
         let state = sheet();
         let hits = Signal::new(0);
