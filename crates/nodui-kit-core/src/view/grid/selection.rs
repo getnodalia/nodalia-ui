@@ -1,7 +1,7 @@
 //! Rectangular cell selection. The two endpoints live outside the mounted rows.
 
 use super::{Event, EventCx, Grid, Key, Point, Signal, Size, View, headers};
-use crate::event::{Button, Modifiers, PointerKind};
+use crate::event::{Button, Cursor, Modifiers, PointerKind};
 use crate::field::TextField;
 use crate::reactive::Memo;
 use alloc::rc::Rc;
@@ -53,6 +53,9 @@ pub struct GridSelection {
     editor: Option<GridEditor>,
     /// Whether headings choose whole columns and rows.
     lines: bool,
+    fill: Option<Rc<Fill>>,
+    /// While the corner is dragged: what is repeated, and as far as where.
+    preview: Signal<Option<(CellRange, CellRange)>>,
 }
 
 /// Two presses on a cell closer than this in time open it.
@@ -61,6 +64,10 @@ const DOUBLE_PRESS: f64 = 0.4;
 type Read = dyn Fn(usize, usize) -> String;
 type Write = dyn Fn(usize, usize, String);
 type Look = dyn Fn(TextField) -> View;
+type Fill = dyn Fn(CellRange, CellRange);
+
+/// How far from the corner of the selection a press still takes it.
+const HANDLE: f32 = 4.0;
 
 /// How the cells of an editable grid are written.
 #[derive(Clone)]
@@ -98,6 +105,8 @@ impl GridSelection {
             range: Signal::new(first),
             editor: None,
             lines: false,
+            fill: None,
+            preview: Signal::new(None),
         }
     }
 
@@ -129,6 +138,40 @@ impl GridSelection {
             editor.look = Some(Rc::new(look));
         }
         self
+    }
+
+    /// Let the bottom right corner of the selection be dragged down, up or to a side to repeat what
+    /// it holds. `fill` is given the selected cells and the larger range that now includes them, and
+    /// writes the new ones. Build the table after this. Draw the handle where [`Self::fill_handle`]
+    /// says and the cells about to be written where [`Self::filling`] does. A finger cannot take the
+    /// corner.
+    #[must_use]
+    pub fn fillable(mut self, fill: impl Fn(CellRange, CellRange) + 'static) -> Self {
+        self.fill = Some(Rc::new(fill));
+        self
+    }
+
+    /// Whether this cell holds the bottom right corner of a selection that can be dragged.
+    pub fn fill_handle(&self, row: usize, column: usize) -> Memo<bool> {
+        let range = self.range.clone();
+        let merges = self.grid.merges.clone();
+        let on = self.fill.is_some();
+        Memo::new(move || {
+            on && range.get().is_some_and(|range| {
+                let (rows, columns) = widened(&merges.get(), range);
+                (row, column) == (*rows.end(), *columns.end())
+            })
+        })
+    }
+
+    /// Whether a drag of the corner is about to write this cell.
+    pub fn filling(&self, row: usize, column: usize) -> Memo<bool> {
+        let preview = self.preview.clone();
+        Memo::new(move || {
+            preview
+                .get()
+                .is_some_and(|(from, to)| to.contains(row, column) && !from.contains(row, column))
+        })
     }
 
     /// The cell being written, as (row, column).
@@ -266,6 +309,7 @@ impl GridSelection {
         let input = Input {
             model: self.clone(),
             pressed: None,
+            over_handle: false,
             outside: None,
             last_press: None,
         };
@@ -404,6 +448,8 @@ const MOST_CLEARED: usize = 100_000;
 pub(super) struct Input {
     model: GridSelection,
     pressed: Option<(usize, usize)>,
+    /// The pointer rests on the corner that fills.
+    over_handle: bool,
     /// A captured mouse or pen outside the body, in body coordinates.
     outside: Option<Point>,
     /// When and where the last press was, to tell two in a row.
@@ -514,6 +560,64 @@ impl Input {
         twice
     }
 
+    pub(super) fn cursor(&self) -> Option<Cursor> {
+        (self.over_handle || self.model.preview.get().is_some()).then_some(Cursor::Crosshair)
+    }
+
+    /// The selection, if `at` is on the corner that fills it.
+    fn on_handle(&self, at: Point) -> Option<CellRange> {
+        self.model.fill.as_ref()?;
+        let (rows, columns) = self.model.area()?;
+        let grid = &self.model.grid;
+        let end = |sizes: &super::RowHeights, scroll: &super::Scroll, index: usize, frozen| {
+            let (start, length) = sizes.geometry(index);
+            let scrolled = if index < frozen { 0.0 } else { scroll.shown() };
+            (start + f64::from(length) - scrolled) as f32
+        };
+        let x = end(&grid.columns, &grid.x, *columns.end(), grid.frozen.1);
+        let y = end(&grid.rows, &grid.y, *rows.end(), grid.frozen.0);
+        let near = (at.x - x).abs() <= HANDLE && (at.y - y).abs() <= HANDLE;
+        // The corner is not taken through a frozen pane that covers it.
+        let inside = Point::new(x - 1.0, y - 1.0);
+        let corner = self.model.first_of((*rows.end(), *columns.end()));
+        (near && self.model.hit(inside) == Some(corner)).then_some(CellRange {
+            anchor: (*rows.start(), *columns.start()),
+            active: (*rows.end(), *columns.end()),
+        })
+    }
+
+    /// Take the drag to a cell: more of the selection, or more to fill.
+    fn reach(&self, cell: (usize, usize)) {
+        let Some((from, _)) = self.model.preview.get() else {
+            self.model.set_active(cell, true);
+            return;
+        };
+        let (mut to, (row, column)) = (from, cell);
+        let ((top, left), (bottom, right)) = (from.anchor, from.active);
+        let down = row.saturating_sub(bottom).max(top.saturating_sub(row));
+        let across = column
+            .saturating_sub(right)
+            .max(left.saturating_sub(column));
+        // One axis at a time, the one dragged farther.
+        if down >= across {
+            to.anchor.0 = top.min(row);
+            to.active.0 = bottom.max(row);
+        } else {
+            to.anchor.1 = left.min(column);
+            to.active.1 = right.max(column);
+        }
+        self.model.preview.set(Some((from, to)));
+    }
+
+    /// Give up a drag of the corner. Returns whether there was one.
+    fn drop_fill(&self) -> bool {
+        let filling = self.model.preview.get().is_some();
+        if filling {
+            self.model.preview.set(None);
+        }
+        filling
+    }
+
     fn drag(&mut self, cx: &mut EventCx, at: Point, elapsed: f64) {
         let grid = &self.model.grid;
         let size = cx.size();
@@ -524,7 +628,7 @@ impl Input {
         if (0.0..size.width).contains(&at.x) && (0.0..size.height).contains(&at.y) {
             self.stop_scroll(cx);
             if let Some(cell) = self.model.hit(at) {
-                self.model.set_active(cell, true);
+                self.reach(cell);
             }
             return;
         }
@@ -568,7 +672,7 @@ impl Input {
         if (row < grid.frozen.0 || rows.contains(&row))
             && (col < grid.frozen.1 || cols.contains(&col))
         {
-            self.model.set_active((row, col), true);
+            self.reach((row, col));
         }
         if (across || down) && cx.now().is_some() {
             self.outside = Some(at);
@@ -587,6 +691,9 @@ impl Input {
                 if *key == Key::Escape {
                     self.stop_scroll(cx);
                     self.pressed = None;
+                    if self.drop_fill() {
+                        return true;
+                    }
                 }
                 self.open_key(key, *modifiers) || self.model.key(key, *modifiers)
             }
@@ -623,6 +730,16 @@ impl Input {
                 pointer,
                 button: Button::Primary,
             } => {
+                if pointer.kind != PointerKind::Touch
+                    && let Some(from) = self.on_handle(pointer.position)
+                {
+                    self.stop_scroll(cx);
+                    self.model.commit();
+                    self.pressed = Some(from.active);
+                    self.model.preview.set(Some((from, from)));
+                    cx.capture_press();
+                    return true;
+                }
                 let Some(cell) = self.model.hit(pointer.position) else {
                     return false;
                 };
@@ -645,6 +762,14 @@ impl Input {
                 }
                 true
             }
+            Event::PointerMove(pointer) => {
+                self.over_handle = self.on_handle(pointer.position).is_some();
+                self.over_handle
+            }
+            Event::PointerLeave => {
+                self.over_handle = false;
+                false
+            }
             Event::PointerUp {
                 pointer,
                 button: Button::Primary,
@@ -653,6 +778,16 @@ impl Input {
                 let Some(cell) = self.pressed.take() else {
                     return false;
                 };
+                if let Some((from, to)) = self.model.preview.get() {
+                    self.model.preview.set(None);
+                    if from != to
+                        && let Some(fill) = &self.model.fill
+                    {
+                        self.model.range.set(Some(to));
+                        fill(from, to);
+                    }
+                    return true;
+                }
                 if pointer.kind == PointerKind::Touch
                     && self.model.hit(pointer.position) == Some(cell)
                 {
@@ -665,6 +800,7 @@ impl Input {
             }
             Event::PointerCancel | Event::Focus(false) => {
                 self.stop_scroll(cx);
+                self.drop_fill();
                 self.pressed.take().is_some()
             }
             _ => false,
