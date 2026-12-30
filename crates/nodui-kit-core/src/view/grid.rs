@@ -1364,6 +1364,30 @@ mod tests {
     }
 
     #[test]
+    fn a_secondary_press_chooses_the_cell_unless_it_is_already_chosen() {
+        let selection = GridSelection::new(sheet());
+        let mut ui = selectable(&selection);
+        let secondary = |ui: &mut Ui, x: f32, y: f32| {
+            ui.event(&Event::PointerDown {
+                pointer: Pointer::mouse(x, y),
+                button: Button::Secondary,
+            });
+            ui.event(&Event::PointerUp {
+                pointer: Pointer::mouse(x, y),
+                button: Button::Secondary,
+            });
+        };
+        assert!(selection.select(0, 0, false));
+        assert!(selection.select(2, 2, true));
+        secondary(&mut ui, 90.0, 26.0);
+        let range = selection.current().unwrap();
+        assert_eq!((range.anchor, range.active), ((0, 0), (2, 2)), "inside");
+        secondary(&mut ui, 250.0, 90.0);
+        let range = selection.current().unwrap();
+        assert_eq!((range.anchor, range.active), ((4, 3), (4, 3)), "outside");
+    }
+
+    #[test]
     fn horizontal_touch_scrolls_the_grid_and_cancels_the_cell_press() {
         let state = sheet();
         let hits = Signal::new(0);

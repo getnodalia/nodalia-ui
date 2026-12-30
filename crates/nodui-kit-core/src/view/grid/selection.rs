@@ -604,6 +604,23 @@ impl Input {
             }
             Event::PointerDown {
                 pointer,
+                button: Button::Secondary,
+            } => {
+                let Some(cell) = self.model.hit(pointer.position) else {
+                    return false;
+                };
+                let chosen = self.model.area().is_some_and(|(rows, columns)| {
+                    rows.contains(&cell.0) && columns.contains(&cell.1)
+                });
+                if !chosen {
+                    self.model.commit();
+                    self.model.select(cell.0, cell.1, false);
+                }
+                // Left for a menu around the table.
+                false
+            }
+            Event::PointerDown {
+                pointer,
                 button: Button::Primary,
             } => {
                 let Some(cell) = self.model.hit(pointer.position) else {

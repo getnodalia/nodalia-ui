@@ -14,9 +14,10 @@ use nodui_kit_core::region::Region;
 use nodui_kit_core::scene::{Color, Command, FixedMeasurer, Stroke, TextStyle};
 use nodui_kit_core::tree::{MAX_DEPTH, Ui, Work};
 use nodui_kit_core::view::{
-    Align, FrameStyle, Scroll, ScrollBarStyle, View, button, canvas, column, column_with, dropdown,
-    dynamic, empty, enabled, frame, hint, list, list_with, menu_item, popup, radio, row, row_with,
-    scroll, scroll_bar, sized, stack, styled_text, tab, text, toggle, with_cursor,
+    Align, FrameStyle, Scroll, ScrollBarStyle, View, button, canvas, column, column_with,
+    context_menu, dropdown, dynamic, empty, enabled, frame, hint, list, list_with, menu_item,
+    popup, radio, row, row_with, scroll, scroll_bar, sized, stack, styled_text, tab, text, toggle,
+    with_cursor,
 };
 
 const W: usize = 240;
@@ -1492,4 +1493,55 @@ fn radio_buttons_and_tabs_hold_one_choice_among_them() {
     key(&mut ui, Key::Enter);
     ui.update();
     assert_eq!(states(&ui, Role::Tab), on("Sheet1", true, "Sheet2", false));
+}
+
+#[test]
+fn a_secondary_press_opens_a_menu_where_the_pointer_is() {
+    let log = Signal::new(Vec::new());
+    let items = log.clone();
+    let mut ui = ui(context_menu(
+        "Cell",
+        sized(Some(240.0), Some(160.0), noted("behind", &log)),
+        move |open| {
+            let items = items.clone();
+            let copy = move || {
+                items.update(|l| l.push("Copy"));
+                open.set(false);
+            };
+            sized(
+                Some(60.0),
+                Some(20.0),
+                menu_item("Copy", copy, |_| text("Copy")),
+            )
+        },
+    ));
+    ui.update();
+    let item = |ui: &Ui| {
+        let nodes = ui.semantics();
+        let copy = nodes
+            .into_iter()
+            .find(|n| n.semantics.label.as_deref() == Some("Copy"));
+        copy.map(|n| (n.bounds.min.x, n.bounds.min.y))
+    };
+    assert_eq!(item(&ui), None);
+    let secondary = |ui: &mut Ui, x: f32, y: f32| {
+        ui.event(&Event::PointerDown {
+            pointer: Pointer::mouse(x, y),
+            button: Button::Secondary,
+        });
+        ui.event(&Event::PointerUp {
+            pointer: Pointer::mouse(x, y),
+            button: Button::Secondary,
+        });
+        ui.update();
+    };
+    secondary(&mut ui, 30.0, 40.0);
+    assert_eq!(item(&ui), Some((30.0, 40.0)));
+    assert!(log.get().is_empty(), "it presses nothing behind");
+    click(&mut ui, 35.0, 45.0);
+    assert_eq!(log.get(), ["Copy"]);
+    ui.update();
+    assert_eq!(item(&ui), None, "an entry closes it");
+    secondary(&mut ui, 100.0, 50.0);
+    assert_eq!(item(&ui), Some((100.0, 50.0)), "and again elsewhere");
 }

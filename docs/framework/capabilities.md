@@ -26,7 +26,7 @@ No row goes up without its evidence.
 | Spreadsheet editing | 0 | | editing across cells |
 | Buttons, check boxes, radio buttons, tabs | 1 | `a_button_works_with_the_pointer_and_the_keyboard`, `radio_buttons_and_tabs_hold_one_choice_among_them` | arrow keys inside a group, a look taken from nodalia-design |
 | Disabled parts, pointer shapes | 1 | `what_is_disabled_takes_nothing_and_is_faded`, `the_pointer_takes_the_shape_of_what_it_is_over` | |
-| Menus, dialogs, popups, dropdowns | 1 | `a_dropdown_shows_its_choice_…`, `a_menu_takes_the_keyboard_…`, `a_dialog_blocks_the_rest_…`, `a_menu_covers_the_rest_of_the_window_…` | submenus that open on hover, menus of the system, a dropdown that opens on its choice and scrolls a long list |
+| Menus, dialogs, popups, dropdowns | 1 | `a_secondary_press_opens_a_menu_where_the_pointer_is`, `a_dropdown_shows_its_choice_…`, `a_menu_takes_the_keyboard_…`, `a_dialog_blocks_the_rest_…`, `a_menu_covers_the_rest_of_the_window_…` | submenus that open on hover, menus of the system, a dropdown that opens on its choice and scrolls a long list |
 | Hints on hover | 1 | `a_hint_shows_and_takes_nothing`, `a_hint_opens_after_the_pointer_rests_…` | hints for what has the keyboard, a look taken from nodalia-design |
 | Docking, tabs, ribbon | 0 | | |
 | Canvas | 1 | the catalogue | paths, images, zoom and pan |

@@ -1280,6 +1280,64 @@ pub fn dropdown(
     )
 }
 
+// -------------------------------------------------------------------- context menus
+
+struct ContextArea {
+    open: Signal<bool>,
+    at: Signal<Point>,
+}
+
+impl Widget for ContextArea {
+    fn layout(&mut self, cx: &mut LayoutCx<'_>, constraints: Constraints) -> Size {
+        let size = cx.layout_child(0, constraints);
+        cx.place_child(0, Point::ZERO);
+        cx.layout_child(1, Constraints::tight(Size::ZERO));
+        cx.place_child(1, self.at.get());
+        size
+    }
+
+    fn event(&mut self, cx: &mut EventCx, event: &Event) -> bool {
+        match event {
+            Event::PointerDown {
+                pointer,
+                button: Button::Secondary,
+            } => {
+                self.at.set(pointer.position);
+                self.open.set(true);
+                cx.request_layout();
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
+/// `child`, over which a secondary press opens a menu where the pointer is.
+///
+/// The menu is what `content` builds, and it is given what to set to false to close it, as an entry does.
+/// Escape and a press outside close it too. `label` names it for those who cannot see it.
+pub fn context_menu(
+    label: &str,
+    child: View,
+    content: impl Fn(Signal<bool>) -> View + 'static,
+) -> View {
+    let open = Signal::new(false);
+    let widget = ContextArea {
+        open: open.clone(),
+        at: Signal::new(Point::ZERO),
+    };
+    let close = open.clone();
+    let menu = popup(
+        label,
+        open,
+        OverlayKind::Menu,
+        Placement::Below,
+        empty(),
+        move || content(close.clone()),
+    );
+    View::new(widget, vec![child.key(0), menu.key(1)])
+}
+
 // -------------------------------------------------------------------- hints
 
 /// Seconds the pointer rests on something before its hint opens.
