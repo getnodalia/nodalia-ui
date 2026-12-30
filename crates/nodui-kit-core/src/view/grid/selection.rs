@@ -67,10 +67,21 @@ impl GridSelection {
         self.range.get()
     }
 
+    /// The rows and columns the selection covers: its range, widened to whole merges.
+    pub fn area(&self) -> Option<(RangeInclusive<usize>, RangeInclusive<usize>)> {
+        Some(widened(&self.grid.merges.get(), self.range.get()?))
+    }
+
     /// Use a memo per mounted cell so that only changed membership invalidates its view.
     pub fn selected(&self, row: usize, column: usize) -> Memo<bool> {
         let range = self.range.clone();
-        Memo::new(move || range.get().is_some_and(|r| r.contains(row, column)))
+        let merges = self.grid.merges.clone();
+        Memo::new(move || {
+            range.get().is_some_and(|range| {
+                let (rows, columns) = widened(&merges.get(), range);
+                rows.contains(&row) && columns.contains(&column)
+            })
+        })
     }
 
     /// Choose a cell, optionally preserving the anchor. A valid request also
@@ -84,7 +95,17 @@ impl GridSelection {
         true
     }
 
+    /// The first cell of the merge that has this one, or the cell itself.
+    fn first_of(&self, (row, column): (usize, usize)) -> (usize, usize) {
+        self.grid
+            .merges
+            .get()
+            .at(row, column)
+            .map_or((row, column), |area| (area.rows.0, area.columns.0))
+    }
+
     fn set_active(&self, active: (usize, usize), extend: bool) {
+        let active = self.first_of(active);
         let anchor = if extend {
             self.current().map_or(active, |range| range.anchor)
         } else {
@@ -130,15 +151,17 @@ impl GridSelection {
         let bottom = self.grid.rows.len() - 1;
         let right = self.grid.columns.len() - 1;
         let command = modifiers.command;
+        // A step leaves the whole of a merged cell.
+        let (rows, columns) = self.grid.merged(row, col).unwrap_or((row..=row, col..=col));
         match key {
             Key::Left if command => col = 0,
             Key::Right if command => col = right,
             Key::Up if command => row = 0,
             Key::Down if command => row = bottom,
-            Key::Left => col = col.saturating_sub(1),
-            Key::Right => col = (col + 1).min(right),
-            Key::Up => row = row.saturating_sub(1),
-            Key::Down => row = (row + 1).min(bottom),
+            Key::Left => col = columns.start().saturating_sub(1),
+            Key::Right => col = (columns.end() + 1).min(right),
+            Key::Up => row = rows.start().saturating_sub(1),
+            Key::Down => row = (rows.end() + 1).min(bottom),
             Key::Home | Key::End => {
                 let end = *key == Key::End;
                 col = if end { right } else { 0 };
@@ -188,6 +211,9 @@ impl GridSelection {
         let y = coordinate(at.y, down, &grid.y)?;
         let row = grid.rows.row_at(y);
         let col = grid.columns.row_at(x);
+        if grid.merges.get().at(row, col).is_some() {
+            return Some(self.first_of((row, col)));
+        }
         let (rows, cols) = grid.ranges();
         if !(row < grid.frozen.0 || rows.contains(&row))
             || !(col < grid.frozen.1 || cols.contains(&col))
@@ -205,6 +231,17 @@ impl GridSelection {
             None
         }
     }
+}
+
+fn widened(
+    merges: &super::merge::Merges,
+    range: CellRange,
+) -> (RangeInclusive<usize>, RangeInclusive<usize>) {
+    let area = merges.around(super::merge::Area {
+        rows: (*range.rows().start(), *range.rows().end()),
+        columns: (*range.columns().start(), *range.columns().end()),
+    });
+    (area.rows.0..=area.rows.1, area.columns.0..=area.columns.1)
 }
 
 // A press belongs to one mounted table, even when two views share a model.

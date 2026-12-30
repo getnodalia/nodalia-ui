@@ -10,6 +10,8 @@ use core::ops::Range;
 
 mod headers;
 pub use headers::grid_with_headers;
+mod merge;
+use merge::Merged;
 mod selection;
 pub use selection::{CellRange, GridSelection};
 
@@ -24,6 +26,7 @@ pub struct Grid {
     pub y: Scroll,
     /// Leading rows and columns that do not scroll.
     frozen: (usize, usize),
+    merges: Merged,
 }
 
 impl Grid {
@@ -34,6 +37,7 @@ impl Grid {
             x: Scroll::default(),
             y: Scroll::default(),
             frozen: (0, 0),
+            merges: Signal::new(Rc::default()),
         }
     }
 
@@ -135,20 +139,33 @@ impl Grid {
         if row >= self.rows.len() || column >= self.columns.len() {
             return false;
         }
-        let show = |scroll: &Scroll, index: usize, sizes: &RowHeights| {
-            let (start, length) = sizes.geometry(index);
+        let (row_span, column_span) = self
+            .merged(row, column)
+            .unwrap_or((row..=row, column..=column));
+        let show = |scroll: &Scroll, first: usize, last: usize, sizes: &RowHeights| {
+            let (start, _) = sizes.geometry(first);
+            let (end, height) = sizes.geometry(last);
+            let length = (end - start) as f32 + height;
             let low = (start + f64::from(length) - scroll.view.get()).min(start);
             scroll.content.set(sizes.total());
             scroll.scroll_to(scroll.at().clamp(low, start))
         };
         let (rows, columns) = self.scrolled();
         // A frozen row or column is in view already.
-        let x = column
+        let x = column_span
+            .end()
             .checked_sub(self.frozen.1)
-            .is_some_and(|column| show(&self.x, column, &columns));
-        let y = row
+            .is_some_and(|last| {
+                let first = column_span.start().saturating_sub(self.frozen.1);
+                show(&self.x, first, last, &columns)
+            });
+        let y = row_span
+            .end()
             .checked_sub(self.frozen.0)
-            .is_some_and(|row| show(&self.y, row, &rows));
+            .is_some_and(|last| {
+                let first = row_span.start().saturating_sub(self.frozen.0);
+                show(&self.y, first, last, &rows)
+            });
         x || y
     }
 }
@@ -277,7 +294,11 @@ struct Row {
     count: usize,
     cell: BuildCell,
     columns: Columns,
+    merges: Merged,
 }
+
+/// Marks the key of a cell a merge covers, so that unmerging builds it anew.
+const COVERED: u64 = 1 << 63;
 
 fn visible(sizes: &RowHeights, scroll: &Scroll, limit: usize) -> Range<usize> {
     let at = scroll.at();
@@ -387,6 +408,7 @@ impl Widget for Pane {
         };
         self.columns.set(Rc::new(
             columns
+                .clone()
                 .map(|index| {
                     let (left, width) = grid.columns.geometry(index);
                     Column {
@@ -397,14 +419,30 @@ impl Widget for Pane {
                 })
                 .collect(),
         ));
-        let keys: Vec<_> = rows.clone().map(|row| row as u64).collect();
+        let merged = if rows.is_empty() || columns.is_empty() {
+            Vec::new()
+        } else {
+            self.state.merges.get().within(&rows, &columns)
+        };
+        let row_count = rows.len();
+        let mut keys: Vec<_> = rows.clone().map(|row| row as u64).collect();
+        keys.extend(
+            merged
+                .iter()
+                .map(|area| merge::key(area.rows.0, area.columns.0)),
+        );
         cx.set_children(&keys, |key| {
+            if key & COVERED != 0 {
+                let (row, column) = merge::anchor(key);
+                return (self.cell)(row, column);
+            }
             View::new(
                 Row {
                     index: key as usize,
                     count: grid.rows.len(),
                     cell: Rc::clone(&self.cell),
                     columns: self.columns.clone(),
+                    merges: grid.merges.clone(),
                 },
                 Vec::new(),
             )
@@ -413,6 +451,13 @@ impl Widget for Pane {
             let (top, height) = grid.rows.geometry(row);
             cx.layout_child(child, Constraints::tight(Size::new(size.width, height)));
             cx.place_child(child, Point::new(0.0, (top - y) as f32));
+        }
+        // Merged cells come after the rows, so they are drawn and hit over them.
+        for (child, area) in merged.iter().enumerate() {
+            let child = child + row_count;
+            let (left, top, merged_size) = grid.area(area);
+            cx.layout_child(child, Constraints::tight(merged_size));
+            cx.place_child(child, Point::new((left - x) as f32, (top - y) as f32));
         }
         size
     }
@@ -425,8 +470,24 @@ impl Widget for Pane {
 impl Widget for Row {
     fn layout(&mut self, cx: &mut LayoutCx<'_>, constraints: Constraints) -> Size {
         let columns = self.columns.get();
-        let keys: Vec<_> = columns.iter().map(|column| column.key).collect();
-        cx.set_children(&keys, |key| (self.cell)(self.index, key as usize));
+        let merges = self.merges.get();
+        let keys: Vec<_> = columns
+            .iter()
+            .map(|column| {
+                if merges.at(self.index, column.key as usize).is_some() {
+                    column.key | COVERED
+                } else {
+                    column.key
+                }
+            })
+            .collect();
+        cx.set_children(&keys, |key| {
+            if key & COVERED != 0 {
+                super::empty()
+            } else {
+                (self.cell)(self.index, key as usize)
+            }
+        });
         for (child, column) in columns.iter().enumerate() {
             let size = Size::new(column.width, constraints.max.height);
             cx.layout_child(child, Constraints::tight(size));
@@ -1365,5 +1426,83 @@ mod tests {
         ui.update();
         assert_eq!(selection.current().unwrap().active, (2, 0));
         assert_eq!(state.y.offset.get(), 0.0);
+    }
+
+    fn labels(ui: &Ui) -> Vec<String> {
+        ui.semantics()
+            .into_iter()
+            .filter_map(|node| node.semantics.label.clone())
+            .collect()
+    }
+
+    #[test]
+    fn a_merged_cell_takes_the_room_of_the_cells_it_covers() {
+        let state = sheet();
+        let size = Size::new(376.0, 144.0);
+        let mut ui = mount(&state, size);
+        assert!(state.merge(1..=2, 1..=2));
+        ui.update();
+        let cell = ui.bounds(id(&ui, "1/1")).unwrap();
+        assert_eq!(cell.min, Point::new(80.0, 20.0));
+        assert_eq!(cell.max, Point::new(240.0, 60.0));
+        for covered in ["1/2", "2/1", "2/2"] {
+            assert!(!labels(&ui).iter().any(|l| l == covered), "{covered}");
+        }
+        assert_eq!(ui.hit(Point::new(170.0, 45.0)), Some(id(&ui, "1/1")));
+        assert_eq!(frame(&ui), frame(&mount(&state, size)));
+        assert!(state.unmerge(2, 2));
+        ui.update();
+        assert!(labels(&ui).iter().any(|l| l == "2/2"));
+        assert_eq!(ui.bounds(id(&ui, "1/1")).unwrap().max.x, 160.0);
+    }
+
+    #[test]
+    fn a_merge_that_overlaps_another_or_leaves_the_sheet_is_refused() {
+        let state = sheet();
+        assert!(state.merge(1..=2, 1..=2));
+        assert!(!state.merge(2..=3, 2..=3));
+        assert!(!state.merge(5..=5, 5..=5));
+        assert!(!state.merge(0..=1, 16_383..=16_384));
+        assert!(!state.merge(1_048_575..=usize::MAX, 0..=1));
+        assert!(!state.unmerge(9, 9));
+        assert_eq!(state.merged(2, 1), Some((1..=2, 1..=2)));
+        assert_eq!(state.merged(3, 3), None);
+    }
+
+    #[test]
+    fn a_merge_stays_while_its_first_cell_is_scrolled_away() {
+        let state = sheet();
+        state.merge(0..=400, 0..=1);
+        let size = Size::new(376.0, 144.0);
+        let mut ui = mount(&state, size);
+        state.y.scroll_to(20.0 * 200.0);
+        ui.update();
+        assert_eq!(ui.bounds(id(&ui, "0/0")).unwrap().min.y, -4000.0);
+        assert_eq!(ui.hit(Point::new(5.0, 100.0)), Some(id(&ui, "0/0")));
+        assert_eq!(frame(&ui), frame(&mount(&state, size)));
+    }
+
+    #[test]
+    fn keys_and_the_selection_treat_a_merge_as_one_cell() {
+        let state = sheet();
+        state.merge(1..=2, 1..=2);
+        let selection = GridSelection::new(state.clone());
+        let mut ui = selectable(&selection);
+        let press = |key| Event::Key {
+            key,
+            modifiers: Modifiers::NONE,
+        };
+        assert!(selection.select(2, 2, false));
+        assert_eq!(selection.current().unwrap().active, (1, 1));
+        assert!(ui.event(&press(Key::Right)));
+        assert_eq!(selection.current().unwrap().active, (1, 3));
+        assert!(ui.event(&press(Key::Left)));
+        assert!(ui.event(&press(Key::Down)));
+        assert_eq!(selection.current().unwrap().active, (3, 1));
+        assert!(selection.select(0, 0, false));
+        assert!(selection.select(1, 1, true));
+        assert_eq!(selection.area(), Some((0..=2, 0..=2)));
+        let inside = selection.selected(2, 2);
+        assert!(inside.get());
     }
 }
