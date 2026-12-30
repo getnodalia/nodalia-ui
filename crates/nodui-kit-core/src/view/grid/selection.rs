@@ -2,7 +2,10 @@
 
 use super::{Event, EventCx, Grid, Key, Point, Signal, Size, View, headers};
 use crate::event::{Button, Modifiers, PointerKind};
+use crate::field::TextField;
 use crate::reactive::Memo;
+use alloc::rc::Rc;
+use alloc::string::String;
 use core::ops::RangeInclusive;
 
 /// The first and the moving endpoint, both zero-based (row, column) pairs.
@@ -47,6 +50,38 @@ impl CellRange {
 pub struct GridSelection {
     grid: Grid,
     range: Signal<Option<CellRange>>,
+    editor: Option<GridEditor>,
+}
+
+/// Two presses on a cell closer than this in time open it.
+const DOUBLE_PRESS: f64 = 0.4;
+
+type Read = dyn Fn(usize, usize) -> String;
+type Write = dyn Fn(usize, usize, String);
+type Look = dyn Fn(TextField) -> View;
+
+/// How the cells of an editable grid are written.
+#[derive(Clone)]
+pub(super) struct GridEditor {
+    cell: Signal<Option<(usize, usize)>>,
+    draft: Signal<String>,
+    read: Rc<Read>,
+    write: Rc<Write>,
+    look: Option<Rc<Look>>,
+}
+
+impl GridEditor {
+    pub(super) fn cell(&self) -> Option<(usize, usize)> {
+        self.cell.get()
+    }
+
+    pub(super) fn draft(&self) -> Signal<String> {
+        self.draft.clone()
+    }
+
+    pub(super) fn look(&self) -> Option<&Look> {
+        self.look.as_deref()
+    }
 }
 
 impl GridSelection {
@@ -59,7 +94,81 @@ impl GridSelection {
         Self {
             grid,
             range: Signal::new(first),
+            editor: None,
         }
+    }
+
+    /// Let cells be written in place. `read` gives the text a cell opens with and `write`
+    /// takes what was written. Enter, two presses or typing open the active
+    /// cell; Enter and Tab write it and step on, Escape leaves it as it was, and
+    /// Delete clears it. Build the table after this. A press elsewhere in the table writes
+    /// too; call [`Self::commit`] when the keyboard leaves it.
+    #[must_use]
+    pub fn editable(
+        mut self,
+        read: impl Fn(usize, usize) -> String + 'static,
+        write: impl Fn(usize, usize, String) + 'static,
+    ) -> Self {
+        self.editor = Some(GridEditor {
+            cell: Signal::new(None),
+            draft: Signal::new(String::new()),
+            read: Rc::new(read),
+            write: Rc::new(write),
+            look: None,
+        });
+        self
+    }
+
+    /// Give the field a cell is written in its look. Without this it is black on white.
+    #[must_use]
+    pub fn editor_look(mut self, look: impl Fn(TextField) -> View + 'static) -> Self {
+        if let Some(editor) = &mut self.editor {
+            editor.look = Some(Rc::new(look));
+        }
+        self
+    }
+
+    /// The cell being written, as (row, column).
+    pub fn editing(&self) -> Option<(usize, usize)> {
+        self.editor.as_ref()?.cell.get()
+    }
+
+    /// Open the active cell, with `text` in place of its value if given. Returns false
+    /// without a selection, or for a grid that is not editable.
+    pub fn begin_edit(&self, text: Option<String>) -> bool {
+        let (Some(editor), Some(range)) = (&self.editor, self.current()) else {
+            return false;
+        };
+        let (row, column) = range.active;
+        self.grid.show_cell(row, column);
+        editor
+            .draft
+            .set(text.unwrap_or_else(|| (editor.read)(row, column)));
+        editor.cell.set(Some((row, column)));
+        true
+    }
+
+    /// Write the open cell and close it. Returns whether there was one.
+    pub fn commit(&self) -> bool {
+        let Some(editor) = &self.editor else {
+            return false;
+        };
+        let Some((row, column)) = editor.cell.get() else {
+            return false;
+        };
+        editor.cell.set(None);
+        (editor.write)(row, column, editor.draft.get());
+        true
+    }
+
+    /// Close the open cell without writing it. Returns whether there was one.
+    pub fn cancel_edit(&self) -> bool {
+        let Some(editor) = &self.editor else {
+            return false;
+        };
+        let open = editor.cell.get().is_some();
+        editor.cell.set(None);
+        open
     }
 
     /// Reading this in a reactive computation tracks both endpoints.
@@ -120,6 +229,7 @@ impl GridSelection {
             model: self.clone(),
             pressed: None,
             outside: None,
+            last_press: None,
         };
         super::table(self.grid.clone(), cell, Some(Box::new(input)))
     }
@@ -244,12 +354,17 @@ fn widened(
     (area.rows.0..=area.rows.1, area.columns.0..=area.columns.1)
 }
 
+/// The most selected cells that Delete goes through.
+const MOST_CLEARED: usize = 100_000;
+
 // A press belongs to one mounted table, even when two views share a model.
 pub(super) struct Input {
     model: GridSelection,
     pressed: Option<(usize, usize)>,
     /// A captured mouse or pen outside the body, in body coordinates.
     outside: Option<Point>,
+    /// When and where the last press was, to tell two in a row.
+    last_press: Option<(f64, (usize, usize))>,
 }
 
 /// Scroll faster when the pointer is farther beyond the edge. Bound both
@@ -284,10 +399,76 @@ fn advance(
 }
 
 impl Input {
+    pub(super) fn editor(&self) -> Option<GridEditor> {
+        self.model.editor.clone()
+    }
+
+    pub(super) fn is_editing(&self) -> bool {
+        self.model.editing().is_some()
+    }
+
+    /// The keys that the field of an open cell leaves to the table.
+    fn edit_key(&mut self, key: &Key, modifiers: Modifiers) -> bool {
+        let step = match key {
+            Key::Enter if modifiers.shift => Key::Up,
+            Key::Enter => Key::Down,
+            Key::Tab if modifiers.shift => Key::Left,
+            Key::Tab => Key::Right,
+            Key::Escape => return self.model.cancel_edit(),
+            // Nothing else moves the selection under an open cell.
+            _ => return !modifiers.command,
+        };
+        self.model.commit();
+        self.model.key(&step, Modifiers::NONE);
+        true
+    }
+
+    /// The keys that open or clear a cell of an editable table.
+    fn open_key(&self, key: &Key, modifiers: Modifiers) -> bool {
+        let Some(editor) = &self.model.editor else {
+            return false;
+        };
+        if modifiers.command {
+            return false;
+        }
+        match key {
+            Key::Enter => self.model.begin_edit(None),
+            Key::Delete | Key::Backspace => {
+                let Some((rows, columns)) = self.model.area() else {
+                    return false;
+                };
+                // A whole column can be selected: only what has a value is written.
+                let cells = rows.clone().count().saturating_mul(columns.clone().count());
+                if cells <= MOST_CLEARED {
+                    for row in rows {
+                        for column in columns.clone() {
+                            if !(editor.read)(row, column).is_empty() {
+                                (editor.write)(row, column, String::new());
+                            }
+                        }
+                    }
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
     fn stop_scroll(&mut self, cx: &mut EventCx) {
         if self.outside.take().is_some() {
             cx.forget_frame();
         }
+    }
+
+    fn pressed_twice(&mut self, cx: &EventCx, cell: (usize, usize)) -> bool {
+        let Some(now) = cx.now() else {
+            return false;
+        };
+        let twice = self
+            .last_press
+            .is_some_and(|(then, at)| at == cell && now - then <= DOUBLE_PRESS);
+        self.last_press = (!twice).then_some((now, cell));
+        twice
     }
 
     fn drag(&mut self, cx: &mut EventCx, at: Point, elapsed: f64) {
@@ -357,11 +538,19 @@ impl Input {
     pub(super) fn event(&mut self, cx: &mut EventCx, event: &Event) -> bool {
         match event {
             Event::Key { key, modifiers } => {
+                if self.is_editing() {
+                    return self.edit_key(key, *modifiers);
+                }
                 if *key == Key::Escape {
                     self.stop_scroll(cx);
                     self.pressed = None;
                 }
-                self.model.key(key, *modifiers)
+                self.open_key(key, *modifiers) || self.model.key(key, *modifiers)
+            }
+            Event::Text(text) => {
+                !text.chars().any(char::is_control)
+                    && !text.is_empty()
+                    && self.model.begin_edit(Some(text.clone()))
             }
             Event::Frame(elapsed) => {
                 let Some(at) = self.outside else {
@@ -378,10 +567,15 @@ impl Input {
                     return false;
                 };
                 self.stop_scroll(cx);
+                self.model.commit();
                 self.pressed = Some(cell);
                 cx.capture_press();
                 if pointer.kind != PointerKind::Touch {
                     self.model.select(cell.0, cell.1, pointer.modifiers.shift);
+                    if self.pressed_twice(cx, cell) {
+                        self.pressed = None;
+                        self.model.begin_edit(None);
+                    }
                 }
                 true
             }
@@ -403,6 +597,9 @@ impl Input {
                     && self.model.hit(pointer.position) == Some(cell)
                 {
                     self.model.select(cell.0, cell.1, pointer.modifiers.shift);
+                    if self.pressed_twice(cx, cell) {
+                        self.model.begin_edit(None);
+                    }
                 }
                 true
             }

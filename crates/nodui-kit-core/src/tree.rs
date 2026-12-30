@@ -113,6 +113,12 @@ pub trait Widget: 'static {
     fn overlay(&self) -> Option<Overlay> {
         None
     }
+
+    /// Whether the first focusable element inside takes the keyboard when this one appears,
+    /// and who had it gets it back when this one goes.
+    fn takes_focus(&self) -> bool {
+        false
+    }
 }
 
 /// The text that has the keyboard. See [`Ui::text_input`].
@@ -637,6 +643,8 @@ impl Ui {
         let overlay = view.widget.overlay();
         if overlay.is_some() {
             self.overlays.push(id);
+        }
+        if overlay.is_some() || view.widget.takes_focus() {
             self.opened.push(id);
         }
         let node = Node {
@@ -703,13 +711,16 @@ impl Ui {
             self.focus = self.focus.filter(|f| *f != id);
             self.capture = self.capture.filter(|c| *c != id);
             self.hovered.retain(|h| *h != id);
+            self.opened.retain(|o| *o != id);
             if node.overlay.is_some() {
                 self.overlays.retain(|o| *o != id);
-                self.opened.retain(|o| *o != id);
-                if node.overlay.is_some_and(|o| o.kind != OverlayKind::Hint) {
-                    // Of a menu and its submenus, the menu is the first to go.
-                    self.returned = self.returned.or(node.restore);
-                }
+            }
+            if node.overlay.map_or_else(
+                || node.widget.as_ref().is_some_and(|w| w.takes_focus()),
+                |o| o.kind != OverlayKind::Hint,
+            ) {
+                // Of a menu and its submenus, the menu is the first to go.
+                self.returned = self.returned.or(node.restore);
             }
         }
     }
@@ -790,9 +801,12 @@ impl Ui {
             self.set_focus(back);
         }
         for id in core::mem::take(&mut self.opened) {
-            let holds = self
-                .node(id)
-                .is_some_and(|n| n.overlay.is_some_and(|o| o.kind != OverlayKind::Hint));
+            let holds = self.node(id).is_some_and(|n| {
+                n.overlay.map_or_else(
+                    || n.widget.as_ref().is_some_and(|w| w.takes_focus()),
+                    |o| o.kind != OverlayKind::Hint,
+                )
+            });
             if holds {
                 let before = self.focus;
                 if let Some(node) = self.node_mut(id) {

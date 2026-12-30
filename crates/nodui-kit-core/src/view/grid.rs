@@ -10,6 +10,7 @@ use core::ops::Range;
 
 mod headers;
 pub use headers::grid_with_headers;
+mod edit;
 mod merge;
 use merge::Merged;
 mod selection;
@@ -193,6 +194,7 @@ fn table(
     input: Option<Box<selection::Input>>,
 ) -> View {
     let cell: BuildCell = Rc::new(cell);
+    let editor = input.as_ref().and_then(|input| input.editor());
     let pane = |part| {
         View::new(
             Pane {
@@ -200,6 +202,7 @@ fn table(
                 part,
                 cell: Rc::clone(&cell),
                 columns: Signal::new(Rc::default()),
+                editor: editor.clone(),
             },
             Vec::new(),
         )
@@ -232,6 +235,7 @@ fn table(
             part: Part::default(),
             cell: Rc::clone(&cell),
             columns: Signal::new(Rc::default()),
+            editor: editor.clone(),
         };
         (Some(whole), Vec::new())
     } else {
@@ -287,6 +291,7 @@ struct Pane {
     part: Part,
     cell: BuildCell,
     columns: Columns,
+    editor: Option<selection::GridEditor>,
 }
 
 struct Row {
@@ -357,6 +362,10 @@ impl Widget for Table {
             if matches!(event, Event::Key { modifiers, .. } if modifiers.alt || modifiers.control) {
                 return false;
             }
+            // While a cell is written, what its field leaves over scrolls nothing.
+            if input.is_editing() && matches!(event, Event::Key { .. }) {
+                return input.event(cx, event);
+            }
             if input.event(cx, event) {
                 return true;
             }
@@ -425,13 +434,29 @@ impl Widget for Pane {
             self.state.merges.get().within(&rows, &columns)
         };
         let row_count = rows.len();
+        // The cell being written stays mounted wherever it has scrolled to.
+        let editing = self.editor.as_ref().and_then(|editor| {
+            let (row, column) = editor.cell()?;
+            let here = (row < grid.frozen.0) == self.part.top
+                && (column < grid.frozen.1) == self.part.left;
+            here.then_some((row, column))
+        });
         let mut keys: Vec<_> = rows.clone().map(|row| row as u64).collect();
         keys.extend(
             merged
                 .iter()
                 .map(|area| merge::key(area.rows.0, area.columns.0)),
         );
+        if let Some((row, column)) = editing {
+            keys.push(edit::key(row, column));
+        }
         cx.set_children(&keys, |key| {
+            if key & edit::KEY != 0
+                && key & COVERED == 0
+                && let Some(editor) = &self.editor
+            {
+                return edit::view(editor);
+            }
             if key & COVERED != 0 {
                 let (row, column) = merge::anchor(key);
                 return (self.cell)(row, column);
@@ -457,6 +482,16 @@ impl Widget for Pane {
             let child = child + row_count;
             let (left, top, merged_size) = grid.area(area);
             cx.layout_child(child, Constraints::tight(merged_size));
+            cx.place_child(child, Point::new((left - x) as f32, (top - y) as f32));
+        }
+        if let Some((row, column)) = editing {
+            let child = row_count + merged.len();
+            let area = grid.merges.get().at(row, column).unwrap_or(merge::Area {
+                rows: (row, row),
+                columns: (column, column),
+            });
+            let (left, top, editor_size) = grid.area(&area);
+            cx.layout_child(child, Constraints::tight(editor_size));
             cx.place_child(child, Point::new((left - x) as f32, (top - y) as f32));
         }
         size
@@ -1504,5 +1539,119 @@ mod tests {
         assert_eq!(selection.area(), Some((0..=2, 0..=2)));
         let inside = selection.selected(2, 2);
         assert!(inside.get());
+    }
+
+    type Sheet = Rc<core::cell::RefCell<alloc::collections::BTreeMap<(usize, usize), String>>>;
+
+    fn editable(state: &Grid) -> (Sheet, GridSelection, Ui) {
+        let values = Sheet::default();
+        values.borrow_mut().insert((1, 1), "old".to_owned());
+        let read = Rc::clone(&values);
+        let write = Rc::clone(&values);
+        let selection = GridSelection::new(state.clone()).editable(
+            move |i, j| read.borrow().get(&(i, j)).cloned().unwrap_or_default(),
+            move |i, j, value| {
+                write.borrow_mut().insert((i, j), value);
+            },
+        );
+        let ui = selectable(&selection);
+        (values, selection, ui)
+    }
+
+    fn press(ui: &mut Ui, key: Key, shift: bool) -> bool {
+        let used = ui.event(&Event::Key {
+            key,
+            modifiers: Modifiers {
+                shift,
+                ..Modifiers::NONE
+            },
+        });
+        ui.update();
+        used
+    }
+
+    fn write(ui: &mut Ui, text: &str) {
+        ui.event(&Event::Text(text.to_owned()));
+        ui.update();
+    }
+
+    fn at(values: &Sheet, row: usize, column: usize) -> Option<String> {
+        values.borrow().get(&(row, column)).cloned()
+    }
+
+    #[test]
+    fn enter_opens_the_value_and_enter_again_writes_it_and_steps_down() {
+        let (values, selection, mut ui) = editable(&sheet());
+        ui.event(&down(90.0, 25.0));
+        ui.event(&up(90.0, 25.0));
+        ui.update();
+        let table = ui.focus();
+        assert!(press(&mut ui, Key::Enter, false));
+        assert_eq!(selection.editing(), Some((1, 1)));
+        assert_ne!(ui.focus(), table);
+        write(&mut ui, "er");
+        assert!(press(&mut ui, Key::Enter, false));
+        assert_eq!(at(&values, 1, 1).as_deref(), Some("older"));
+        assert_eq!(selection.editing(), None);
+        assert_eq!(selection.current().unwrap().active, (2, 1));
+        assert_eq!(ui.focus(), table);
+        // What is written next opens the next cell.
+        write(&mut ui, "n");
+        write(&mut ui, "ew");
+        assert!(press(&mut ui, Key::Tab, false));
+        assert_eq!(at(&values, 2, 1).as_deref(), Some("new"));
+        assert_eq!(selection.current().unwrap().active, (2, 2));
+        assert_eq!(ui.focus(), table);
+    }
+
+    #[test]
+    fn escape_leaves_the_value_and_delete_clears_it() {
+        let (values, selection, mut ui) = editable(&sheet());
+        ui.set_focus(None);
+        assert!(selection.select(1, 1, false));
+        ui.event(&down(90.0, 25.0));
+        ui.event(&up(90.0, 25.0));
+        ui.update();
+        write(&mut ui, "x");
+        assert!(press(&mut ui, Key::Escape, false));
+        assert_eq!(selection.editing(), None);
+        assert_eq!(at(&values, 1, 1).as_deref(), Some("old"));
+        assert!(press(&mut ui, Key::Delete, false));
+        assert_eq!(at(&values, 1, 1).as_deref(), Some(""));
+    }
+
+    #[test]
+    fn a_press_on_another_cell_writes_the_value_first() {
+        let (values, selection, mut ui) = editable(&sheet());
+        ui.event(&down(90.0, 25.0));
+        ui.event(&up(90.0, 25.0));
+        write(&mut ui, "typed");
+        ui.tick(10.0);
+        ui.event(&down(250.0, 65.0));
+        ui.event(&up(250.0, 65.0));
+        ui.update();
+        assert_eq!(at(&values, 1, 1).as_deref(), Some("typed"));
+        assert_eq!(selection.editing(), None);
+        assert_eq!(selection.current().unwrap().active, (3, 3));
+    }
+
+    #[test]
+    fn two_presses_in_a_row_open_a_cell_and_the_editor_outlives_scrolling() {
+        let state = sheet();
+        let (values, selection, mut ui) = editable(&state);
+        ui.tick(5.0);
+        for _ in 0..2 {
+            ui.event(&down(90.0, 25.0));
+            ui.event(&up(90.0, 25.0));
+        }
+        ui.update();
+        assert_eq!(selection.editing(), Some((1, 1)));
+        write(&mut ui, "!");
+        state.y.scroll_to(20.0 * 800.0);
+        ui.update();
+        write(&mut ui, "?");
+        assert!(press(&mut ui, Key::Enter, true));
+        assert_eq!(at(&values, 1, 1).as_deref(), Some("old!?"));
+        assert_eq!(selection.current().unwrap().active, (0, 1));
     }
 }
