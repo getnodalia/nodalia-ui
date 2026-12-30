@@ -726,6 +726,8 @@ impl Host {
                     Role::Label => accesskit::Role::Label,
                     Role::Button => accesskit::Role::Button,
                     Role::CheckBox => accesskit::Role::CheckBox,
+                    Role::RadioButton => accesskit::Role::RadioButton,
+                    Role::Tab => accesskit::Role::Tab,
                     Role::List => accesskit::Role::List,
                     Role::ListItem => accesskit::Role::ListItem,
                     Role::Tree => accesskit::Role::Tree,
@@ -803,7 +805,7 @@ impl Host {
                 }
                 let pressed = matches!(
                     item.semantics.role,
-                    Role::Button | Role::CheckBox | Role::MenuItem
+                    Role::Button | Role::CheckBox | Role::RadioButton | Role::Tab | Role::MenuItem
                 );
                 if pressed && item.enabled {
                     node.add_action(accesskit::Action::Click);

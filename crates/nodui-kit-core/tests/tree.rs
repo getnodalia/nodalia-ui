@@ -15,8 +15,8 @@ use nodui_kit_core::scene::{Color, Command, FixedMeasurer, Stroke, TextStyle};
 use nodui_kit_core::tree::{MAX_DEPTH, Ui, Work};
 use nodui_kit_core::view::{
     Align, FrameStyle, Scroll, ScrollBarStyle, View, button, canvas, column, column_with, dropdown,
-    dynamic, empty, enabled, frame, hint, list, list_with, menu_item, popup, row, row_with, scroll,
-    scroll_bar, sized, stack, styled_text, text, toggle, with_cursor,
+    dynamic, empty, enabled, frame, hint, list, list_with, menu_item, popup, radio, row, row_with,
+    scroll, scroll_bar, sized, stack, styled_text, tab, text, toggle, with_cursor,
 };
 
 const W: usize = 240;
@@ -1442,4 +1442,50 @@ fn a_dropdown_shows_its_choice_and_takes_another_with_pointer_or_keys() {
         ["Font"],
         "a choice that is not there"
     );
+}
+
+#[test]
+fn radio_buttons_and_tabs_hold_one_choice_among_them() {
+    let align = Signal::new(0_usize);
+    let sheet = Signal::new(1_usize);
+    let look = |name: &'static str| move |_, _| sized(Some(60.0), Some(20.0), text(name));
+    let mut ui = ui(column([
+        radio("Left", 0, align.clone(), look("Left")),
+        radio("Right", 1, align.clone(), look("Right")),
+        row([
+            tab("Sheet1", 0, sheet.clone(), look("Sheet1")),
+            tab("Sheet2", 1, sheet.clone(), look("Sheet2")),
+        ]),
+    ]));
+    ui.update();
+    let states = |ui: &Ui, role: Role| -> Vec<(String, Option<bool>)> {
+        let nodes = ui.semantics();
+        nodes
+            .iter()
+            .filter(|n| n.semantics.role == role)
+            .filter_map(|n| Some((n.semantics.label.clone()?, n.semantics.checked)))
+            .collect()
+    };
+    let on =
+        |a: &str, x: bool, b: &str, y: bool| vec![(a.to_owned(), Some(x)), (b.to_owned(), Some(y))];
+    assert_eq!(
+        states(&ui, Role::RadioButton),
+        on("Left", true, "Right", false)
+    );
+    assert_eq!(states(&ui, Role::Tab), on("Sheet1", false, "Sheet2", true));
+    key(&mut ui, Key::Tab);
+    key(&mut ui, Key::Tab);
+    key(&mut ui, Key::Space);
+    ui.update();
+    assert_eq!((align.get(), sheet.get()), (1, 1));
+    assert_eq!(
+        states(&ui, Role::RadioButton),
+        on("Left", false, "Right", true)
+    );
+    key(&mut ui, Key::Space);
+    assert_eq!(align.get(), 1, "choosing again changes nothing");
+    key(&mut ui, Key::Tab);
+    key(&mut ui, Key::Enter);
+    ui.update();
+    assert_eq!(states(&ui, Role::Tab), on("Sheet1", true, "Sheet2", false));
 }
