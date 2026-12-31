@@ -557,3 +557,22 @@ fn a_masked_field_is_written_and_pointed_at_by_character() {
     form.key(Key::Right);
     assert_eq!(form.seen(), "ñé|");
 }
+
+/// Whoever puts another text there can say what is selected in it.
+#[test]
+fn a_selection_set_with_a_new_text_is_for_that_text() {
+    let mut form = Form::new("13.5", |field| field);
+    form.selection.set(Selection::new(0, 4));
+    form.ui.update();
+    form.value.set("3.5".to_owned());
+    form.selection.set(Selection::new(0, 3));
+    form.write("40");
+    assert_eq!(form.value.get(), "40", "all of it was selected");
+
+    // One that nobody chose goes on where it was in the text.
+    let mut form = Form::new("one two", |field| field);
+    form.key(Key::Left);
+    form.value.set("two".to_owned());
+    form.write("s");
+    assert_eq!(form.value.get(), "twso");
+}

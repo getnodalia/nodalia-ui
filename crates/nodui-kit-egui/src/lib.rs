@@ -856,7 +856,8 @@ impl Host {
             return;
         }
         let held = self.ui.is_held();
-        if !response.has_focus() && !held {
+        // `has_focus` says no in a window in the background, where the keyboard only waits.
+        if !ui.memory(|m| m.has_focus(response.id)) && !held {
             self.ui.set_focus(None);
             return;
         }

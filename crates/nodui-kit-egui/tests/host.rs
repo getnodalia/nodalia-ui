@@ -1504,3 +1504,18 @@ fn a_host_says_how_tall_its_interface_wants_to_be() {
     output.textures_delta.clear();
     assert!(heights.0 > 30.0 && heights.0 < heights.1, "{heights:?}");
 }
+
+/// A window in the background gets what a program sends it, and has no keyboard in between.
+#[test]
+fn a_field_keeps_its_place_while_the_window_is_in_the_background() {
+    let (mut app, value) = writing("one two");
+    app.key(Key::ArrowLeft, Modifiers::NONE);
+    let away = || RawInput {
+        focused: false,
+        ..RawInput::default()
+    };
+    app.pass_with(away());
+    app.pass_with(away());
+    app.key(Key::Backspace, Modifiers::NONE);
+    assert_eq!(value.get(), "one to");
+}

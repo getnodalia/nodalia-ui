@@ -106,6 +106,8 @@ struct Edit {
     composed: Signal<Option<Composed>>,
     /// What this field put in `value`, to tell when someone else changed it.
     known: RefCell<Rc<String>>,
+    /// The selection that went with it, to tell when someone else chose another for a new text.
+    chosen: Cell<Selection>,
     /// How many times the text has changed.
     changes: Cell<u64>,
     history: RefCell<History>,
@@ -244,6 +246,8 @@ impl Edit {
     /// Take over a change of `value` that did not come from here, as a step that can be undone.
     fn sync(&self) {
         let value = self.value.shared();
+        let before = untracked(|| self.selection.get());
+        let chosen = self.chosen.replace(before);
         if Rc::ptr_eq(&self.known.borrow(), &value) {
             return;
         }
@@ -267,8 +271,6 @@ impl Edit {
             .sum();
         let removed = old_rest.get(..old_rest.len() - end).unwrap_or_default();
         let inserted = new_rest.get(..new_rest.len() - end).unwrap_or_default();
-        let before = untracked(|| self.selection.get());
-        // Someone may have set both, and then the selection is for the new text.
         let follow = |caret: Caret| Caret {
             index: if caret.index <= start {
                 caret.index
@@ -279,11 +281,17 @@ impl Edit {
             },
             ..caret
         };
-        let after = Selection {
-            anchor: follow(before.anchor),
-            head: follow(before.head),
+        // Someone may have set both, and then the selection is for the new text.
+        let after = if chosen == before {
+            Selection {
+                anchor: follow(before.anchor),
+                head: follow(before.head),
+            }
+        } else {
+            before
         }
         .within(&value);
+        let before = chosen;
         self.history.borrow_mut().push(Change {
             at: start,
             removed: removed.to_owned(),
@@ -294,7 +302,12 @@ impl Edit {
             time: None,
         });
         self.column.set(None);
-        self.selection.set(after);
+        self.select(after);
+    }
+
+    fn select(&self, selection: Selection) {
+        self.chosen.set(selection);
+        self.selection.set(selection);
     }
 
     /// Where the text begins, in the field.
@@ -441,7 +454,7 @@ impl Edit {
             });
             self.write(text);
         }
-        self.selection.set(after);
+        self.select(after);
     }
 
     /// Put something in place of what is selected.
@@ -470,7 +483,7 @@ impl Edit {
             self.column.set(None);
             self.by_input_method.set(false);
             self.write(text);
-            self.selection.set(selection);
+            self.select(selection);
         }
     }
 
@@ -694,7 +707,7 @@ impl Field {
             changes: edit.changes.get(),
         });
         edit.column.set(None);
-        edit.selection.set(made);
+        edit.select(made);
         self.moved(cx);
     }
 
@@ -731,14 +744,14 @@ impl Field {
                 let [left, right] = layout.sides(before);
                 let to = if motion == Motion::Left { left } else { right };
                 edit.column.set(None);
-                edit.selection.set(Selection::caret(to));
+                edit.select(Selection::caret(to));
             }
             // In one line they are for whatever the field is in, such as the list it searches.
             Order::Go(Motion::Up | Motion::Down) if !edit.many_lines() => return false,
             Order::Go(motion) | Order::Leave(motion) => {
                 let (head, column) = go(motion);
                 edit.column.set(column);
-                edit.selection.set(Selection {
+                edit.select(Selection {
                     anchor: if modifiers.shift { before.anchor } else { head },
                     head,
                 });
@@ -746,7 +759,7 @@ impl Field {
             Order::SelectAll => {
                 edit.column.set(None);
                 let end = edit.value.with(String::len);
-                edit.selection.set(Selection::new(0, end));
+                edit.select(Selection::new(0, end));
             }
             Order::Erase(_) | Order::Undo | Order::Redo if !self.can_write() => return true,
             Order::Erase(motion) => {
@@ -907,7 +920,7 @@ impl Widget for Field {
                         let range = self.edit.selected().range();
                         if !(range.start..=range.end).contains(&at.index) || range.is_empty() {
                             self.edit.drop_composed(cx);
-                            self.edit.selection.set(Selection::caret(at));
+                            self.edit.select(Selection::caret(at));
                             self.moved(cx);
                         }
                         return false;
@@ -937,7 +950,7 @@ impl Widget for Field {
                     let to = Self::extend(&*layout, drag.unit, drag.anchor, caret);
                     drag.made = to;
                     if to != edit.selected() {
-                        edit.selection.set(to);
+                        edit.select(to);
                         self.moved(cx);
                     }
                 }
@@ -1040,7 +1053,7 @@ impl Widget for Field {
                     };
                     selection.within(text)
                 });
-                self.edit.selection.set(to);
+                self.edit.select(to);
                 self.moved(cx);
                 true
             }
@@ -1459,6 +1472,7 @@ impl TextField {
         }
         let edit = Rc::new(Edit {
             known: RefCell::new(untracked(|| self.value.shared())),
+            chosen: Cell::new(untracked(|| selection.get())),
             changes: Cell::new(0),
             value: self.value,
             selection,
