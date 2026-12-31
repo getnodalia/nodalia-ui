@@ -155,7 +155,10 @@ pub enum Command {
         radius: f32,
     },
     /// Straight lines through the points.
-    Line { points: Rc<[Point]>, stroke: Stroke },
+    Line {
+        points: Rc<[Point]>,
+        stroke: Stroke,
+    },
     /// Text laid out from the top left corner of `rect`, wrapped or cut at its width.
     Text {
         rect: Rect,
@@ -170,7 +173,15 @@ pub enum Command {
         color: Color,
     },
     /// A convex shape with straight sides, filled.
-    Polygon { points: Rc<[Point]>, fill: Color },
+    Circle {
+        center: Point,
+        radius: f32,
+        fill: Color,
+    },
+    Polygon {
+        points: Rc<[Point]>,
+        fill: Color,
+    },
     /// A rectangle filled from `left` at one side to `right` at the other.
     Gradient {
         rect: Rect,
@@ -186,7 +197,10 @@ pub enum Command {
         color: Color,
     },
     /// Only what of the command is inside `to`. See [`Painter::clipped`].
-    Clipped { to: Rect, command: Box<Self> },
+    Clipped {
+        to: Rect,
+        command: Box<Self>,
+    },
 }
 
 impl PartialEq for Command {
@@ -250,6 +264,18 @@ impl PartialEq for Command {
             (Self::Clipped { to, command }, Self::Clipped { to: t, command: c }) => {
                 (to, command) == (t, c)
             }
+            (
+                Self::Circle {
+                    center,
+                    radius,
+                    fill,
+                },
+                Self::Circle {
+                    center: c,
+                    radius: r,
+                    fill: f,
+                },
+            ) => (center, radius, fill) == (c, r, f),
             (Self::Polygon { points, fill }, Self::Polygon { points: p, fill: f }) => {
                 (points, fill) == (p, f)
             }
@@ -292,6 +318,11 @@ impl core::fmt::Debug for Command {
             Self::Line { points, stroke } => write!(f, "Line({points:?}, {stroke:?})"),
             Self::Text { rect, text, .. } => write!(f, "Text({rect:?}, {text:?})"),
             Self::Shaped { at, layout, .. } => write!(f, "Shaped({at:?}, {:?})", layout.size()),
+            Self::Circle {
+                center,
+                radius,
+                fill,
+            } => write!(f, "Circle({center:?}, {radius}, {fill:?})"),
             Self::Polygon { points, fill } => write!(f, "Polygon({points:?}, {fill:?})"),
             Self::Gradient { rect, left, right } => {
                 write!(f, "Gradient({rect:?}, {left:?}, {right:?})")
@@ -309,6 +340,7 @@ impl Command {
     pub fn bounds(&self) -> Rect {
         match self {
             Self::Image { rect, .. } | Self::Gradient { rect, .. } => *rect,
+            Self::Circle { center, radius, .. } => hull(&[*center]).expand(radius.max(0.0)),
             Self::Polygon { points, .. } => hull(points),
             Self::Turned {
                 rect, angle, style, ..
@@ -469,6 +501,14 @@ impl Painter {
     pub fn polygon(&mut self, points: impl Into<Rc<[Point]>>, fill: Color) {
         self.push(Command::Polygon {
             points: points.into(),
+            fill,
+        });
+    }
+
+    pub fn circle(&mut self, center: Point, radius: f32, fill: Color) {
+        self.push(Command::Circle {
+            center,
+            radius,
             fill,
         });
     }

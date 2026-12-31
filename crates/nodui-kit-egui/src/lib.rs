@@ -1005,6 +1005,15 @@ fn to_shape(
     let to_color = |c: Color| to_color(c).gamma_multiply(opacity);
     let to_stroke = |s: Stroke| egui::Stroke::new(s.width, to_color(s.color));
     match command {
+        Command::Circle {
+            center,
+            radius,
+            fill,
+        } => Shape::circle_filled(
+            egui::pos2(center.x, center.y) + by,
+            *radius,
+            to_color(*fill),
+        ),
         Command::Polygon { points, fill } => Shape::convex_polygon(
             points.iter().map(|p| egui::pos2(p.x, p.y) + by).collect(),
             to_color(*fill),
