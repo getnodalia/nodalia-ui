@@ -1010,6 +1010,7 @@ impl Ui {
             }
         }
         for id in touched {
+            let measurer = Rc::clone(&self.measurer);
             let Some(node) = self.node_mut(id) else {
                 continue;
             };
@@ -1023,6 +1024,7 @@ impl Ui {
             {
                 let mut painter = Painter {
                     clock,
+                    measurer: Some(measurer),
                     ..Painter::default()
                 };
                 let size = node.size;

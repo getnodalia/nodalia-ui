@@ -371,6 +371,7 @@ pub struct Painter {
     /// Whether the host says what time it is.
     pub(crate) clock: bool,
     pub(crate) frame: bool,
+    pub(crate) measurer: Option<Rc<dyn TextMeasurer>>,
 }
 
 impl Painter {
@@ -380,6 +381,14 @@ impl Painter {
     pub fn request_frame(&mut self) -> bool {
         self.frame = self.clock;
         self.clock
+    }
+
+    /// The size of `text` in at most `max_width`, for something drawn around it. Nothing where no element of
+    /// an interface is being painted.
+    pub fn measure(&self, text: &str, style: TextStyle, max_width: f32) -> Size {
+        self.measurer
+            .as_ref()
+            .map_or(Size::ZERO, |m| m.measure(text, style, max_width))
     }
 
     pub fn push(&mut self, command: Command) {

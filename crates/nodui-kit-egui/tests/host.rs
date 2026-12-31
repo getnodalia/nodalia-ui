@@ -1020,3 +1020,31 @@ fn a_text_can_be_turned() {
         egui::Shape::Text(t) if t.galley.text() == "up" && t.angle == -1.0
     )));
 }
+
+#[test]
+fn a_text_can_be_measured_while_drawing() {
+    let shapes = painted(|p| {
+        let style = TextStyle::new(12.0).one_line();
+        let size = p.measure("a wide heading", style, f32::INFINITY);
+        p.fill(
+            Rect::new(0.0, 0.0, size.width, size.height),
+            0.0,
+            Color::rgb(255, 0, 0),
+        );
+        p.text(
+            Rect::new(0.0, 40.0, 100.0, 60.0),
+            "a wide heading",
+            style,
+            Color::BLACK,
+        );
+    });
+    let filled = shapes.iter().find_map(|s| match s {
+        egui::Shape::Rect(r) if r.fill == egui::Color32::RED => Some(r.rect.size()),
+        _ => None,
+    });
+    let written = shapes.iter().find_map(|s| match s {
+        egui::Shape::Text(t) => Some(t.galley.size()),
+        _ => None,
+    });
+    assert_eq!(filled, written);
+}
