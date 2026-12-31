@@ -7,8 +7,11 @@ use nodui_kit_core::event::{Button, Event, Key, Modifiers, Pointer};
 use nodui_kit_core::geometry::{Point, Size};
 use nodui_kit_core::reactive::Signal;
 use nodui_kit_core::scene::{Color, Command, FixedMeasurer, TextStyle};
+use nodui_kit_core::text::Selection;
 use nodui_kit_core::tree::Ui;
-use nodui_kit_core::view::{FrameStyle, View, column, empty, frame, number_field};
+use nodui_kit_core::view::{
+    FrameStyle, NumberField, View, Writing, column, empty, frame, number_field,
+};
 
 fn form(start: f64, autofocus: bool) -> (Ui, Signal<f64>) {
     let value = Signal::new(start);
@@ -204,4 +207,60 @@ fn an_opaque_look_does_not_hide_the_number_at_rest() {
         .position(|c| matches!(c, Command::Shaped { .. }));
     assert!(ground.is_some(), "{drawn:?}");
     assert!(number > ground, "the number is over its ground: {drawn:?}");
+}
+
+fn with(start: f64, with: impl FnOnce(NumberField) -> NumberField) -> (Ui, Signal<f64>) {
+    let value = Signal::new(start);
+    let field = number_field(value.clone()).size(Size::new(80.0, 20.0));
+    let view = column([with(field).view()]);
+    let mut ui = Ui::new(view, Size::new(100.0, 50.0), Rc::new(FixedMeasurer));
+    ui.update();
+    (ui, value)
+}
+
+#[test]
+fn a_unit_goes_around_it_and_not_in_what_is_written() {
+    let (mut ui, value) = with(2.5, |f| f.around("x ", " px").min_decimals(2));
+    assert_eq!(shown(&ui, Role::SpinButton).as_deref(), Some("x 2.50 px"));
+    key(&mut ui, Key::Tab);
+    key(&mut ui, Key::Enter);
+    assert_eq!(shown(&ui, Role::TextField).as_deref(), Some("2.50"));
+    type_text(&mut ui, "4");
+    assert_eq!(value.get(), 4.0);
+}
+
+#[test]
+fn a_sum_is_done_with_the_value_there_was() {
+    let parse = |text: &str, was: f64| match text.strip_prefix('*') {
+        Some(by) => by.parse().ok().map(|by: f64| was * by),
+        None => text.parse().ok(),
+    };
+    let (mut ui, value) = with(10.0, |f| f.parse(parse));
+    key(&mut ui, Key::Tab);
+    type_text(&mut ui, "*25");
+    assert_eq!(value.get(), 250.0, "of 10, not of what *2 gave");
+    let (ui, _) = with(90.0, |f| f.format(|v| format!("{}:{}", v / 60.0, v % 60.0)));
+    assert_eq!(shown(&ui, Role::SpinButton).as_deref(), Some("1.5:30"));
+}
+
+#[test]
+fn a_drag_rounds_to_what_its_speed_changes() {
+    let (mut ui, value) = with(1.0, |f| f.speed(0.667));
+    pointer(&mut ui, 10.0, Some(true), false);
+    pointer(&mut ui, 20.0, None, false);
+    assert_eq!(value.get(), 7.7);
+}
+
+#[test]
+fn who_shows_it_knows_what_is_written_and_can_choose_a_part() {
+    let writing = Writing::default();
+    let (mut ui, value) = with(12.0, |f| f.writing(writing.clone()));
+    assert!(!writing.on.get());
+    pointer(&mut ui, 40.0, Some(true), false);
+    pointer(&mut ui, 40.0, Some(false), false);
+    assert!(writing.on.get());
+    assert_eq!(writing.text.get(), "12");
+    writing.selection.set(Selection::new(1, 2));
+    type_text(&mut ui, "9");
+    assert_eq!(value.get(), 19.0);
 }

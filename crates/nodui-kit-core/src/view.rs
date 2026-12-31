@@ -725,7 +725,7 @@ mod slider;
 pub use slider::{Slider, SliderStyle, slider};
 
 mod number;
-pub use number::{NumberField, number_field};
+pub use number::{NumberField, Writing, number_field};
 
 mod split;
 pub use split::{SplitStyle, split};

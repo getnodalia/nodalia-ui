@@ -4,6 +4,7 @@ use alloc::format;
 use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec;
+use core::cell::Cell;
 
 use super::{PressState, View, dynamic, empty};
 use crate::access::{Role, Semantics};
@@ -18,24 +19,57 @@ use crate::tree::{EventCx, LayoutCx, Widget};
 /// How far a press moves before it is a drag and not a click.
 const DRAG_REACH: f32 = 4.0;
 
+/// What someone is writing in a number, for whoever has to know it or change it.
+#[derive(Clone)]
+pub struct Writing {
+    /// Whether someone is.
+    pub on: Signal<bool>,
+    pub text: Signal<String>,
+    pub selection: Signal<Selection>,
+}
+
+impl Default for Writing {
+    fn default() -> Self {
+        Self {
+            on: Signal::new(false),
+            text: Signal::new(String::new()),
+            selection: Signal::new(Selection::default()),
+        }
+    }
+}
+
+type Format = Rc<dyn Fn(f64) -> String>;
+type Parse = Rc<dyn Fn(&str, f64) -> Option<f64>>;
+
 /// What both the number and the field that writes it need.
 struct Number {
     value: Signal<f64>,
     min: f64,
     max: f64,
-    decimals: usize,
+    /// The least and the most that are shown.
+    decimals: (usize, usize),
     separator: char,
-    /// The text being written, while it is.
-    written: Signal<String>,
-    selection: Signal<Selection>,
-    editing: Signal<bool>,
+    format: Option<Format>,
+    parse: Option<Parse>,
+    /// What goes around it while nobody writes.
+    around: (Rc<str>, Rc<str>),
+    writing: Writing,
+    /// The value when someone began to write.
+    from: Cell<f64>,
 }
 
 impl Number {
     fn format(&self, value: f64) -> String {
-        let mut text = format!("{value:.*}", self.decimals);
-        if text.contains('.') {
-            text.truncate(text.trim_end_matches('0').trim_end_matches('.').len());
+        if let Some(format) = &self.format {
+            return format(value);
+        }
+        let (least, most) = self.decimals;
+        let mut text = format!("{value:.most$}");
+        if let Some(point) = text.find('.') {
+            let kept = text.trim_end_matches('0').len();
+            // The point stays only before a decimal.
+            let kept = kept.max(point + 1 + least);
+            text.truncate(if kept == point + 1 { point } else { kept });
         }
         if text == "-0" {
             text.remove(0);
@@ -46,7 +80,16 @@ impl Number {
         text
     }
 
+    /// With what goes around it.
+    fn shown(&self) -> String {
+        let (before, after) = &self.around;
+        format!("{before}{}{after}", self.format(self.value.get()))
+    }
+
     fn parse(&self, text: &str) -> Option<f64> {
+        if let Some(parse) = &self.parse {
+            return parse(text, self.from.get()).filter(|v| v.is_finite());
+        }
         let text: String = text
             .chars()
             .filter(|c| !c.is_whitespace())
@@ -64,23 +107,31 @@ impl Number {
         }
     }
 
-    /// `value` rounded to the decimals that are shown.
-    fn round(&self, value: f64) -> f64 {
-        format!("{value:.*}", self.decimals)
-            .parse()
-            .unwrap_or(value)
+    /// `value` rounded to the decimals that adding `by` changes, if they are shown.
+    fn round(&self, value: f64, by: f64) -> f64 {
+        let digits = (0..self.decimals.1)
+            .find(|digits| by.abs() * 10_f64.powi(*digits as i32) > 0.999)
+            .unwrap_or(self.decimals.1);
+        format!("{value:.digits$}").parse().unwrap_or(value)
     }
 
     fn step(&self, by: f64) {
-        self.set(self.round(untracked(|| self.value.get()) + by));
-        if untracked(|| self.editing.get()) {
-            self.written
+        let value = untracked(|| self.value.get()) + by;
+        self.set(
+            format!("{value:.*}", self.decimals.1)
+                .parse()
+                .unwrap_or(value),
+        );
+        if untracked(|| self.writing.on.get()) {
+            self.writing
+                .text
                 .set(self.format(untracked(|| self.value.get())));
         }
     }
 
     fn start(&self, text: Option<String>) {
         let typed = text.is_some();
+        self.from.set(untracked(|| self.value.get()));
         let text = text.unwrap_or_else(|| self.format(untracked(|| self.value.get())));
         let chosen = if typed {
             Selection::at(text.len())
@@ -90,9 +141,9 @@ impl Number {
         if typed && let Some(value) = self.parse(&text) {
             self.set(value);
         }
-        self.written.set(text);
-        self.selection.set(chosen);
-        self.editing.set(true);
+        self.writing.text.set(text);
+        self.writing.selection.set(chosen);
+        self.writing.on.set(true);
     }
 }
 
@@ -127,7 +178,7 @@ struct Face {
 
 impl Widget for Face {
     fn layout(&mut self, cx: &mut LayoutCx<'_>, constraints: Constraints) -> Size {
-        let text = self.number.format(self.number.value.get());
+        let text = self.number.shown();
         self.shown = Some(cx.shape_text(&text, self.style, f32::INFINITY));
         constraints.max
     }
@@ -148,15 +199,15 @@ impl Widget for NumberBox {
         let size = constraints.constrain(self.size);
         cx.layout_child(0, Constraints::tight(size));
         cx.place_child(0, Point::ZERO);
-        let editing = self.number.editing.get();
+        let editing = self.number.writing.on.get();
         let lit = editing || self.state.focused.get();
         if untracked(|| self.lit.get()) != lit {
             self.lit.set(lit);
         }
         let text = if editing {
-            self.number.written.get()
+            self.number.writing.text.get()
         } else {
-            self.number.format(self.number.value.get())
+            self.number.shown()
         };
         let shown = cx.shape_text(&text, self.style, f32::INFINITY);
         let width = shown.size().width;
@@ -174,7 +225,7 @@ impl Widget for NumberBox {
 
     fn event(&mut self, cx: &mut EventCx, event: &Event) -> bool {
         let number = &self.number;
-        let editing = untracked(|| number.editing.get());
+        let editing = untracked(|| number.writing.on.get());
         match event {
             Event::PointerDown {
                 pointer,
@@ -202,7 +253,7 @@ impl Widget for NumberBox {
                         *raw = (*raw + f64::from(by.x - by.y) * self.speed * slow)
                             .max(number.min)
                             .min(number.max);
-                        number.set(number.round(*raw));
+                        number.set(number.round(*raw, self.speed * slow));
                         drag.last = pointer.position;
                     }
                 }
@@ -230,9 +281,13 @@ impl Widget for NumberBox {
                 true
             }
             Event::Text(text) if !editing => {
-                let number_like = text
-                    .chars()
-                    .all(|c| c.is_ascii_digit() || c == '-' || c == '.' || c == number.separator);
+                let sums = number.parse.is_some();
+                let number_like = text.chars().all(|c| {
+                    c.is_ascii_digit()
+                        || "-.".contains(c)
+                        || c == number.separator
+                        || sums && "+*/(".contains(c)
+                });
                 if number_like && !text.is_empty() {
                     number.start(Some(text.clone()));
                 }
@@ -258,7 +313,7 @@ impl Widget for NumberBox {
                     true
                 }
                 Key::Escape if editing => {
-                    number.editing.set(false);
+                    number.writing.on.set(false);
                     false
                 }
                 // What it writes comes as a text.
@@ -271,7 +326,7 @@ impl Widget for NumberBox {
 
     fn focusable(&self) -> bool {
         // While it is written the field has the keyboard.
-        !untracked(|| self.number.editing.get())
+        !untracked(|| self.number.writing.on.get())
     }
 
     fn cursor(&self) -> Option<Cursor> {
@@ -279,11 +334,11 @@ impl Widget for NumberBox {
     }
 
     fn semantics(&self) -> Option<Semantics> {
-        if self.number.editing.get() {
+        if self.number.writing.on.get() {
             return None;
         }
         let mut semantics = Semantics::new(Role::SpinButton).label(&*self.label);
-        semantics.value = Some(self.number.format(self.number.value.get()));
+        semantics.value = Some(self.number.shown());
         Some(semantics)
     }
 }
@@ -294,8 +349,12 @@ pub struct NumberField {
     label: Rc<str>,
     speed: f64,
     range: (f64, f64),
-    decimals: usize,
+    decimals: (usize, usize),
     separator: char,
+    format: Option<Format>,
+    parse: Option<Parse>,
+    around: (Rc<str>, Rc<str>),
+    writing: Writing,
     style: TextStyle,
     colors: FieldColors,
     size: Size,
@@ -320,8 +379,12 @@ pub fn number_field(value: Signal<f64>) -> NumberField {
         label: "".into(),
         speed: 1.0,
         range: (f64::MIN, f64::MAX),
-        decimals: 2,
+        decimals: (0, 2),
         separator: '.',
+        format: None,
+        parse: None,
+        around: ("".into(), "".into()),
+        writing: Writing::default(),
         style: TextStyle::new(14.0),
         colors: FieldColors::default(),
         size: Size::new(56.0, 20.0),
@@ -354,7 +417,39 @@ impl NumberField {
 
     /// How many decimals it shows and keeps, at most 15.
     pub fn max_decimals(mut self, decimals: usize) -> Self {
-        self.decimals = decimals.min(15);
+        let most = decimals.min(15);
+        self.decimals = (self.decimals.0.min(most), most);
+        self
+    }
+
+    /// How many decimals it shows even when they are zeros, at most 15.
+    pub fn min_decimals(mut self, decimals: usize) -> Self {
+        let least = decimals.min(15);
+        self.decimals = (least, self.decimals.1.max(least));
+        self
+    }
+
+    /// What is shown before and after it while nobody writes, such as a unit.
+    pub fn around(mut self, before: &str, after: &str) -> Self {
+        self.around = (before.into(), after.into());
+        self
+    }
+
+    /// How it is shown and written, instead of as a decimal number.
+    pub fn format(mut self, format: impl Fn(f64) -> String + 'static) -> Self {
+        self.format = Some(Rc::new(format));
+        self
+    }
+
+    /// What a text means, given the value there was before someone began to write it.
+    pub fn parse(mut self, parse: impl Fn(&str, f64) -> Option<f64> + 'static) -> Self {
+        self.parse = Some(Rc::new(parse));
+        self
+    }
+
+    /// Where to keep what is being written.
+    pub fn writing(mut self, writing: Writing) -> Self {
+        self.writing = writing;
         self
     }
 
@@ -396,9 +491,11 @@ impl NumberField {
             max: self.range.1,
             decimals: self.decimals,
             separator: self.separator,
-            written: Signal::new(String::new()),
-            selection: Signal::new(Selection::default()),
-            editing: Signal::new(false),
+            format: self.format,
+            parse: self.parse,
+            around: self.around,
+            writing: self.writing,
+            from: Cell::new(0.0),
         });
         if self.autofocus {
             number.start(None);
@@ -421,7 +518,7 @@ impl NumberField {
         let label = Rc::clone(&self.label);
         let (style, colors) = (self.style, self.colors);
         let editor = dynamic(move || {
-            if !written.editing.get() {
+            if !written.writing.on.get() {
                 let face = Face {
                     number: Rc::clone(&written),
                     style,
@@ -435,9 +532,9 @@ impl NumberField {
                 Rc::clone(&written),
                 Rc::clone(&written),
             );
-            let field = TextField::new(written.written.clone())
+            let field = TextField::new(written.writing.text.clone())
                 .label(Rc::clone(&label))
-                .selection(written.selection.clone())
+                .selection(written.writing.selection.clone())
                 .style(style)
                 .colors(colors)
                 .padding(Point::ZERO)
@@ -446,13 +543,13 @@ impl NumberField {
                         changed.set(value);
                     }
                 })
-                .on_blur(move || left.editing.set(false))
-                .on_submit(move || submit.editing.set(false))
+                .on_blur(move || left.writing.on.set(false))
+                .on_submit(move || submit.writing.on.set(false))
                 .autofocus();
-            let chosen = untracked(|| written.selection.get());
+            let chosen = untracked(|| written.writing.selection.get());
             let view = field.view();
             // Taking the keyboard chooses everything; a typed start goes on where it is.
-            written.selection.set(chosen);
+            written.writing.selection.set(chosen);
             view
         });
         let widget = NumberBox {

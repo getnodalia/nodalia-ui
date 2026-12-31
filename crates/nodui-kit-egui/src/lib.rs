@@ -1045,6 +1045,7 @@ impl Host {
             };
             let value = match request.data {
                 Some(accesskit::ActionData::Value(value)) => Some(value.to_string()),
+                Some(accesskit::ActionData::NumericValue(value)) => Some(value.to_string()),
                 _ => None,
             };
             match (request.action, value) {
