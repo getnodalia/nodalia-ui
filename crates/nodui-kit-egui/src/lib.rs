@@ -1280,13 +1280,12 @@ fn to_shape(
             rect,
             picture,
             from,
-        } => egui::epaint::RectShape::filled(
+        } => Shape::image(
+            texture_of(*picture),
             to_rect(*rect).translate(by),
-            0.0,
+            to_rect(*from),
             Color32::WHITE.gamma_multiply(opacity),
-        )
-        .with_texture(texture_of(*picture), to_rect(*from))
-        .into(),
+        ),
         Command::Recoloured { at, layout, color } => {
             let Some(shaped) = layout.as_any().downcast_ref::<Shaped>() else {
                 return Shape::Noop;

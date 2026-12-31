@@ -1250,18 +1250,18 @@ fn part_of_a_picture_of_the_hosts_is_stretched_over_a_rectangle() {
             Rect::new(0.25, 0.0, 0.75, 1.0),
         );
     });
-    let drawn = shapes.iter().find_map(|s| match s {
-        egui::Shape::Rect(r) => r.brush.as_deref().map(|b| (r.rect, *b)),
+    // Exactly what egui's own `Painter::image` draws: a mesh, not a rectangle with a soft edge.
+    let mesh = shapes.iter().find_map(|s| match s {
+        egui::Shape::Mesh(mesh) if mesh.texture_id == texture => Some(mesh),
         _ => None,
     });
-    let (rect, brush) = drawn.expect("a picture");
-    assert_eq!(
-        rect,
-        egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(40.0, 10.0))
-    );
-    assert_eq!(brush.fill_texture_id, texture);
-    assert_eq!(
-        brush.uv,
-        egui::Rect::from_min_max(egui::pos2(0.25, 0.0), egui::pos2(0.75, 1.0))
-    );
+    let egui::Shape::Mesh(want) = egui::Shape::image(
+        texture,
+        egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(40.0, 10.0)),
+        egui::Rect::from_min_max(egui::pos2(0.25, 0.0), egui::pos2(0.75, 1.0)),
+        egui::Color32::WHITE,
+    ) else {
+        panic!("egui draws a picture as a mesh")
+    };
+    assert_eq!(mesh.expect("a picture"), &want);
 }
