@@ -172,6 +172,16 @@ impl Screen {
                             let ink = hash(&format!("{picture}{opacity}"));
                             self.fill(rect.translate(placed.origin), &cut, ink);
                         }
+                        Command::Shadow {
+                            rect,
+                            offset,
+                            color,
+                            ..
+                        } => {
+                            let ink = hash(&format!("{color:?}{opacity}"));
+                            let rect = rect.translate(*offset);
+                            self.fill(rect.translate(placed.origin), &cut, ink);
+                        }
                         Command::Recoloured { at, color, .. } => {
                             let ink = hash(&format!("{color:?}{opacity}"));
                             let rect = nodui_kit_core::geometry::Rect::new(

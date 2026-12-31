@@ -1286,6 +1286,25 @@ fn to_shape(
             to_rect(*from),
             Color32::WHITE.gamma_multiply(opacity),
         ),
+        Command::Shadow {
+            rect,
+            radius,
+            offset,
+            blur,
+            spread,
+            color,
+        } => {
+            // egui's shadow takes whole points; so does this one here.
+            let shadow = egui::epaint::Shadow {
+                offset: [offset.x as i8, offset.y as i8],
+                blur: *blur as u8,
+                spread: *spread as u8,
+                color: to_color(*color),
+            };
+            shadow
+                .as_shape(to_rect(*rect).translate(by), *radius)
+                .into()
+        }
         Command::Recoloured { at, layout, color } => {
             let Some(shaped) = layout.as_any().downcast_ref::<Shaped>() else {
                 return Shape::Noop;

@@ -202,6 +202,16 @@ pub enum Command {
         radius: f32,
     },
     /// A picture that the host keeps, known by a number of its choosing. The part of it between `from`
+    /// A soft shadow under a rounded rectangle: moved by `offset`, grown by `spread`, and fading over
+    /// `blur` points at its edge.
+    Shadow {
+        rect: Rect,
+        radius: f32,
+        offset: Point,
+        blur: f32,
+        spread: f32,
+        color: Color,
+    },
     /// (each side from 0 to 1) fills `rect`, stretched to it.
     Picture {
         rect: Rect,
@@ -380,6 +390,24 @@ impl PartialEq for Command {
                 },
             ) => (rect, picture, from) == (r, p, s),
             (
+                Self::Shadow {
+                    rect,
+                    radius,
+                    offset,
+                    blur,
+                    spread,
+                    color,
+                },
+                Self::Shadow {
+                    rect: r,
+                    radius: a,
+                    offset: o,
+                    blur: b,
+                    spread: s,
+                    color: c,
+                },
+            ) => (rect, radius, offset, blur, spread, color) == (r, a, o, b, s, c),
+            (
                 Self::Path {
                     points,
                     closed,
@@ -490,6 +518,7 @@ impl core::fmt::Debug for Command {
             Self::Triangles { points, .. } => write!(f, "Triangles({points:?})"),
             Self::Laid { at, angle, .. } => write!(f, "Laid({at:?}, {angle})"),
             Self::Picture { rect, picture, .. } => write!(f, "Picture({rect:?}, {picture})"),
+            Self::Shadow { rect, blur, .. } => write!(f, "Shadow({rect:?}, {blur})"),
             Self::Recoloured { at, color, .. } => write!(f, "Recoloured({at:?}, {color:?})"),
             Self::Circle {
                 center,
@@ -522,6 +551,13 @@ impl Command {
     /// A rectangle that holds everything the command draws.
     pub fn bounds(&self) -> Rect {
         match self {
+            Self::Shadow {
+                rect,
+                offset,
+                blur,
+                spread,
+                ..
+            } => rect.translate(*offset).expand(spread + blur),
             Self::Image { rect, .. }
             | Self::Picture { rect, .. }
             | Self::Gradient { rect, .. }
@@ -679,6 +715,26 @@ impl Painter {
     /// Draw `layout` with every letter in `color`, such as for the shadow or outline of text.
     pub fn recoloured(&mut self, at: Point, layout: Rc<dyn TextLayout>, color: Color) {
         self.push(Command::Recoloured { at, layout, color });
+    }
+
+    /// Cast the shadow of the rounded rectangle `rect`: see [`Command::Shadow`].
+    pub fn shadow(
+        &mut self,
+        rect: Rect,
+        radius: f32,
+        offset: Point,
+        blur: f32,
+        spread: f32,
+        color: Color,
+    ) {
+        self.push(Command::Shadow {
+            rect,
+            radius,
+            offset,
+            blur,
+            spread,
+            color,
+        });
     }
 
     /// Draw the part `from` of the host's picture `picture` over `rect`.

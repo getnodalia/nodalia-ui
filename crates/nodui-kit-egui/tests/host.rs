@@ -1265,3 +1265,31 @@ fn part_of_a_picture_of_the_hosts_is_stretched_over_a_rectangle() {
     };
     assert_eq!(mesh.expect("a picture"), &want);
 }
+
+#[test]
+fn a_shadow_is_the_one_egui_casts() {
+    let shapes = painted(|p| {
+        p.shadow(
+            Rect::new(10.0, 10.0, 50.0, 40.0),
+            6.0,
+            Point::new(0.0, 4.0),
+            16.0,
+            0.0,
+            Color::rgba(0, 0, 0, 60),
+        );
+    });
+    let want = egui::epaint::Shadow {
+        offset: [0, 4],
+        blur: 16,
+        spread: 0,
+        color: egui::Color32::from_rgba_unmultiplied(0, 0, 0, 60),
+    }
+    .as_shape(
+        egui::Rect::from_min_max(egui::pos2(10.0, 10.0), egui::pos2(50.0, 40.0)),
+        6,
+    );
+    assert!(
+        shapes.contains(&egui::Shape::Rect(want.clone())),
+        "{want:?} not in {shapes:?}"
+    );
+}
