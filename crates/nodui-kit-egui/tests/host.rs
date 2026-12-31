@@ -449,6 +449,22 @@ fn find(update: &TreeUpdate, role: Role) -> impl Iterator<Item = &(NodeId, egui:
 }
 
 #[test]
+fn a_panel_smaller_than_its_margins_shows_nothing() {
+    let ctx = egui::Context::default();
+    let mut host = Host::new(column([text("Clip"), text("Clip")]));
+    for size in [vec2(42.0, -8.0), vec2(-3.0, 20.0), vec2(-3.0, -8.0)] {
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let shown = host.show(ui, size).rect;
+            let named = host.show_as(ui, egui::Id::unique("squeezed"), size).rect;
+            for rect in [shown, named] {
+                assert_eq!(rect.size(), size.max(egui::Vec2::ZERO));
+            }
+        });
+        output.textures_delta.clear();
+    }
+}
+
+#[test]
 fn a_screen_reader_opens_a_thing_and_hears_that_it_is_chosen() {
     use nodui_kit_core::view::{ItemAction, item};
     let (opened, chosen) = (Signal::new(0), Signal::new(false));

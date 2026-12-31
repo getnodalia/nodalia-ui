@@ -17,6 +17,9 @@ CAD app Torno's code began as (SolidCraft), over the same egui 0.37.0.
 
 | # | Commit | Crate | Change | Upstream | Why | Author |
 |---|---|---|---|---|---|---|
+| C22 | (this repository) | nodui-kit-egui | a host given less than no room shows nothing | original Nodui component | a squeezed panel comes out smaller than its margins, and the engine stops the app on a negative size in debug builds | Nodalia |
+| C21 | (this repository) | nodui-kit-core, nodui-kit-egui | `view::item`: a thing that is chosen, opened, carried away and has a menu | original Nodui component | media panels need clicks with their modifiers and count, drags and menus from one place | Nodalia |
+| C20 | (this repository) | nodui-kit-core, nodui-kit-egui | `Slider` with a centre, a coloured track, a reset and a way back; `tiles`, `proportion`, `leave_keyboard`; bitmaps compared by identity | original Nodui component | editors have sliders that start at zero and grids of pictures, and their transport keys stay theirs | Nodalia |
 | C19 | (this repository) | nodui-kit-core | `PressState::marked`: the keyboard is there and did not come with the pointer | original Nodui component | a clicked button must not stay highlighted | Nodalia |
 | C18 | (this repository) | nodui-kit-core | a button that says whether it is on | original Nodui component | screen readers hear the current choice of a row of buttons | Nodalia |
 | C17 | (this repository) | nodui-kit-core, nodui-kit-egui | ask an interface how tall it wants to be at a width | original Nodui component | a host can give a scrolled or popped-up interface the height it needs | Nodalia |

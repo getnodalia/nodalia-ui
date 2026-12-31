@@ -98,6 +98,7 @@ impl Widget for Item {
                     dragged: false,
                 });
                 self.state.press.pressed.set(*button == Button::Primary);
+                self.state.press.marked.set(false);
                 cx.capture_press();
             }
             Event::PointerMove(pointer) => {
@@ -144,7 +145,14 @@ impl Widget for Item {
                 self.state.press.hovered.set(false);
                 self.state.pointer.set(None);
             }
-            Event::Focus(focused) => self.state.press.focused.set(*focused),
+            Event::Focus(focused) => {
+                self.state.press.focused.set(*focused);
+                // While the pointer holds it, the keyboard is here because of the pointer.
+                self.state
+                    .press
+                    .marked
+                    .set(*focused && self.press.is_none());
+            }
             Event::Key {
                 key: key @ (Key::Enter | Key::Space),
                 modifiers,
@@ -184,6 +192,7 @@ pub fn item<M, N>(
             hovered: Signal::new(false),
             pressed: Signal::new(false),
             focused: Signal::new(false),
+            marked: Signal::new(false),
         },
         pointer: Signal::new(None),
     };

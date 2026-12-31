@@ -158,3 +158,19 @@ fn it_says_where_the_pointer_is_and_whether_it_is_chosen() {
     s.ui.update();
     assert_eq!(checked(&s.ui), Some(true));
 }
+
+#[test]
+fn it_tells_when_the_keyboard_did_not_come_with_the_pointer() {
+    let mut s = shown();
+    s.click(20.0);
+    let press = s.state.press.clone();
+    assert_eq!((press.focused.get(), press.marked.get()), (true, false));
+    s.ui.set_focus(None);
+    s.ui.event(&Event::Key {
+        key: Key::Tab,
+        modifiers: Modifiers::default(),
+    });
+    assert!(press.marked.get(), "coming by keyboard shows it");
+    s.down(20.0, Button::Primary);
+    assert!(!press.marked.get(), "the pointer is used on it");
+}

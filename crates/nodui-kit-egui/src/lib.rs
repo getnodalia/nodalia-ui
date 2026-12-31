@@ -367,9 +367,10 @@ impl Host {
         &self.ui
     }
 
-    /// Show the interface in `size` points of `ui`.
+    /// Show the interface in `size` points of `ui`. A squeezed panel can come out smaller than its
+    /// margins: a size below zero is no room, as in the core.
     pub fn show(&mut self, ui: &mut Ui, size: egui::Vec2) -> egui::Response {
-        let (id, rect) = ui.allocate_space(size);
+        let (id, rect) = ui.allocate_space(size.max(egui::Vec2::ZERO));
         self.show_at(ui, id, rect)
     }
 
@@ -377,7 +378,7 @@ impl Host {
     /// layouts and must keep the keyboard, or that the app asks for it by name. No other widget
     /// may use the same `id` in the same pass.
     pub fn show_as(&mut self, ui: &mut Ui, id: egui::Id, size: egui::Vec2) -> egui::Response {
-        let (_, rect) = ui.allocate_space(size);
+        let (_, rect) = ui.allocate_space(size.max(egui::Vec2::ZERO));
         self.show_at(ui, id, rect)
     }
 
