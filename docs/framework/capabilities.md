@@ -33,6 +33,7 @@ No row goes up without its evidence.
 | Docking, tabs, ribbon | 0 | | |
 | Slider | 1 | `a_slider_follows_the_pointer_and_the_keys_within_its_range`, `a_bar_starts_where_the_slider_says`, `a_ramp_takes_the_place_of_the_bar`, `a_double_press_resets_and_two_presses_apart_do_not`, `a_slider_says_while_it_is_held_and_can_leave_the_keyboard_alone`, `a_knob_grows_while_it_is_held_and_then_rests`, `escape_ends_a_drag_and_puts_back_what_it_changed` | two knobs, a logarithmic scale, upright |
 | Tiles | 1 | `tiles_share_the_width_and_a_row_is_as_tall_as_its_tallest`, `a_proportion_is_kept_in_whatever_room_there_is` | tiles that are only laid out when in view |
+| Things that are chosen, opened, carried away and have a menu | 1 | `tests/item.rs`, `a_screen_reader_opens_a_thing_and_hears_that_it_is_chosen` | choosing several with a rectangle, dropping inside Nodui, carrying with a finger |
 | Canvas | 1 | the catalogue | paths, images, zoom and pan |
 | Timelines, node editors, plots, colour pickers | 0 | | |
 | Keyboard navigation | 1 | `a_press_leaves_the_keyboard_where_it_was_except_on_a_text`, `the_keyboard_goes_round_…`, `tab_comes_in_goes_through_and_goes_out_on_both_sides` | arrow keys in groups other than menus, visible focus rules |

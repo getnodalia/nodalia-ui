@@ -968,8 +968,10 @@ impl Host {
                 if let Some(value) = item.semantics.value {
                     node.set_value(value);
                 }
-                if let Some(checked) = item.semantics.checked {
-                    node.set_toggled(checked.into());
+                match (item.semantics.checked, item.semantics.role) {
+                    (Some(chosen), Role::ListItem) => node.set_selected(chosen),
+                    (Some(checked), _) => node.set_toggled(checked.into()),
+                    (None, _) => {}
                 }
                 if let Some((index, count)) = item.semantics.position {
                     if matches!(item.semantics.role, Role::TreeItem { .. }) {
@@ -991,10 +993,15 @@ impl Host {
                 if item.focusable {
                     node.add_action(accesskit::Action::Focus);
                 }
-                let pressed = matches!(
-                    item.semantics.role,
-                    Role::Button | Role::CheckBox | Role::RadioButton | Role::Tab | Role::MenuItem
-                );
+                let pressed = match item.semantics.role {
+                    Role::Button
+                    | Role::CheckBox
+                    | Role::RadioButton
+                    | Role::Tab
+                    | Role::MenuItem => true,
+                    Role::ListItem => item.focusable,
+                    _ => false,
+                };
                 if pressed && item.enabled {
                     node.add_action(accesskit::Action::Click);
                 }

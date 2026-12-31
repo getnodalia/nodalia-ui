@@ -449,6 +449,36 @@ fn find(update: &TreeUpdate, role: Role) -> impl Iterator<Item = &(NodeId, egui:
 }
 
 #[test]
+fn a_screen_reader_opens_a_thing_and_hears_that_it_is_chosen() {
+    use nodui_kit_core::view::{ItemAction, item};
+    let (opened, chosen) = (Signal::new(0), Signal::new(false));
+    let count = opened.clone();
+    let open = move |action| {
+        if let ItemAction::Click { times: 2, .. } = action {
+            count.set(count.get() + 1);
+        }
+    };
+    let mut app = App::new(Host::new(item("Clip", chosen.clone(), open, |_| {
+        text("Clip")
+    })));
+    app.ctx.enable_accesskit();
+    app.pass(vec![]);
+    chosen.set(true);
+    let output = app.pass(vec![]).platform_output;
+    let update = output.accesskit_update.expect("on");
+    let (clip, node) = find(&update, Role::ListItem).next().expect("the clip");
+    assert_eq!((node.is_selected(), node.toggled()), (Some(true), None));
+    assert!(node.supports_action(Action::Click));
+    app.pass(vec![Event::AccessKitActionRequest(ActionRequest {
+        action: Action::Click,
+        target_tree: TreeId::ROOT,
+        target_node: *clip,
+        data: None,
+    })]);
+    assert_eq!(opened.get(), 1);
+}
+
+#[test]
 fn a_screen_reader_finds_and_works_it() {
     let (count, on) = (Signal::new(0), Signal::new(false));
     let mut app = App::new(Host::new(column([
