@@ -169,6 +169,22 @@ pub enum Command {
         layout: Rc<dyn TextLayout>,
         color: Color,
     },
+    /// A convex shape with straight sides, filled.
+    Polygon { points: Rc<[Point]>, fill: Color },
+    /// A rectangle filled from `left` at one side to `right` at the other.
+    Gradient {
+        rect: Rect,
+        left: Color,
+        right: Color,
+    },
+    /// One line of text in `rect`, then turned by `angle` radians, clockwise, about `rect.min`.
+    Turned {
+        rect: Rect,
+        angle: f32,
+        text: Rc<str>,
+        style: TextStyle,
+        color: Color,
+    },
     /// Only what of the command is inside `to`. See [`Painter::clipped`].
     Clipped { to: Rect, command: Box<Self> },
 }
@@ -234,6 +250,33 @@ impl PartialEq for Command {
             (Self::Clipped { to, command }, Self::Clipped { to: t, command: c }) => {
                 (to, command) == (t, c)
             }
+            (Self::Polygon { points, fill }, Self::Polygon { points: p, fill: f }) => {
+                (points, fill) == (p, f)
+            }
+            (
+                Self::Gradient { rect, left, right },
+                Self::Gradient {
+                    rect: r,
+                    left: l,
+                    right: g,
+                },
+            ) => (rect, left, right) == (r, l, g),
+            (
+                Self::Turned {
+                    rect,
+                    angle,
+                    text,
+                    style,
+                    color,
+                },
+                Self::Turned {
+                    rect: r,
+                    angle: a,
+                    text: t,
+                    style: s,
+                    color: c,
+                },
+            ) => (rect, angle, text, style, color) == (r, a, t, s, c),
             _ => false,
         }
     }
@@ -249,6 +292,13 @@ impl core::fmt::Debug for Command {
             Self::Line { points, stroke } => write!(f, "Line({points:?}, {stroke:?})"),
             Self::Text { rect, text, .. } => write!(f, "Text({rect:?}, {text:?})"),
             Self::Shaped { at, layout, .. } => write!(f, "Shaped({at:?}, {:?})", layout.size()),
+            Self::Polygon { points, fill } => write!(f, "Polygon({points:?}, {fill:?})"),
+            Self::Gradient { rect, left, right } => {
+                write!(f, "Gradient({rect:?}, {left:?}, {right:?})")
+            }
+            Self::Turned {
+                rect, angle, text, ..
+            } => write!(f, "Turned({rect:?}, {angle}, {text:?})"),
             Self::Clipped { to, command } => write!(f, "Clipped({to:?}, {command:?})"),
         }
     }
@@ -258,24 +308,30 @@ impl Command {
     /// A rectangle that holds everything the command draws.
     pub fn bounds(&self) -> Rect {
         match self {
-            Self::Image { rect, .. } => *rect,
-            Self::Rect { rect, stroke, .. } => rect.expand(stroke.width.max(0.0) / 2.0),
-            Self::Line { points, stroke } => {
-                let mut points = points.iter();
-                let Some(first) = points.next() else {
-                    return Rect::EMPTY;
-                };
-                let hull = points.fold(Rect::from_size(*first, Size::ZERO), |r, p| {
-                    Rect::new(
-                        r.min.x.min(p.x),
-                        r.min.y.min(p.y),
-                        r.max.x.max(p.x),
-                        r.max.y.max(p.y),
+            Self::Image { rect, .. } | Self::Gradient { rect, .. } => *rect,
+            Self::Polygon { points, .. } => hull(points),
+            Self::Turned {
+                rect, angle, style, ..
+            } => {
+                let (sin, cos) = angle.sin_cos();
+                let size = Size::new(rect.max.x - rect.min.x, rect.max.y - rect.min.y);
+                let turned = [
+                    (0.0, 0.0),
+                    (size.width, 0.0),
+                    (0.0, size.height),
+                    (size.width, size.height),
+                ]
+                .map(|(x, y)| {
+                    Point::new(
+                        rect.min.x + x * cos - y * sin,
+                        rect.min.y + x * sin + y * cos,
                     )
                 });
-                // Joins of a thin angle reach further than half the width.
-                hull.expand(stroke.width.max(1.0) * 2.0)
+                hull(&turned).expand(style.size.max(0.0) * 0.25)
             }
+            Self::Rect { rect, stroke, .. } => rect.expand(stroke.width.max(0.0) / 2.0),
+            // Joins of a thin angle reach further than half the width.
+            Self::Line { points, stroke } => hull(points).expand(stroke.width.max(1.0) * 2.0),
             Self::Text { rect, style, .. } => {
                 // Accents and slanted letters reach outside their line box.
                 rect.expand(style.size.max(0.0) * 0.25)
@@ -288,6 +344,25 @@ impl Command {
         }
     }
 }
+
+/// The smallest rectangle that holds all the points.
+fn hull(points: &[Point]) -> Rect {
+    let mut points = points.iter();
+    let Some(first) = points.next() else {
+        return Rect::EMPTY;
+    };
+    points.fold(Rect::from_size(*first, Size::ZERO), |r, p| {
+        Rect::new(
+            r.min.x.min(p.x),
+            r.min.y.min(p.y),
+            r.max.x.max(p.x),
+            r.max.y.max(p.y),
+        )
+    })
+}
+
+/// The most dashes one line is cut into.
+const MOST_DASHES: u16 = 10_000;
 
 /// Collects the commands of one element.
 #[derive(Default)]
@@ -345,6 +420,58 @@ impl Painter {
         });
     }
 
+    /// A line from `from` to `to` drawn as dashes `dash` long with `gap` between them. Where the two do not
+    /// make a pattern, the line is whole.
+    pub fn dashed_line(&mut self, from: Point, to: Point, stroke: Stroke, dash: f32, gap: f32) {
+        let (dx, dy) = (to.x - from.x, to.y - from.y);
+        let length = dx.hypot(dy);
+        let step = dash + gap;
+        if !(length.is_finite() && dash > 0.0 && gap > 0.0 && step.is_finite()) {
+            self.line([from, to], stroke);
+            return;
+        }
+        let at = |along: f32| {
+            let share = along / length;
+            Point::new(from.x + dx * share, from.y + dy * share)
+        };
+        for i in 0..MOST_DASHES {
+            let start = f32::from(i) * step;
+            if start >= length {
+                break;
+            }
+            self.line([at(start), at((start + dash).min(length))], stroke);
+        }
+    }
+
+    /// Fill the convex shape with corners at `points`.
+    pub fn polygon(&mut self, points: impl Into<Rc<[Point]>>, fill: Color) {
+        self.push(Command::Polygon {
+            points: points.into(),
+            fill,
+        });
+    }
+
+    pub fn gradient(&mut self, rect: Rect, left: Color, right: Color) {
+        self.push(Command::Gradient { rect, left, right });
+    }
+
+    pub fn turned_text(
+        &mut self,
+        rect: Rect,
+        angle: f32,
+        text: impl Into<Rc<str>>,
+        style: TextStyle,
+        color: Color,
+    ) {
+        self.push(Command::Turned {
+            rect,
+            angle,
+            text: text.into(),
+            style,
+            color,
+        });
+    }
+
     pub fn text(&mut self, rect: Rect, text: impl Into<Rc<str>>, style: TextStyle, color: Color) {
         self.push(Command::Text {
             rect,
@@ -393,5 +520,43 @@ impl TextMeasurer for FixedMeasurer {
 
     fn shape(&self, text: &str, style: TextStyle, max_width: f32) -> Rc<dyn TextLayout> {
         Rc::new(FixedLayout::new(text, style, max_width))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use alloc::vec::Vec;
+
+    use super::*;
+
+    fn dashes(to: f32, dash: f32, gap: f32) -> Vec<(f32, f32)> {
+        let mut painter = Painter::default();
+        let stroke = Stroke {
+            width: 1.0,
+            color: Color::BLACK,
+        };
+        painter.dashed_line(Point::ZERO, Point::new(to, 0.0), stroke, dash, gap);
+        painter
+            .commands
+            .iter()
+            .filter_map(|command| match command {
+                Command::Line { points, .. } => match points[..] {
+                    [a, b] => Some((a.x, b.x)),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_dashed_line_is_cut_into_dashes_and_no_number_makes_too_many() {
+        assert_eq!(dashes(10.0, 4.0, 2.0), [(0.0, 4.0), (6.0, 10.0)]);
+        assert_eq!(dashes(5.0, 4.0, 2.0), [(0.0, 4.0)]);
+        // Nothing to space them with: one whole line.
+        assert_eq!(dashes(5.0, 0.0, 0.0), [(0.0, 5.0)]);
+        assert_eq!(dashes(5.0, f32::NAN, 2.0), [(0.0, 5.0)]);
+        assert!(dashes(1.0e9, 0.001, 0.001).len() <= 10_000);
+        assert!(dashes(f32::INFINITY, 4.0, 2.0).len() <= 1);
     }
 }

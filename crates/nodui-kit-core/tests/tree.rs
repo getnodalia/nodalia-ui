@@ -67,6 +67,27 @@ impl Screen {
                         command => (command, cut),
                     };
                     match command {
+                        Command::Polygon { points, fill } => {
+                            for p in points.iter() {
+                                let dot = Rect::from_size(*p, Size::new(1.0, 1.0));
+                                let ink = hash(&format!("{fill:?}{opacity}"));
+                                self.fill(dot.translate(placed.origin), &cut, ink);
+                            }
+                        }
+                        Command::Gradient { rect, left, right } => {
+                            let ink = hash(&format!("{left:?}{right:?}{opacity}"));
+                            self.fill(rect.translate(placed.origin), &cut, ink);
+                        }
+                        Command::Turned {
+                            rect,
+                            angle,
+                            text,
+                            color,
+                            ..
+                        } => {
+                            let ink = hash(&format!("{text}{angle}{color:?}{opacity}"));
+                            self.fill(rect.translate(placed.origin), &cut, ink);
+                        }
                         // One is never inside another.
                         Command::Clipped { .. } => {}
                         Command::Text {

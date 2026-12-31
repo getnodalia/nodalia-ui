@@ -976,6 +976,36 @@ fn to_shape(
     let to_color = |c: Color| to_color(c).gamma_multiply(opacity);
     let to_stroke = |s: Stroke| egui::Stroke::new(s.width, to_color(s.color));
     match command {
+        Command::Polygon { points, fill } => Shape::convex_polygon(
+            points.iter().map(|p| egui::pos2(p.x, p.y) + by).collect(),
+            to_color(*fill),
+            egui::Stroke::NONE,
+        ),
+        Command::Gradient { rect, left, right } => {
+            let rect = to_rect(*rect).translate(by);
+            let (left, right) = (to_color(*left), to_color(*right));
+            let mut mesh = egui::Mesh::default();
+            mesh.colored_vertex(rect.left_top(), left);
+            mesh.colored_vertex(rect.right_top(), right);
+            mesh.colored_vertex(rect.right_bottom(), right);
+            mesh.colored_vertex(rect.left_bottom(), left);
+            mesh.add_triangle(0, 1, 2);
+            mesh.add_triangle(0, 2, 3);
+            Shape::mesh(mesh)
+        }
+        Command::Turned {
+            rect,
+            angle,
+            text,
+            style,
+            color,
+        } => {
+            let galley = layout(ctx, text, *style, rect.width() + 0.5);
+            let at = egui::pos2(rect.min.x, rect.min.y) + by;
+            let mut shape = TextShape::new(at, galley, to_color(*color));
+            shape.angle = if angle.is_finite() { *angle } else { 0.0 };
+            shape.into()
+        }
         // The one that keeps the shapes takes the cut off first, and one is never inside another.
         Command::Clipped { command, .. } => to_shape(ctx, pictures, command, by, opacity),
         Command::Image {
