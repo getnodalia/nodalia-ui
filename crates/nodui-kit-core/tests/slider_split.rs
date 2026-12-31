@@ -312,3 +312,17 @@ impl PartialEq for Shown {
         Rc::ptr_eq(&self.0, &other.0)
     }
 }
+
+/// So a signal can hold one, and setting the same one again draws nothing.
+#[test]
+fn two_bitmaps_are_the_same_only_when_they_are_one() {
+    let make = || {
+        Rc::new(Bitmap {
+            width: 1,
+            height: 1,
+            pixels: vec![0; 4],
+        })
+    };
+    let (one, other) = (make(), make());
+    assert!(one == Rc::clone(&one) && one != other);
+}

@@ -176,6 +176,13 @@ pub struct Bitmap {
     pub pixels: alloc::vec::Vec<u8>,
 }
 
+/// By identity: see [`Bitmap`].
+impl PartialEq for Bitmap {
+    fn eq(&self, other: &Self) -> bool {
+        core::ptr::eq(self, other)
+    }
+}
+
 impl Bitmap {
     /// Whether it has a size and exactly the pixels that the size says.
     pub fn is_whole(&self) -> bool {
