@@ -119,6 +119,41 @@ impl TextStyle {
     }
 }
 
+/// Where the lines of a paragraph sit against its origin.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Align {
+    /// To the right of it.
+    #[default]
+    Start,
+    /// Around it.
+    Center,
+    /// To the left of it.
+    End,
+}
+
+/// Which way a text is written.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Direction {
+    /// As its first strong character says.
+    #[default]
+    Auto,
+    LeftToRight,
+    RightToLeft,
+}
+
+/// Text to lay out in a face that is only known while the program runs, such as a document's.
+#[derive(Clone, Copy, Debug)]
+pub struct Paragraph<'a> {
+    pub text: &'a str,
+    pub size: f32,
+    /// The host's name for the face. One it does not have is replaced by another.
+    pub face: &'a str,
+    /// Infinite for one line for each line of the text.
+    pub wrap_width: f32,
+    pub align: Align,
+    pub direction: Direction,
+}
+
 /// The pixels of a picture: rows from the top, four bytes each, sRGB with separate opacity.
 ///
 /// Two bitmaps are the same picture only when they are the same object.
@@ -155,10 +190,7 @@ pub enum Command {
         radius: f32,
     },
     /// Straight lines through the points.
-    Line {
-        points: Rc<[Point]>,
-        stroke: Stroke,
-    },
+    Line { points: Rc<[Point]>, stroke: Stroke },
     /// Text laid out from the top left corner of `rect`, wrapped or cut at its width.
     Text {
         rect: Rect,
@@ -172,7 +204,6 @@ pub enum Command {
         layout: Rc<dyn TextLayout>,
         color: Color,
     },
-    /// A convex shape with straight sides, filled.
     /// The outline of a circle, centred on its edge.
     Ring {
         center: Point,
@@ -190,9 +221,14 @@ pub enum Command {
         radius: f32,
         fill: Color,
     },
-    Polygon {
-        points: Rc<[Point]>,
-        fill: Color,
+    /// A convex shape with straight sides, filled.
+    Polygon { points: Rc<[Point]>, fill: Color },
+    /// Text that is laid out already, its origin at `at` and turned about it by `angle` radians, clockwise.
+    Laid {
+        at: Point,
+        angle: f32,
+        layout: Rc<dyn TextLayout>,
+        color: Color,
     },
     /// A rectangle filled from `left` at one side to `right` at the other.
     Gradient {
@@ -209,10 +245,7 @@ pub enum Command {
         color: Color,
     },
     /// Only what of the command is inside `to`. See [`Painter::clipped`].
-    Clipped {
-        to: Rect,
-        command: Box<Self>,
-    },
+    Clipped { to: Rect, command: Box<Self> },
 }
 
 impl PartialEq for Command {
@@ -273,6 +306,20 @@ impl PartialEq for Command {
                     color: c,
                 },
             ) => (at, color) == (a, c) && Rc::ptr_eq(layout, l),
+            (
+                Self::Laid {
+                    at,
+                    angle,
+                    layout,
+                    color,
+                },
+                Self::Laid {
+                    at: a,
+                    angle: n,
+                    layout: l,
+                    color: c,
+                },
+            ) => (at, angle, color) == (a, n, c) && Rc::ptr_eq(layout, l),
             (Self::Clipped { to, command }, Self::Clipped { to: t, command: c }) => {
                 (to, command) == (t, c)
             }
@@ -354,6 +401,7 @@ impl core::fmt::Debug for Command {
             Self::Line { points, stroke } => write!(f, "Line({points:?}, {stroke:?})"),
             Self::Text { rect, text, .. } => write!(f, "Text({rect:?}, {text:?})"),
             Self::Shaped { at, layout, .. } => write!(f, "Shaped({at:?}, {:?})", layout.size()),
+            Self::Laid { at, angle, .. } => write!(f, "Laid({at:?}, {angle})"),
             Self::Circle {
                 center,
                 radius,
@@ -425,6 +473,21 @@ impl Command {
                 let row = layout.caret_rect(Caret::default()).height();
                 Rect::from_size(*at, layout.size()).expand(row * 0.25)
             }
+            Self::Laid {
+                at, angle, layout, ..
+            } => {
+                let (sin, cos) = angle.sin_cos();
+                let b = layout.bounds();
+                let corners = [
+                    (b.min.x, b.min.y),
+                    (b.max.x, b.min.y),
+                    (b.min.x, b.max.y),
+                    (b.max.x, b.max.y),
+                ]
+                .map(|(x, y)| Point::new(at.x + x * cos - y * sin, at.y + x * sin + y * cos));
+                let (top, bottom) = layout.lines();
+                hull(&corners).expand((bottom - top).max(0.0) * 0.25)
+            }
             Self::Clipped { to, command } => command.bounds().intersect(to),
         }
     }
@@ -487,6 +550,22 @@ impl Painter {
         self.measurer
             .as_ref()
             .map_or(Size::ZERO, |m| m.measure(text, style, max_width))
+    }
+
+    /// Lay out `paragraph` with the host's fonts, to draw it with [`Painter::laid`].
+    pub fn lay(&self, paragraph: &Paragraph<'_>) -> Rc<dyn TextLayout> {
+        self.measurer
+            .as_ref()
+            .map_or_else(|| FixedMeasurer.lay(paragraph), |m| m.lay(paragraph))
+    }
+
+    pub fn laid(&mut self, at: Point, angle: f32, layout: Rc<dyn TextLayout>, color: Color) {
+        self.push(Command::Laid {
+            at,
+            angle,
+            layout,
+            color,
+        });
     }
 
     pub fn push(&mut self, command: Command) {
@@ -622,6 +701,15 @@ pub trait TextMeasurer {
     /// Lay out `text` to edit it. With [`Wrap::Line`] all of it is in one row, whatever its width and whatever
     /// ends of line it has.
     fn shape(&self, text: &str, style: TextStyle, max_width: f32) -> Rc<dyn TextLayout>;
+
+    /// Lay out a paragraph. A host without faces or directions of its own gives it its one face.
+    fn lay(&self, paragraph: &Paragraph<'_>) -> Rc<dyn TextLayout> {
+        self.shape(
+            paragraph.text,
+            TextStyle::new(paragraph.size),
+            paragraph.wrap_width,
+        )
+    }
 }
 
 /// Every character is half as wide as the text size, and a line is 1.25 times as high.

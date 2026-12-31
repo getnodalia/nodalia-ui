@@ -8,6 +8,7 @@ mod selection;
 pub use offsets::TextOffsets;
 pub use selection::{SelectionRows, logical_line, paragraph_range};
 
+use alloc::vec;
 use core::any::Any;
 use core::cell::OnceCell;
 use core::ops::Range;
@@ -132,6 +133,23 @@ pub trait TextLayout: 'static {
     fn as_any(&self) -> &dyn Any;
 
     fn size(&self) -> Size;
+
+    /// What it covers, from its origin. Lines that are aligned at their middle or end lie before it.
+    fn bounds(&self) -> Rect {
+        Rect::from_size(Point::ZERO, self.size())
+    }
+
+    /// The top of the first line and the bottom of the last, from the origin, by the face that was asked
+    /// for: a line with characters of a taller one is measured by the same baseline.
+    fn lines(&self) -> (f32, f32) {
+        let bounds = self.bounds();
+        (bounds.min.y, bounds.max.y)
+    }
+
+    /// How far down each row reaches, from the origin.
+    fn row_bottoms(&self) -> Vec<f32> {
+        vec![self.lines().1]
+    }
 
     /// A line without width, as high as its row.
     fn caret_rect(&self, caret: Caret) -> Rect;
