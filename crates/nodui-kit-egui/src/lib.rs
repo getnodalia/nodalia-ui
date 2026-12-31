@@ -369,6 +369,18 @@ impl Host {
     /// Show the interface in `size` points of `ui`.
     pub fn show(&mut self, ui: &mut Ui, size: egui::Vec2) -> egui::Response {
         let (id, rect) = ui.allocate_space(size);
+        self.show_at(ui, id, rect)
+    }
+
+    /// [`Host::show`] under an `id` of the app's choosing, for an interface that moves between
+    /// layouts and must keep the keyboard, or that the app asks for it by name. No other widget
+    /// may use the same `id` in the same pass.
+    pub fn show_as(&mut self, ui: &mut Ui, id: egui::Id, size: egui::Vec2) -> egui::Response {
+        let (_, rect) = ui.allocate_space(size);
+        self.show_at(ui, id, rect)
+    }
+
+    fn show_at(&mut self, ui: &Ui, id: egui::Id, rect: egui::Rect) -> egui::Response {
         let ctx = ui.ctx().clone();
         // Not while events are handled: egui is running a pass already.
         self.wake.replace(None);
@@ -863,19 +875,6 @@ impl Host {
         if on.is_none() {
             return;
         }
-        if let Some(input) = self.ui.text_input()
-            && let Some(node) = input.id
-            && let Some(shaped) = input.layout.as_any().downcast_ref::<Shaped>()
-        {
-            let at = self.origin + egui::vec2(input.origin.x, input.origin.y);
-            text::describe(
-                shaped,
-                ctx,
-                accessible_id(id, node),
-                at,
-                input.shown_selection,
-            );
-        }
         for item in self.ui.semantics() {
             let node_id = accessible_id(id, item.id);
             let parent = item.parent.map_or(id, |p| accessible_id(id, p));
@@ -984,6 +983,20 @@ impl Host {
                     node.add_action(accesskit::Action::Click);
                 }
             });
+        }
+        // Its rows go under its node, so only once that has its place under the panel.
+        if let Some(input) = self.ui.text_input()
+            && let Some(node) = input.id
+            && let Some(shaped) = input.layout.as_any().downcast_ref::<Shaped>()
+        {
+            let at = self.origin + egui::vec2(input.origin.x, input.origin.y);
+            text::describe(
+                shaped,
+                ctx,
+                accessible_id(id, node),
+                at,
+                input.shown_selection,
+            );
         }
     }
 

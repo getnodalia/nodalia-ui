@@ -709,6 +709,16 @@ fn a_screen_reader_writes_in_a_field() {
     );
     let caret = node.text_selection().expect("where the caret is").focus;
     assert_eq!(caret.character_index, 7);
+    let parents = tree
+        .nodes
+        .iter()
+        .filter(|(_, n)| n.children().contains(field));
+    let parents: Vec<_> = parents.map(|(_, n)| n.role()).collect();
+    assert_eq!(
+        parents,
+        [Role::Group],
+        "under the panel, not under the window"
+    );
 
     let ask = |app: &mut App, action: Action, data: ActionData| {
         app.pass(vec![Event::AccessKitActionRequest(ActionRequest {
@@ -1292,4 +1302,37 @@ fn a_shadow_is_the_one_egui_casts() {
         shapes.contains(&egui::Shape::Rect(want.clone())),
         "{want:?} not in {shapes:?}"
     );
+}
+
+#[test]
+fn a_host_shown_under_a_given_id_keeps_the_keyboard_when_the_layout_around_it_changes() {
+    let ctx = Context::default();
+    let value = Signal::new(String::new());
+    let field = TextField::new(value.clone()).autofocus().label("Name");
+    let mut host = Host::new(
+        field.view_with(|_| sized(Some(100.0), Some(20.0), nodui_kit_core::view::empty())),
+    );
+    let id = egui::Id::unique("the box");
+    let mut pass = |nested: bool, events: Vec<Event>| {
+        let input = RawInput {
+            events,
+            ..RawInput::default()
+        };
+        let mut shown = egui::Id::NULL;
+        let mut output = ctx.run_ui(input, |ui| {
+            if nested {
+                ui.label("something above");
+                ui.horizontal(|ui| shown = host.show_as(ui, id, vec2(100.0, 20.0)).id);
+            } else {
+                shown = host.show_as(ui, id, vec2(100.0, 20.0)).id;
+            }
+        });
+        output.textures_delta.clear();
+        shown
+    };
+    assert_eq!(pass(false, Vec::new()), id);
+    pass(false, Vec::new());
+    pass(false, vec![Event::Text("a".into())]);
+    assert_eq!(pass(true, vec![Event::Text("b".into())]), id);
+    assert_eq!(value.get(), "ab");
 }
