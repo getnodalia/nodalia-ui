@@ -17,7 +17,7 @@ use nodui_kit_core::view::{
     Align, FrameStyle, Scroll, ScrollBarStyle, View, button, canvas, column, column_with,
     context_menu, dropdown, dynamic, empty, enabled, frame, hint, list, list_with, menu_item,
     popup, radio, row, row_with, scroll, scroll_bar, sized, stack, styled_text, submenu, tab, text,
-    toggle, with_cursor,
+    toggle, toggle_button, with_cursor,
 };
 
 const W: usize = 240;
@@ -540,6 +540,31 @@ fn the_keyboard_goes_round_and_the_accessibility_tree_says_where_it_is() {
         .expect("there");
     assert_eq!(grid.semantics.checked, Some(true));
     assert!(grid.focused && grid.focusable);
+}
+
+#[test]
+fn a_toggle_button_says_whether_it_is_on_and_leaves_that_to_what_it_does() {
+    let on = Signal::new(false);
+    let presses = Signal::new(0);
+    let count = presses.clone();
+    let mut ui = ui(column([toggle_button(
+        "Bold",
+        on.clone(),
+        move || count.update(|n| *n += 1),
+        |_| text("Bold"),
+    )]));
+    ui.update();
+    let said = |ui: &Ui| {
+        let node = &ui.semantics()[0].semantics;
+        (node.role, node.checked)
+    };
+    assert_eq!(said(&ui), (Role::Button, Some(false)));
+    click(&mut ui, 5.0, 5.0);
+    assert_eq!(presses.get(), 1);
+    assert!(!on.get(), "pressing does not switch it by itself");
+    on.set(true);
+    ui.update();
+    assert_eq!(said(&ui), (Role::Button, Some(true)));
 }
 
 #[test]
