@@ -11,7 +11,7 @@ use crate::event::{Button, Cursor, Event, Key};
 use crate::field::{FieldColors, TextField};
 use crate::geometry::{Constraints, Point, Size};
 use crate::reactive::{Signal, untracked};
-use crate::scene::{Command, Painter, TextStyle};
+use crate::scene::{Color, Command, Painter, TextStyle};
 use crate::text::{Selection, TextLayout};
 use crate::tree::{EventCx, LayoutCx, Widget};
 
@@ -109,14 +109,38 @@ struct NumberBox {
     label: Rc<str>,
     speed: f64,
     style: TextStyle,
-    colors: FieldColors,
     size: Size,
     state: PressState,
     /// The ring of the look: with the keyboard, or while it is written.
     lit: Signal<bool>,
     drag: Option<Drag>,
+}
+
+/// The number while nothing is written. It is a child, drawn after the look: drawn by its parent it
+/// would be under it.
+struct Face {
+    number: Rc<Number>,
+    style: TextStyle,
+    color: Color,
     shown: Option<Rc<dyn TextLayout>>,
-    at: Point,
+}
+
+impl Widget for Face {
+    fn layout(&mut self, cx: &mut LayoutCx<'_>, constraints: Constraints) -> Size {
+        let text = self.number.format(self.number.value.get());
+        self.shown = Some(cx.shape_text(&text, self.style, f32::INFINITY));
+        constraints.max
+    }
+
+    fn paint(&self, painter: &mut Painter, _size: Size) {
+        if let Some(layout) = &self.shown {
+            painter.push(Command::Shaped {
+                at: Point::ZERO,
+                layout: Rc::clone(layout),
+                color: self.color,
+            });
+        }
+    }
 }
 
 impl Widget for NumberBox {
@@ -145,19 +169,7 @@ impl Widget for NumberBox {
         let room = Size::new((width + 2.0).min(size.width), height);
         cx.layout_child(1, Constraints::tight(room));
         cx.place_child(1, at);
-        self.shown = (!editing).then_some(shown);
-        self.at = at;
         size
-    }
-
-    fn paint(&self, painter: &mut Painter, _size: Size) {
-        if let Some(layout) = &self.shown {
-            painter.push(Command::Shaped {
-                at: self.at,
-                layout: Rc::clone(layout),
-                color: self.colors.text,
-            });
-        }
     }
 
     fn event(&mut self, cx: &mut EventCx, event: &Event) -> bool {
@@ -407,9 +419,14 @@ impl NumberField {
         let label = Rc::clone(&self.label);
         let (style, colors) = (self.style, self.colors);
         let editor = dynamic(move || {
-            let editing = written.editing.get();
-            if !editing {
-                return empty();
+            if !written.editing.get() {
+                let face = Face {
+                    number: Rc::clone(&written),
+                    style,
+                    color: colors.text,
+                    shown: None,
+                };
+                return View::new(face, Vec::new());
             }
             let (changed, left, submit) = (
                 Rc::clone(&written),
@@ -441,13 +458,10 @@ impl NumberField {
             label: self.label,
             speed: self.speed,
             style: self.style,
-            colors: self.colors,
             size: self.size,
             state,
             lit,
             drag: None,
-            shown: None,
-            at: Point::ZERO,
         };
         View::new(widget, vec![behind, editor])
     }

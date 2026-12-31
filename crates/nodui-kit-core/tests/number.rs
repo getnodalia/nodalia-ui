@@ -4,11 +4,11 @@ use std::rc::Rc;
 
 use nodui_kit_core::access::Role;
 use nodui_kit_core::event::{Button, Event, Key, Modifiers, Pointer};
-use nodui_kit_core::geometry::Size;
+use nodui_kit_core::geometry::{Point, Size};
 use nodui_kit_core::reactive::Signal;
-use nodui_kit_core::scene::{FixedMeasurer, TextStyle};
+use nodui_kit_core::scene::{Color, Command, FixedMeasurer, TextStyle};
 use nodui_kit_core::tree::Ui;
-use nodui_kit_core::view::{View, column, number_field};
+use nodui_kit_core::view::{FrameStyle, View, column, empty, frame, number_field};
 
 fn form(start: f64, autofocus: bool) -> (Ui, Signal<f64>) {
     let value = Signal::new(start);
@@ -179,4 +179,29 @@ fn a_digit_on_it_starts_writing_a_new_number_and_a_range_holds_it() {
     assert_eq!(value.get(), 50.0);
     key(&mut ui, Key::Enter);
     assert_eq!(shown(&ui, Role::SpinButton).as_deref(), Some("50"));
+}
+
+#[test]
+fn an_opaque_look_does_not_hide_the_number_at_rest() {
+    let look = FrameStyle {
+        fill: Color::rgba(200, 200, 200, 255),
+        ..FrameStyle::default()
+    };
+    let field = number_field(Signal::new(12.5))
+        .size(Size::new(40.0, 20.0))
+        .view_with(move |_| frame(Point::default(), look, empty()));
+    let mut ui = Ui::new(
+        column([field]),
+        Size::new(100.0, 50.0),
+        Rc::new(FixedMeasurer),
+    );
+    ui.update();
+    let mut drawn = Vec::new();
+    ui.replay_all(|placed| drawn.extend(placed.commands.iter().cloned()));
+    let ground = drawn.iter().position(|c| matches!(c, Command::Rect { .. }));
+    let number = drawn
+        .iter()
+        .position(|c| matches!(c, Command::Shaped { .. }));
+    assert!(ground.is_some(), "{drawn:?}");
+    assert!(number > ground, "the number is over its ground: {drawn:?}");
 }
