@@ -530,6 +530,18 @@ impl Ui {
         self.size
     }
 
+    /// How tall the interface would be `width` wide with all the height it wants, for a host that
+    /// has to give it a height. It goes back to its own size at the next [`Self::update`].
+    pub fn natural_height(&mut self, width: f32) -> f32 {
+        let Some(root) = self.root else {
+            return 0.0;
+        };
+        let loose = Constraints::loose(Size::new(width, f32::INFINITY));
+        let height = self.layout_node(root, loose).height;
+        self.request_layout(root);
+        if height.is_finite() { height } else { 0.0 }
+    }
+
     pub fn resize(&mut self, size: Size) {
         if size != self.size {
             self.size = size;

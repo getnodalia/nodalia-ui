@@ -380,6 +380,15 @@ impl Host {
         self.show_at(ui, id, rect)
     }
 
+    /// How tall the interface wants to be `width` wide, with the fonts of `ui`, so an app can ask
+    /// before it gives it that much in [`Host::show`].
+    pub fn natural_height(&mut self, ui: &Ui, width: f32) -> f32 {
+        self.measurer.0.replace(Some(ui.ctx().clone()));
+        let height = self.ui.natural_height(width);
+        self.measurer.0.replace(None);
+        height
+    }
+
     fn show_at(&mut self, ui: &Ui, id: egui::Id, rect: egui::Rect) -> egui::Response {
         let ctx = ui.ctx().clone();
         // Not while events are handled: egui is running a pass already.

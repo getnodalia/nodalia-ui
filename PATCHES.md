@@ -17,6 +17,7 @@ CAD app Torno's code began as (SolidCraft), over the same egui 0.37.0.
 
 | # | Commit | Crate | Change | Upstream | Why | Author |
 |---|---|---|---|---|---|---|
+| C17 | (this repository) | nodui-kit-core, nodui-kit-egui | ask an interface how tall it wants to be at a width | original Nodui component | a host can give a scrolled or popped-up interface the height it needs | Nodalia |
 | C16 | (this repository) | nodui-kit-core, nodui-kit-egui | share paragraph selection and sparse visual row lookup | original Nodui component | select CRLF as a unit and skip previously traversed rows | Nodalia |
 | C15 | (this repository) | nodui-kit-core, nodui-kit-egui | share a lazy UTF-8 scalar index across fixed layouts and the host | original Nodui component | avoid a table for ASCII and visit only selected rows | Nodalia |
 | C14 | (this repository) | nodui-kit-egui | detect focus loss from the raw window state when there is no focus event | original Nodui component | cancel a stale release while preserving new clicks on panels without keyboard focus | Nodalia |
