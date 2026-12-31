@@ -57,7 +57,7 @@ use nodui_kit_core::event::{
 };
 use nodui_kit_core::geometry::{Point, Rect, Size};
 use nodui_kit_core::scene::{
-    self, Align, Bitmap, Color, Command, Direction, Family, Paragraph, Stroke, TextMeasurer,
+    self, Align, Bitmap, Color, Command, Direction, Family, Paragraph, Span, Stroke, TextMeasurer,
     TextStyle, Wrap,
 };
 use nodui_kit_core::text::TextLayout;
@@ -134,6 +134,51 @@ impl TextMeasurer for Measurer {
         }))
     }
 
+    fn lay_spans(
+        &self,
+        spans: &[Span<'_>],
+        wrap_width: f32,
+        align: Align,
+        direction: Direction,
+    ) -> Rc<dyn TextLayout> {
+        let ctx = self.0.borrow();
+        let Some(ctx) = ctx.as_ref() else {
+            return nodui_kit_core::scene::FixedMeasurer
+                .lay_spans(spans, wrap_width, align, direction);
+        };
+        Rc::new(ctx.fonts_mut(|f| {
+            let mut job = LayoutJob::default();
+            job.wrap.max_width = wrap_width;
+            job.direction = to_direction(direction);
+            job.halign = to_align(align);
+            let mut row_height = 0.0_f32;
+            for span in spans {
+                let font = face_font(f, span.face, span.size);
+                row_height = row_height.max(f.row_height(&font));
+                let color = to_color(span.color);
+                let line = |on| {
+                    if on {
+                        egui::Stroke::new(1.0, color)
+                    } else {
+                        egui::Stroke::NONE
+                    }
+                };
+                job.append(
+                    span.text,
+                    0.0,
+                    egui::TextFormat {
+                        font_id: font,
+                        color,
+                        underline: line(span.underline),
+                        strikethrough: line(span.strike),
+                        ..Default::default()
+                    },
+                );
+            }
+            Shaped::new(f.layout_job(job), row_height)
+        }))
+    }
+
     fn lay(&self, paragraph: &Paragraph<'_>) -> Rc<dyn TextLayout> {
         let ctx = self.0.borrow();
         let Some(ctx) = ctx.as_ref() else {
@@ -148,16 +193,8 @@ impl TextMeasurer for Measurer {
                 Color32::PLACEHOLDER,
                 paragraph.wrap_width,
             );
-            job.direction = match paragraph.direction {
-                Direction::Auto => TextDirection::Auto,
-                Direction::LeftToRight => TextDirection::LeftToRight,
-                Direction::RightToLeft => TextDirection::RightToLeft,
-            };
-            job.halign = match paragraph.align {
-                Align::Start => egui::Align::LEFT,
-                Align::Center => egui::Align::Center,
-                Align::End => egui::Align::RIGHT,
-            };
+            job.direction = to_direction(paragraph.direction);
+            job.halign = to_align(paragraph.align);
             job.halign_min_is_start = false;
             Shaped::new(f.layout_job(job), row_height)
         }))
@@ -174,6 +211,41 @@ fn layout(ctx: &Context, text: &str, style: TextStyle, max_width: f32) -> Arc<Ga
         line
     } else {
         layout_at(ctx, text, style, max_width)
+    }
+}
+
+fn to_direction(direction: Direction) -> TextDirection {
+    match direction {
+        Direction::Auto => TextDirection::Auto,
+        Direction::LeftToRight => TextDirection::LeftToRight,
+        Direction::RightToLeft => TextDirection::RightToLeft,
+    }
+}
+
+fn to_align(align: Align) -> egui::Align {
+    match align {
+        Align::Start => egui::Align::LEFT,
+        Align::Center => egui::Align::Center,
+        Align::End => egui::Align::RIGHT,
+    }
+}
+
+/// The number [`Command::Picture`] knows a texture of egui's by.
+pub fn picture_of(texture: egui::TextureId) -> u64 {
+    match texture {
+        egui::TextureId::Managed(n) => n & !USER_TEXTURE,
+        egui::TextureId::User(n) => n | USER_TEXTURE,
+    }
+}
+
+/// The bit that tells a texture the app registered from one egui manages.
+const USER_TEXTURE: u64 = 1 << 63;
+
+fn texture_of(picture: u64) -> egui::TextureId {
+    if picture & USER_TEXTURE == 0 {
+        egui::TextureId::Managed(picture)
+    } else {
+        egui::TextureId::User(picture & !USER_TEXTURE)
     }
 }
 
@@ -1203,6 +1275,26 @@ fn to_shape(
             let mut text = TextShape::new(at, Arc::clone(&shaped.galley), to_color(*color));
             text.angle = *angle;
             text.into()
+        }
+        Command::Picture {
+            rect,
+            picture,
+            from,
+        } => Shape::image(
+            texture_of(*picture),
+            to_rect(*rect).translate(by),
+            to_rect(*from),
+            Color32::WHITE.gamma_multiply(opacity),
+        ),
+        Command::Recoloured { at, layout, color } => {
+            let Some(shaped) = layout.as_any().downcast_ref::<Shaped>() else {
+                return Shape::Noop;
+            };
+            let at = egui::pos2(at.x, at.y) + by;
+            let color = to_color(*color);
+            TextShape::new(at, Arc::clone(&shaped.galley), color)
+                .with_override_text_color(color)
+                .into()
         }
         Command::Shaped { at, layout, color } => {
             // The one measurer there is made it, except before the first pass.
