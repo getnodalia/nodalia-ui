@@ -154,6 +154,18 @@ pub struct Paragraph<'a> {
     pub direction: Direction,
 }
 
+/// Part of a [`Paragraph`] in several faces and colours.
+#[derive(Clone, Copy, Debug)]
+pub struct Span<'a> {
+    pub text: &'a str,
+    pub size: f32,
+    /// The host's name for the face, as in [`Paragraph::face`].
+    pub face: &'a str,
+    pub color: Color,
+    pub underline: bool,
+    pub strike: bool,
+}
+
 /// The pixels of a picture: rows from the top, four bytes each, sRGB with separate opacity.
 ///
 /// Two bitmaps are the same picture only when they are the same object.
@@ -188,6 +200,19 @@ pub enum Command {
         rect: Rect,
         bitmap: Rc<Bitmap>,
         radius: f32,
+    },
+    /// A picture that the host keeps, known by a number of its choosing. The part of it between `from`
+    /// (each side from 0 to 1) fills `rect`, stretched to it.
+    Picture {
+        rect: Rect,
+        picture: u64,
+        from: Rect,
+    },
+    /// Text that is laid out already, its origin at `at`, with every letter in `color` whatever it was laid in.
+    Recoloured {
+        at: Point,
+        layout: Rc<dyn TextLayout>,
+        color: Color,
     },
     /// Straight lines through the points.
     Line { points: Rc<[Point]>, stroke: Stroke },
@@ -319,6 +344,14 @@ impl PartialEq for Command {
                     layout: l,
                     color: c,
                 },
+            )
+            | (
+                Self::Recoloured { at, layout, color },
+                Self::Recoloured {
+                    at: a,
+                    layout: l,
+                    color: c,
+                },
             ) => (at, color) == (a, c) && Rc::ptr_eq(layout, l),
             (
                 Self::Laid {
@@ -334,6 +367,18 @@ impl PartialEq for Command {
                     color: c,
                 },
             ) => (at, angle, color) == (a, n, c) && Rc::ptr_eq(layout, l),
+            (
+                Self::Picture {
+                    rect,
+                    picture,
+                    from,
+                },
+                Self::Picture {
+                    rect: r,
+                    picture: p,
+                    from: s,
+                },
+            ) => (rect, picture, from) == (r, p, s),
             (
                 Self::Path {
                     points,
@@ -444,6 +489,8 @@ impl core::fmt::Debug for Command {
             Self::Path { points, closed, .. } => write!(f, "Path({points:?}, {closed})"),
             Self::Triangles { points, .. } => write!(f, "Triangles({points:?})"),
             Self::Laid { at, angle, .. } => write!(f, "Laid({at:?}, {angle})"),
+            Self::Picture { rect, picture, .. } => write!(f, "Picture({rect:?}, {picture})"),
+            Self::Recoloured { at, color, .. } => write!(f, "Recoloured({at:?}, {color:?})"),
             Self::Circle {
                 center,
                 radius,
@@ -475,8 +522,20 @@ impl Command {
     /// A rectangle that holds everything the command draws.
     pub fn bounds(&self) -> Rect {
         match self {
-            Self::Image { rect, .. } | Self::Gradient { rect, .. } | Self::Border { rect, .. } => {
-                *rect
+            Self::Image { rect, .. }
+            | Self::Picture { rect, .. }
+            | Self::Gradient { rect, .. }
+            | Self::Border { rect, .. } => *rect,
+            Self::Recoloured { at, layout, .. } => {
+                let b = layout.bounds();
+                let (top, bottom) = layout.lines();
+                Rect::new(
+                    at.x + b.min.x,
+                    at.y + b.min.y,
+                    at.x + b.max.x,
+                    at.y + b.max.y,
+                )
+                .expand((bottom - top).max(0.0) * 0.25)
             }
             Self::Circle { center, radius, .. } => hull(&[*center]).expand(radius.max(0.0)),
             Self::Ring {
@@ -601,6 +660,34 @@ impl Painter {
         self.measurer
             .as_ref()
             .map_or_else(|| FixedMeasurer.lay(paragraph), |m| m.lay(paragraph))
+    }
+
+    /// Lay out `spans` with the host's fonts, to draw them with [`Painter::laid`].
+    pub fn lay_spans(
+        &self,
+        spans: &[Span<'_>],
+        wrap_width: f32,
+        align: Align,
+        direction: Direction,
+    ) -> Rc<dyn TextLayout> {
+        self.measurer.as_ref().map_or_else(
+            || FixedMeasurer.lay_spans(spans, wrap_width, align, direction),
+            |m| m.lay_spans(spans, wrap_width, align, direction),
+        )
+    }
+
+    /// Draw `layout` with every letter in `color`, such as for the shadow or outline of text.
+    pub fn recoloured(&mut self, at: Point, layout: Rc<dyn TextLayout>, color: Color) {
+        self.push(Command::Recoloured { at, layout, color });
+    }
+
+    /// Draw the part `from` of the host's picture `picture` over `rect`.
+    pub fn picture(&mut self, rect: Rect, picture: u64, from: Rect) {
+        self.push(Command::Picture {
+            rect,
+            picture,
+            from,
+        });
     }
 
     pub fn laid(&mut self, at: Point, angle: f32, layout: Rc<dyn TextLayout>, color: Color) {
@@ -820,6 +907,29 @@ pub trait TextMeasurer {
     /// Lay out `text` to edit it. With [`Wrap::Line`] all of it is in one row, whatever its width and whatever
     /// ends of line it has.
     fn shape(&self, text: &str, style: TextStyle, max_width: f32) -> Rc<dyn TextLayout>;
+
+    /// Lay out spans as one paragraph, each keeping its colour. A right-to-left one starting at
+    /// [`Align::Start`] sits against the right. A host without faces of its own lays the text in the
+    /// size of the first span.
+    fn lay_spans(
+        &self,
+        spans: &[Span<'_>],
+        wrap_width: f32,
+        align: Align,
+        direction: Direction,
+    ) -> Rc<dyn TextLayout> {
+        let text: alloc::string::String = spans.iter().map(|span| span.text).collect();
+        self.lay(&Paragraph {
+            text: &text,
+            size: spans
+                .first()
+                .map_or_else(|| TextStyle::default().size, |span| span.size),
+            face: spans.first().map_or("", |span| span.face),
+            wrap_width,
+            align,
+            direction,
+        })
+    }
 
     /// Lay out a paragraph. A host without faces or directions of its own gives it its one face.
     fn lay(&self, paragraph: &Paragraph<'_>) -> Rc<dyn TextLayout> {

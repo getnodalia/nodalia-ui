@@ -1195,3 +1195,73 @@ fn a_path_and_triangles_are_drawn_as_they_are_given() {
         egui::Shape::Mesh(mesh) if mesh.indices == [0, 1, 2] && mesh.vertices.len() == 3
     )));
 }
+
+#[test]
+fn spans_keep_their_own_colours_and_can_be_drawn_over_in_one() {
+    use nodui_kit_core::scene::{Align, Direction, Span};
+    let shapes = painted(|p| {
+        let span = |text, color, underline| Span {
+            text,
+            size: 14.0,
+            face: "",
+            color,
+            underline,
+            strike: false,
+        };
+        let laid = p.lay_spans(
+            &[
+                span("red ", Color::rgb(255, 0, 0), false),
+                span("blue", Color::rgb(0, 0, 255), true),
+            ],
+            f32::INFINITY,
+            Align::Center,
+            Direction::Auto,
+        );
+        p.recoloured(
+            Point::new(5.0, 6.0),
+            std::rc::Rc::clone(&laid),
+            Color::rgb(0, 255, 0),
+        );
+        p.laid(Point::new(5.0, 30.0), 0.0, laid, Color::BLACK);
+    });
+    let texts: Vec<_> = shapes
+        .iter()
+        .filter_map(|s| match s {
+            egui::Shape::Text(t) => Some(t),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(texts.len(), 2);
+    assert_eq!(texts[0].override_text_color, Some(egui::Color32::GREEN));
+    assert_eq!(texts[1].override_text_color, None);
+    let sections = &texts[1].galley.job.sections;
+    assert_eq!(sections[0].format.color, egui::Color32::RED);
+    assert_eq!(sections[1].format.underline.width, 1.0);
+    assert_eq!(texts[1].galley.job.halign, egui::Align::Center);
+}
+
+#[test]
+fn part_of_a_picture_of_the_hosts_is_stretched_over_a_rectangle() {
+    let texture = egui::TextureId::User(7);
+    let shapes = painted(move |p| {
+        p.picture(
+            Rect::new(0.0, 0.0, 40.0, 10.0),
+            nodui_kit_egui::picture_of(texture),
+            Rect::new(0.25, 0.0, 0.75, 1.0),
+        );
+    });
+    let drawn = shapes.iter().find_map(|s| match s {
+        egui::Shape::Rect(r) => r.brush.as_deref().map(|b| (r.rect, *b)),
+        _ => None,
+    });
+    let (rect, brush) = drawn.expect("a picture");
+    assert_eq!(
+        rect,
+        egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(40.0, 10.0))
+    );
+    assert_eq!(brush.fill_texture_id, texture);
+    assert_eq!(
+        brush.uv,
+        egui::Rect::from_min_max(egui::pos2(0.25, 0.0), egui::pos2(0.75, 1.0))
+    );
+}
