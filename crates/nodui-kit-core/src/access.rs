@@ -33,6 +33,8 @@ pub enum Role {
     TextField,
     /// Text of any length that can be written.
     TextArea,
+    /// One line that can be written and is shown as dots.
+    PasswordField,
     /// Nothing outside it can be used while it is open.
     Dialog,
 }
