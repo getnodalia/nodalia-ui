@@ -1691,6 +1691,18 @@ pub fn button<M>(
     press(Role::Button, label, None, on_press, look)
 }
 
+/// A [`button`] that shows as on or off, such as a choice of a format. Pressing it does not switch it:
+/// `on_press` decides, and `on` says which it is.
+pub fn toggle_button<M>(
+    label: impl IntoProp<Rc<str>, M>,
+    on: Signal<bool>,
+    on_press: impl Fn() + 'static,
+    look: impl FnOnce(PressState) -> View,
+) -> View {
+    let read = Box::new(move || on.get());
+    press(Role::Button, label, Some(read), on_press, look)
+}
+
 /// A [`button`] in a menu. What it does decides whether the menu closes.
 pub fn menu_item<M>(
     label: impl IntoProp<Rc<str>, M>,
