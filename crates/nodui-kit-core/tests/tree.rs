@@ -100,6 +100,18 @@ impl Screen {
                             let ink = hash(&format!("{left:?}{right:?}{opacity}"));
                             self.fill(rect.translate(placed.origin), &cut, ink);
                         }
+                        Command::Path { points, .. } | Command::Triangles { points, .. } => {
+                            let ink = hash(&format!("{points:?}{opacity}"));
+                            for at in points.iter() {
+                                let rect = nodui_kit_core::geometry::Rect::new(
+                                    at.x,
+                                    at.y,
+                                    at.x + 1.0,
+                                    at.y + 1.0,
+                                );
+                                self.fill(rect.translate(placed.origin), &cut, ink);
+                            }
+                        }
                         Command::Laid {
                             at, angle, color, ..
                         } => {

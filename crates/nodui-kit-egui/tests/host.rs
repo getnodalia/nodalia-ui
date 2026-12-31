@@ -1167,3 +1167,31 @@ fn a_paragraph_is_laid_out_in_a_named_face_and_drawn_where_it_is_put() {
             && t.galley.job.halign == egui::Align::RIGHT
     )));
 }
+
+#[test]
+fn a_path_and_triangles_are_drawn_as_they_are_given() {
+    use nodui_kit_core::scene::Stroke;
+    let shapes = painted(|p| {
+        let corners = [
+            Point::new(0.5, 0.5),
+            Point::new(10.0, 0.5),
+            Point::new(5.0, 8.0),
+        ];
+        let stroke = Stroke {
+            width: 1.0,
+            color: Color::rgb(255, 0, 0),
+        };
+        p.path(&corners[..2], false, Color::TRANSPARENT, stroke);
+        p.triangles(corners, [[0, 1, 2], [0, 1, 7]], Color::rgb(0, 0, 255));
+    });
+    // Two points stay a path: a straight line of its own would be moved onto whole pixels.
+    assert!(shapes.iter().any(|s| matches!(
+        s,
+        egui::Shape::Path(path) if !path.closed && path.points[0] == egui::pos2(0.5, 0.5)
+    )));
+    // A corner that is not there takes its triangle with it.
+    assert!(shapes.iter().any(|s| matches!(
+        s,
+        egui::Shape::Mesh(mesh) if mesh.indices == [0, 1, 2] && mesh.vertices.len() == 3
+    )));
+}
