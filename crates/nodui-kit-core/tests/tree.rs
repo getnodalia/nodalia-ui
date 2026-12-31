@@ -76,6 +76,19 @@ impl Screen {
                             let ink = hash(&format!("{fill:?}{opacity}"));
                             self.fill(dot.translate(placed.origin), &cut, ink);
                         }
+                        Command::Ring {
+                            center,
+                            radius,
+                            stroke,
+                        } => {
+                            let dot = Rect::from_size(*center, Size::new(1.0, 1.0)).expand(*radius);
+                            let ink = hash(&format!("{stroke:?}{opacity}"));
+                            self.fill(dot.translate(placed.origin), &cut, ink);
+                        }
+                        Command::Border { rect, stroke, .. } => {
+                            let ink = hash(&format!("{stroke:?}{opacity}"));
+                            self.fill(rect.translate(placed.origin), &cut, ink);
+                        }
                         Command::Polygon { points, fill } => {
                             for p in points.iter() {
                                 let dot = Rect::from_size(*p, Size::new(1.0, 1.0));

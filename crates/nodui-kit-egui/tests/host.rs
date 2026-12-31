@@ -1116,3 +1116,23 @@ fn a_dot_is_drawn_round() {
         egui::Shape::Circle(c) if c.radius == 0.5 && c.fill == egui::Color32::RED
     )));
 }
+
+#[test]
+fn a_ring_and_a_border_are_drawn_as_egui_draws_them() {
+    let red = nodui_kit_core::scene::Stroke {
+        width: 1.0,
+        color: Color::rgb(255, 0, 0),
+    };
+    let shapes = painted(move |p| {
+        p.ring(Point::new(20.0, 20.0), 6.0, red);
+        p.border(Rect::new(40.0, 10.0, 60.0, 30.0), 2.0, red);
+    });
+    assert!(shapes.iter().any(|s| matches!(
+        s,
+        egui::Shape::Circle(c) if c.radius == 6.0 && c.stroke.color == egui::Color32::RED
+    )));
+    assert!(shapes.iter().any(|s| matches!(
+        s,
+        egui::Shape::Rect(r) if r.stroke_kind == egui::StrokeKind::Inside && r.fill == egui::Color32::TRANSPARENT
+    )));
+}
