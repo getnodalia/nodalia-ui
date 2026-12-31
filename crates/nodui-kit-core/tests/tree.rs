@@ -1019,6 +1019,25 @@ fn a_scroll_bar_shows_and_moves_its_content() {
 }
 
 #[test]
+fn a_text_that_repeats_the_name_of_its_button_is_not_read_twice() {
+    let look = |_| row([text("Save"), text("Ctrl+S")]);
+    let mut ui = ui(column([button("Save", || {}, look), text("Save")]));
+    ui.update();
+    let nodes = ui.semantics();
+    let read = nodes
+        .iter()
+        .map(|n| (n.semantics.role, n.semantics.label.as_deref()));
+    let read: Vec<_> = read.collect();
+    let (button, label) = (Role::Button, Role::Label);
+    let named = Some("Save");
+    assert_eq!(
+        read,
+        [(button, named), (label, Some("Ctrl+S")), (label, named)]
+    );
+    assert_eq!(nodes[1].parent, Some(nodes[0].id));
+}
+
+#[test]
 fn what_is_stacked_shares_its_place_and_the_last_is_in_front() {
     let log = Signal::new(Vec::new());
     let mut ui = ui(row([stack(
@@ -1031,7 +1050,7 @@ fn what_is_stacked_shares_its_place_and_the_last_is_in_front() {
     ui.update();
     let bounds = |i: usize| ui.semantics()[i].bounds;
     assert_eq!(bounds(0), Rect::new(0.0, 0.0, 100.0, 50.0));
-    assert_eq!(bounds(2), Rect::new(70.0, 0.0, 100.0, 20.0));
+    assert_eq!(bounds(1), Rect::new(70.0, 0.0, 100.0, 20.0));
     click(&mut ui, 80.0, 10.0);
     click(&mut ui, 10.0, 10.0);
     assert_eq!(log.get(), ["front", "back"]);

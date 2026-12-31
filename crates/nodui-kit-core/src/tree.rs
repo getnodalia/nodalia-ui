@@ -1236,12 +1236,15 @@ impl Ui {
         self.overlays.len()
     }
 
-    /// The accessibility tree.
+    /// The accessibility tree. A text that only repeats the name of what it is in, as that of a button,
+    /// is left out: it would be read twice.
     pub fn semantics(&self) -> Vec<SemanticNode> {
-        let mut nodes = Vec::new();
-        let mut inside: HashMap<NodeId, NodeId> = HashMap::new();
+        let mut nodes: Vec<SemanticNode> = Vec::new();
+        // The element that each is in, by its place among `nodes`.
+        let mut inside: HashMap<NodeId, usize> = HashMap::new();
         self.visit(|id, node, _| {
-            let above = node.parent.and_then(|p| inside.get(&p).copied());
+            let holder = node.parent.and_then(|p| inside.get(&p).copied());
+            let above = holder.and_then(|at| nodes.get(at));
             let widget = node.widget.as_ref();
             let mut info = widget.and_then(|w| untracked(|| w.semantics()));
             // The row already has an identity. Keep its label and all descendant
@@ -1260,19 +1263,24 @@ impl Ui {
                     row.label = item.label;
                 }
             }
-            if let Some(semantics) = info {
+            let repeated = |s: &Semantics| {
+                let same = above.is_some_and(|a| a.semantics.label == s.label);
+                s.role == Role::Label && s.label.is_some() && same
+            };
+            if let Some(semantics) = info.filter(|s| !repeated(s)) {
+                let parent = above.map(|a| a.id);
+                inside.insert(id, nodes.len());
                 nodes.push(SemanticNode {
                     id,
-                    parent: above,
+                    parent,
                     bounds: Rect::from_size(node.origin, node.size).intersect(&node.clip),
                     focused: self.focus == Some(id),
                     focusable: node.enabled && widget.is_some_and(|w| w.focusable()),
                     enabled: node.enabled,
                     semantics,
                 });
-                inside.insert(id, id);
-            } else if let Some(above) = above {
-                inside.insert(id, above);
+            } else if let Some(holder) = holder {
+                inside.insert(id, holder);
             }
         });
         nodes
