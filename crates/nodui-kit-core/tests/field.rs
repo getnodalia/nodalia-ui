@@ -576,3 +576,22 @@ fn a_selection_set_with_a_new_text_is_for_that_text() {
     form.write("s");
     assert_eq!(form.value.get(), "twso");
 }
+
+/// Whoever shows a field asks how high it wants to be, and may give it more.
+#[test]
+fn a_press_below_the_text_of_a_high_field_is_on_the_field() {
+    let value = Signal::new(String::new());
+    let field = TextField::new(value.clone())
+        .style(TextStyle::new(10.0))
+        .many_lines(1);
+    let mut ui = Ui::new(field.view(), Size::new(100.0, 50.0), Rc::new(FixedMeasurer));
+    ui.update();
+    assert!(ui.natural_height(100.0) < 30.0);
+    // As a host does before it says what happened.
+    ui.prepare_input();
+    let (pointer, button) = (Pointer::mouse(50.0, 40.0), Button::Primary);
+    ui.event(&Event::PointerDown { pointer, button });
+    ui.event(&Event::PointerUp { pointer, button });
+    ui.event(&Event::Text("a".to_owned()));
+    assert_eq!(value.get(), "a");
+}

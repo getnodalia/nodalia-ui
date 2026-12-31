@@ -563,6 +563,7 @@ impl Ui {
         let loose = Constraints::loose(Size::new(width, f32::INFINITY));
         let height = self.layout_node(root, loose).height;
         self.request_layout(root);
+        self.refit_before_input = true;
         if height.is_finite() { height } else { 0.0 }
     }
 
