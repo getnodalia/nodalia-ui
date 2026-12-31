@@ -422,6 +422,7 @@ fn order(key: &Key, modifiers: Modifiers, apple: bool) -> Option<Order> {
 }
 
 struct Field {
+    autofocus: bool,
     edit: Rc<Edit>,
     state: PressState,
     label: Prop<Rc<str>>,
@@ -711,6 +712,10 @@ impl Field {
 }
 
 impl Widget for Field {
+    fn takes_focus(&self) -> bool {
+        self.autofocus
+    }
+
     fn layout(&mut self, cx: &mut LayoutCx<'_>, constraints: Constraints) -> Size {
         let edit = &self.edit;
         let room = constraints.shrink(self.padding.x, self.padding.y);
@@ -1083,6 +1088,7 @@ pub struct TextField {
     limit: usize,
     read_only: Prop<bool>,
     on_submit: Option<Box<dyn Fn()>>,
+    autofocus: bool,
 }
 
 impl TextField {
@@ -1101,7 +1107,14 @@ impl TextField {
             limit: usize::MAX,
             read_only: Prop::Fixed(false),
             on_submit: None,
+            autofocus: false,
         }
+    }
+
+    /// Take the keyboard when it appears, with everything chosen so that typing replaces it.
+    pub fn autofocus(mut self) -> Self {
+        self.autofocus = true;
+        self
     }
 
     /// Lines without limit, wrapped at the width of the field, which is at least `rows` high and as high as
@@ -1188,6 +1201,9 @@ impl TextField {
         let selection = self
             .selection
             .unwrap_or_else(|| Signal::new(Selection::at(length)));
+        if self.autofocus {
+            selection.set(Selection::new(0, length));
+        }
         let edit = Rc::new(Edit {
             known: RefCell::new(untracked(|| self.value.shared())),
             changes: Cell::new(0),
@@ -1251,6 +1267,7 @@ impl TextField {
             rows: self.rows,
             read_only: self.read_only,
             on_submit: self.on_submit,
+            autofocus: self.autofocus,
             drag: None,
             click: None,
             finger: false,

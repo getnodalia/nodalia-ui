@@ -51,6 +51,7 @@ No row goes up without its evidence.
 - Three clicks select the line with its end. Two clicks after the last word never select the end of the line.
 - Command+Backspace with a selection erases the selection only.
 - A drag selects from its first point, and a press scrolls the field in the same frame.
+- `TextField::autofocus` takes the keyboard when the field appears, with everything chosen.
 
 ### Text offsets
 
