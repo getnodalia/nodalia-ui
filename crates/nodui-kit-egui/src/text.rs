@@ -66,6 +66,30 @@ impl Shaped {
     }
 }
 
+/// The top of the first line of `galley` and the bottom of its last, by a glyph of the face that was
+/// asked for in each, so that fallback faces do not move them.
+pub fn lines_of(galley: &Galley) -> (f32, f32) {
+    let of = |row: &egui::epaint::text::PlacedRow| {
+        row.glyphs
+            .iter()
+            .find(|glyph| {
+                glyph.font_face_align == egui::epaint::text::FallbackAlign::Baseline
+                    || (glyph.font_face_ascent == glyph.font_ascent
+                        && glyph.font_face_height == glyph.font_height)
+            })
+            .map_or_else(
+                || (row.rect().top(), row.rect().bottom()),
+                |glyph| {
+                    let top = row.pos.y + glyph.pos.y - glyph.font_ascent;
+                    (top, top + glyph.font_height)
+                },
+            )
+    };
+    let first = galley.rows.first().map(|row| of(row).0);
+    let last = galley.rows.last().map(|row| of(row).1);
+    first.zip(last).unwrap_or_else(|| (0.0, galley.size().y))
+}
+
 impl TextLayout for Shaped {
     fn bounds(&self) -> Rect {
         let r = self.galley.rect;
@@ -73,28 +97,15 @@ impl TextLayout for Shaped {
     }
 
     fn lines(&self) -> (f32, f32) {
-        // By the baseline of a glyph of the face that was asked for, so that fallback faces do not move it.
-        let of = |row: &egui::epaint::text::PlacedRow| {
-            row.glyphs
-                .iter()
-                .find(|glyph| {
-                    glyph.font_face_align == egui::epaint::text::FallbackAlign::Baseline
-                        || (glyph.font_face_ascent == glyph.font_ascent
-                            && glyph.font_face_height == glyph.font_height)
-                })
-                .map_or_else(
-                    || (row.rect().top(), row.rect().bottom()),
-                    |glyph| {
-                        let top = row.pos.y + glyph.pos.y - glyph.font_ascent;
-                        (top, top + glyph.font_height)
-                    },
-                )
-        };
-        let first = self.galley.rows.first().map(|row| of(row).0);
-        let last = self.galley.rows.last().map(|row| of(row).1);
-        first
-            .zip(last)
-            .unwrap_or_else(|| (0.0, self.galley.size().y))
+        lines_of(&self.galley)
+    }
+
+    fn row_bottoms(&self) -> Vec<f32> {
+        self.galley
+            .rows
+            .iter()
+            .map(|row| row.rect().bottom())
+            .collect()
     }
 
     fn as_any(&self) -> &dyn Any {

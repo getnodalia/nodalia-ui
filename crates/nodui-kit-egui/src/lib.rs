@@ -65,6 +65,7 @@ use nodui_kit_core::tree::{self, Blink, NodeId, Work};
 use nodui_kit_core::view::View;
 
 use crate::text::Shaped;
+pub use crate::text::lines_of;
 
 /// An interface of the core, and where it is on the egui side.
 pub struct Host {

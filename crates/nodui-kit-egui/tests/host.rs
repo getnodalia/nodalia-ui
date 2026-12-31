@@ -1150,7 +1150,11 @@ fn a_paragraph_is_laid_out_in_a_named_face_and_drawn_where_it_is_put() {
             direction: Direction::RightToLeft,
         });
         let (top, bottom) = laid.lines();
-        assert!(top >= -1.0 && bottom > top, "{top} {bottom} {:?}", laid.bounds());
+        assert!(
+            top >= -1.0 && bottom > top,
+            "{top} {bottom} {:?}",
+            laid.bounds()
+        );
         // Aligned at its end, it lies to the left of its origin.
         assert!(laid.bounds().min.x < 0.0);
         p.laid(Point::new(50.0, 10.0), 0.5, laid, Color::rgb(255, 0, 0));

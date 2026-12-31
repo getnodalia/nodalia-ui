@@ -8,6 +8,7 @@ mod selection;
 pub use offsets::TextOffsets;
 pub use selection::{SelectionRows, logical_line, paragraph_range};
 
+use alloc::vec;
 use core::any::Any;
 use core::cell::OnceCell;
 use core::ops::Range;
@@ -143,6 +144,11 @@ pub trait TextLayout: 'static {
     fn lines(&self) -> (f32, f32) {
         let bounds = self.bounds();
         (bounds.min.y, bounds.max.y)
+    }
+
+    /// How far down each row reaches, from the origin.
+    fn row_bottoms(&self) -> Vec<f32> {
+        vec![self.lines().1]
     }
 
     /// A line without width, as high as its row.
