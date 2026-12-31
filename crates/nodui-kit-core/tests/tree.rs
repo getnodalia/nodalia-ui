@@ -1746,3 +1746,31 @@ fn what_is_in_a_submenu_is_chosen_and_a_press_outside_closes_both() {
     assert!(!open.get());
     assert_eq!(centre(&ui, "one"), None);
 }
+
+#[test]
+fn the_natural_height_is_asked_for_without_showing_it_that_way() {
+    let mut ui = ui(column_with(
+        4.0,
+        Align::Start,
+        [
+            sized(Some(100.0), Some(30.0), empty()),
+            styled_text(
+                "one two three four five",
+                TextStyle::new(14.0),
+                Color::BLACK,
+            ),
+        ],
+    ));
+    ui.update();
+    // FixedMeasurer wraps a narrow text onto more lines.
+    let wide = ui.natural_height(1000.0);
+    let narrow = ui.natural_height(40.0);
+    assert!(wide > 34.0 && wide < narrow, "{wide} {narrow}");
+    // Shown again at its own size, nothing has moved.
+    ui.update();
+    assert_eq!(ui.size(), Size::new(W as f32, H as f32));
+    let drawn = Screen::whole(&ui);
+    ui.invalidate_all();
+    ui.update();
+    assert!(drawn == Screen::whole(&ui));
+}

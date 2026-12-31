@@ -1336,3 +1336,26 @@ fn a_host_shown_under_a_given_id_keeps_the_keyboard_when_the_layout_around_it_ch
     assert_eq!(pass(true, vec![Event::Text("b".into())]), id);
     assert_eq!(value.get(), "ab");
 }
+
+#[test]
+fn a_host_says_how_tall_its_interface_wants_to_be() {
+    let mut host = Host::new(column([
+        sized(None, Some(30.0), text("one")),
+        styled_text(
+            "a sentence long enough to need several lines at this width",
+            TextStyle::new(14.0),
+            Color::BLACK,
+        ),
+    ]));
+    let ctx = Context::default();
+    let mut heights = (0.0, 0.0);
+    let mut output = ctx.run_ui(RawInput::default(), |ui| {
+        heights = (
+            host.natural_height(ui, 600.0),
+            host.natural_height(ui, 60.0),
+        );
+        host.show(ui, vec2(60.0, heights.1));
+    });
+    output.textures_delta.clear();
+    assert!(heights.0 > 30.0 && heights.0 < heights.1, "{heights:?}");
+}
