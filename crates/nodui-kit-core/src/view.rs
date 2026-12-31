@@ -1568,6 +1568,9 @@ pub struct PressState {
     pub hovered: Signal<bool>,
     pub pressed: Signal<bool>,
     pub focused: Signal<bool>,
+    /// It has the keyboard and should show it: not when the pointer brought the keyboard, or was
+    /// used on it since. For a look that leaves no mark behind a click.
+    pub marked: Signal<bool>,
 }
 
 struct Pressable {
@@ -1596,6 +1599,7 @@ impl Widget for Pressable {
             } => {
                 self.armed = true;
                 self.state.pressed.set(true);
+                self.state.marked.set(false);
                 cx.capture_press();
                 true
             }
@@ -1629,6 +1633,8 @@ impl Widget for Pressable {
             }
             Event::Focus(focused) => {
                 self.state.focused.set(*focused);
+                // While the pointer holds it, the keyboard is here because of the pointer.
+                self.state.marked.set(*focused && !self.armed);
                 true
             }
             Event::Key {
@@ -1668,6 +1674,7 @@ fn press<M>(
         hovered: Signal::new(false),
         pressed: Signal::new(false),
         focused: Signal::new(false),
+        marked: Signal::new(false),
     };
     let child = look(state.clone());
     let widget = Pressable {
