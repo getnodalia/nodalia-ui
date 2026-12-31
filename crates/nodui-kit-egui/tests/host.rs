@@ -1293,3 +1293,36 @@ fn a_shadow_is_the_one_egui_casts() {
         "{want:?} not in {shapes:?}"
     );
 }
+
+#[test]
+fn a_host_shown_under_a_given_id_keeps_the_keyboard_when_the_layout_around_it_changes() {
+    let ctx = Context::default();
+    let value = Signal::new(String::new());
+    let field = TextField::new(value.clone()).autofocus().label("Name");
+    let mut host = Host::new(
+        field.view_with(|_| sized(Some(100.0), Some(20.0), nodui_kit_core::view::empty())),
+    );
+    let id = egui::Id::unique("the box");
+    let mut pass = |nested: bool, events: Vec<Event>| {
+        let input = RawInput {
+            events,
+            ..RawInput::default()
+        };
+        let mut shown = egui::Id::NULL;
+        let mut output = ctx.run_ui(input, |ui| {
+            if nested {
+                ui.label("something above");
+                ui.horizontal(|ui| shown = host.show_as(ui, id, vec2(100.0, 20.0)).id);
+            } else {
+                shown = host.show_as(ui, id, vec2(100.0, 20.0)).id;
+            }
+        });
+        output.textures_delta.clear();
+        shown
+    };
+    assert_eq!(pass(false, Vec::new()), id);
+    pass(false, Vec::new());
+    pass(false, vec![Event::Text("a".into())]);
+    assert_eq!(pass(true, vec![Event::Text("b".into())]), id);
+    assert_eq!(value.get(), "ab");
+}

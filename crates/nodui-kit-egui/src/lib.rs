@@ -369,6 +369,18 @@ impl Host {
     /// Show the interface in `size` points of `ui`.
     pub fn show(&mut self, ui: &mut Ui, size: egui::Vec2) -> egui::Response {
         let (id, rect) = ui.allocate_space(size);
+        self.show_at(ui, id, rect)
+    }
+
+    /// [`Host::show`] under an `id` of the app's choosing, for an interface that moves between
+    /// layouts and must keep the keyboard, or that the app asks for it by name. No other widget
+    /// may use the same `id` in the same pass.
+    pub fn show_as(&mut self, ui: &mut Ui, id: egui::Id, size: egui::Vec2) -> egui::Response {
+        let (_, rect) = ui.allocate_space(size);
+        self.show_at(ui, id, rect)
+    }
+
+    fn show_at(&mut self, ui: &Ui, id: egui::Id, rect: egui::Rect) -> egui::Response {
         let ctx = ui.ctx().clone();
         // Not while events are handled: egui is running a pass already.
         self.wake.replace(None);
