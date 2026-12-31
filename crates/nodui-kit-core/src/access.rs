@@ -29,6 +29,8 @@ pub enum Role {
     MenuItem,
     /// A value between two others, such as a capsule or the divider of two panes.
     Slider,
+    /// A number that can be stepped, dragged or written.
+    SpinButton,
     /// One line that can be written.
     TextField,
     /// Text of any length that can be written.
