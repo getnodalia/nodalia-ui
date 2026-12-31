@@ -15,7 +15,7 @@ No row goes up without its evidence.
 | Reactive state | 1 | `reactive::tests` | a bridge for work done in other threads |
 | Incremental layout | 1 | `a_change_costs_the_same_in_a_small_and_in_a_large_interface` | general grid layout, wrapping rows |
 | Exact repaint region | 1 | `partial_frames_are_the_same_as_whole_ones` | a renderer that uses it |
-| Drawing of one's own | 1 | `what_is_painted_clipped_is_cut_and_what_follows_is_not`, and the pictures and faces of the host tests | rotation, dashed lines, gradients, polygons |
+| Drawing of one's own | 1 | `what_is_painted_clipped_is_cut_and_what_follows_is_not`, `a_border_stays_inside_what_it_frames`, and the pictures and faces of the host tests | rotation, dashed lines, gradients, polygons |
 | Text shown | 1 | host tests | styles inside a text, ellipsis, selecting text that is not a field |
 | Text editing: selection, undo, clipboard, mouse and keys, both directions of writing | 1 | `tests/field.rs`; key by key against egui's own field: `tests/text_field.rs`, 150 random sessions in each run and 3,000 (180,000 steps) once by hand | passwords, a menu of its own, the primary selection of X11, tabs written with the Tab key, styles inside the text |
 | Input methods (IME) | 1 | host tests of a composition shown, committed and dropped | a session with a real input method on each system |

@@ -8,11 +8,11 @@ use egui::{
     Context, Event, Key, Modifiers, PointerButton, Pos2, RawInput, TouchDeviceId, TouchId,
     TouchPhase, pos2, vec2,
 };
-use nodui_kit_core::field::TextField;
+use nodui_kit_core::field::{FieldColors, TextField};
 use nodui_kit_core::geometry::Point;
 use nodui_kit_core::overlay::{OverlayKind, Placement};
 use nodui_kit_core::reactive::Signal;
-use nodui_kit_core::scene::{Color, Family, TextStyle};
+use nodui_kit_core::scene::{Color, Family, Stroke, TextStyle};
 use nodui_kit_core::view::{
     FrameStyle, Scroll, button, column, enabled, frame, list, menu_item, popup, sized, styled_text,
     text, toggle,
@@ -861,4 +861,88 @@ fn what_is_painted_clipped_is_cut_and_what_follows_is_not() {
         clip_of(egui::Color32::BLACK).map(|c| c.max),
         Some(at(100.0, 100.0))
     );
+}
+
+#[test]
+fn a_border_stays_inside_what_it_frames() {
+    let ctx = Context::default();
+    let style = FrameStyle {
+        stroke: Stroke {
+            width: 2.0,
+            color: Color::rgb(255, 0, 0),
+        },
+        ..FrameStyle::default()
+    };
+    // Against all four edges of the room there is, where what sticks out is cut.
+    let mut host = Host::new(sized(
+        Some(100.0),
+        Some(20.0),
+        frame(Point::ZERO, style, nodui_kit_core::view::empty()),
+    ));
+    let mut output = ctx.run_ui(RawInput::default(), |ui| {
+        host.show(ui, egui::vec2(100.0, 20.0));
+    });
+    output.textures_delta.clear();
+    let (shape, clip) = output
+        .shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            egui::Shape::Rect(r) if r.stroke.color == egui::Color32::RED => {
+                Some((s.shape.visual_bounding_rect(), s.clip_rect))
+            }
+            _ => None,
+        })
+        .expect("the frame is drawn");
+    assert!(clip.contains_rect(shape), "{shape:?} is cut by {clip:?}");
+}
+
+#[test]
+fn chosen_text_of_a_field_can_have_a_colour_of_its_own() {
+    let ctx = Context::default();
+    let colors = FieldColors {
+        selected_text: Some(Color::rgb(0, 255, 0)),
+        ..FieldColors::default()
+    };
+    let mut host = Host::new(
+        TextField::new(Signal::new(String::from("Sheet1")))
+            .autofocus()
+            .colors(colors)
+            .view_with(|_| sized(Some(100.0), Some(20.0), nodui_kit_core::view::empty())),
+    );
+    let mut pass = || {
+        let mut output = ctx.run_ui(RawInput::default(), |ui| {
+            host.show(ui, egui::vec2(100.0, 20.0));
+        });
+        output.textures_delta.clear();
+        output
+    };
+    pass();
+    let output = pass();
+    let texts: Vec<_> = output
+        .shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == "Sheet1" => {
+                Some((t.fallback_color, t.galley.rect.width(), s.clip_rect))
+            }
+            _ => None,
+        })
+        .collect();
+    let green: Vec<_> = texts
+        .iter()
+        .filter(|t| t.0 == egui::Color32::GREEN)
+        .collect();
+    let [(_, width, over)] = green[..] else {
+        panic!("one green copy, not {texts:?}");
+    };
+    assert!((over.width() - width).abs() < 1.0, "{over:?} for {width}");
+    // The plain copies do not reach under it, which would darken its edges.
+    for (colour, _, clip) in &texts {
+        if *colour != egui::Color32::GREEN {
+            assert!(
+                !clip.shrink(0.5).intersects(*over),
+                "{clip:?} under {over:?}"
+            );
+        }
+    }
 }

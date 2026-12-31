@@ -180,9 +180,15 @@ impl Widget for Frame {
     fn paint(&self, painter: &mut Painter, size: Size) {
         let style = self.style.get();
         if style.fill.a > 0 || (style.stroke.width > 0.0 && style.stroke.color.a > 0) {
+            // A line is drawn half to each side of its rectangle: pulled in, the border stays inside.
+            let half = if style.stroke.color.a > 0 {
+                style.stroke.width.max(0.0) / 2.0
+            } else {
+                0.0
+            };
             painter.push(Command::Rect {
-                rect: Rect::from_size(Point::ZERO, size),
-                radius: style.radius,
+                rect: Rect::from_size(Point::ZERO, size).expand(-half),
+                radius: (style.radius - half).max(0.0),
                 fill: style.fill,
                 stroke: style.stroke,
             });

@@ -5,7 +5,9 @@
 //! comes from the host's [`TextLayout`], so nothing here depends on a script or a direction of writing.
 
 use alloc::rc::Rc;
+use alloc::vec::Vec;
 use core::cell::{Cell, RefCell};
+use core::cmp::Ordering;
 use core::ops::Range;
 
 use crate::access::{Role, Semantics};
@@ -31,6 +33,8 @@ pub struct FieldColors {
     pub text: Color,
     pub hint: Color,
     pub selection: Color,
+    /// What the chosen text is written in, where it is not `text`.
+    pub selected_text: Option<Color>,
     pub caret: Color,
 }
 
@@ -40,6 +44,7 @@ impl Default for FieldColors {
             text: Color::BLACK,
             hint: Color::rgb(128, 128, 128),
             selection: Color::rgba(0, 120, 215, 80),
+            selected_text: None,
             caret: Color::BLACK,
         }
     }
@@ -1016,11 +1021,8 @@ impl Widget for Written {
         for rect in layout.rects(self.selected.get()) {
             painter.fill(rect, 0.0, colors.selection);
         }
-        painter.push(Command::Shaped {
-            at: Point::ZERO,
-            layout: Rc::clone(&layout),
-            color: colors.text,
-        });
+        let chosen = self.selected.get();
+        write(painter, &layout, colors, chosen);
         let Some(composed) = edit.composed.get() else {
             return;
         };
@@ -1037,6 +1039,61 @@ impl Widget for Written {
         if let Some(active) = composed.active {
             underline(active, 2.0);
         }
+    }
+}
+
+/// The text, with what is chosen of it in its own colour where it has one.
+///
+/// The two never cover each other: one letter drawn over another of a second colour gets darker edges.
+fn write(
+    painter: &mut Painter,
+    layout: &Rc<dyn TextLayout>,
+    colors: FieldColors,
+    chosen: Range<usize>,
+) {
+    let shaped = |color| Command::Shaped {
+        at: Point::ZERO,
+        layout: Rc::clone(layout),
+        color,
+    };
+    let mut rects = match colors.selected_text {
+        Some(_) => layout.rects(chosen),
+        None => Vec::new(),
+    };
+    let Some(selected_text) = colors.selected_text.filter(|_| !rects.is_empty()) else {
+        painter.push(shaped(colors.text));
+        return;
+    };
+    // Further than any text reaches.
+    const FAR: f32 = 1.0e6;
+    rects.sort_by(|a, b| {
+        (a.min.y, a.min.x)
+            .partial_cmp(&(b.min.y, b.min.x))
+            .unwrap_or(Ordering::Equal)
+    });
+    let plain = |painter: &mut Painter, to: Rect| {
+        if to.max.x > to.min.x && to.max.y > to.min.y {
+            painter.clipped(to, |painter| painter.push(shaped(colors.text)));
+        }
+    };
+    let mut above = -FAR;
+    for row in rects.chunk_by(|a, b| a.min.y == b.min.y) {
+        let Some(first) = row.first() else { continue };
+        plain(painter, Rect::new(-FAR, above, FAR, first.min.y));
+        let mut left = -FAR;
+        for rect in row {
+            plain(
+                painter,
+                Rect::new(left, first.min.y, rect.min.x, first.max.y),
+            );
+            left = rect.max.x;
+        }
+        plain(painter, Rect::new(left, first.min.y, FAR, first.max.y));
+        above = first.max.y;
+    }
+    plain(painter, Rect::new(-FAR, above, FAR, FAR));
+    for rect in rects {
+        painter.clipped(rect, |painter| painter.push(shaped(selected_text)));
     }
 }
 
