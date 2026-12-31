@@ -655,6 +655,12 @@ impl Host {
                     }
                 }
                 egui::Event::PointerGone => out.push(Event::PointerLeave),
+                // It ends a drag of egui's as well.
+                egui::Event::Key {
+                    key: egui::Key::Escape,
+                    pressed: true,
+                    ..
+                } if self.ui.has_pointer() => out.push(Event::PointerCancel),
                 // The window can lose focus and regain it in the same pass.
                 // Cancel in order, before a stale release can reach the control.
                 egui::Event::WindowFocused(false) => out.push(Event::PointerCancel),

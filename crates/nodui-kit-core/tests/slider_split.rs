@@ -166,7 +166,8 @@ fn a_double_press_resets_and_two_presses_apart_do_not() {
 #[test]
 fn a_slider_says_while_it_is_held_and_can_leave_the_keyboard_alone() {
     let held = Signal::new(false);
-    let view = Slider::new("Scale", Signal::new(0.0), (0.0, 100.0))
+    let value = Signal::new(7.0);
+    let view = Slider::new("Scale", value.clone(), (0.0, 100.0))
         .held(held.clone())
         .keyboard_on_press(false)
         .view(style());
@@ -176,9 +177,15 @@ fn a_slider_says_while_it_is_held_and_can_leave_the_keyboard_alone() {
     assert_eq!(ui.focus(), None);
     up(&mut ui, 60.0, 10.0);
     assert!(!held.get());
-    down(&mut ui, 60.0, 10.0);
+    assert_eq!(value.get(), 50.0);
+    down(&mut ui, 80.0, 10.0);
+    to(&mut ui, 90.0, 10.0);
+    assert_eq!(value.get(), 80.0);
     ui.event(&Event::PointerCancel);
     assert!(!held.get(), "taken away");
+    assert_eq!(value.get(), 50.0, "as before that press");
+    to(&mut ui, 20.0, 10.0);
+    assert_eq!(value.get(), 50.0);
     assert!(key(&mut ui, Key::Tab));
     assert!(ui.focus().is_some(), "Tab still reaches it");
 }

@@ -14,8 +14,8 @@ use nodui_kit_core::overlay::{OverlayKind, Placement};
 use nodui_kit_core::reactive::Signal;
 use nodui_kit_core::scene::{Color, Family, Painter, Stroke, TextStyle};
 use nodui_kit_core::view::{
-    FrameStyle, Scroll, button, column, enabled, frame, list, menu_item, popup, sized, styled_text,
-    text, toggle,
+    FrameStyle, Scroll, SliderStyle, button, column, enabled, frame, list, menu_item, popup, sized,
+    slider, styled_text, text, toggle,
 };
 use nodui_kit_egui::Host;
 
@@ -324,6 +324,37 @@ fn it_is_clicked_where_it_is_shown() {
     app.click(at + vec2(0.0, 60.0));
     app.click(pos2(20.0, 260.0));
     assert_eq!(count.get(), 1, "neither beside it nor on an egui widget");
+}
+
+#[test]
+fn escape_ends_a_drag_and_puts_back_what_it_changed() {
+    let value = Signal::new(3.0);
+    let style = SliderStyle {
+        height: 20.0,
+        ..SliderStyle::default()
+    };
+    let view = column([slider("Size", value.clone(), (0.0, 100.0), 0.0, style)]);
+    let mut app = App::new(Host::new(view));
+    app.pass(vec![]);
+    let (from, to) = (pos2(68.0, 50.0), pos2(98.0, 50.0));
+    let press = Event::PointerButton {
+        pos: from,
+        button: PointerButton::Primary,
+        pressed: true,
+        modifiers: Modifiers::NONE,
+    };
+    app.pass(vec![Event::PointerMoved(from)]);
+    app.pass(vec![press]);
+    app.pass(vec![Event::PointerMoved(to)]);
+    assert!(value.get() > 3.0);
+    app.key(Key::Escape, Modifiers::NONE);
+    assert_eq!(value.get(), 3.0);
+    app.pass(vec![Event::PointerMoved(from)]);
+    assert_eq!(
+        value.get(),
+        3.0,
+        "the button is still down, and moves nothing"
+    );
 }
 
 #[test]

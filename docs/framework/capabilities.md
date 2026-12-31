@@ -31,7 +31,7 @@ No row goes up without its evidence.
 | Menus, submenus, dialogs, popups, dropdowns | 1 | `a_secondary_press_opens_a_menu_where_the_pointer_is`, `a_dropdown_shows_its_choice_…`, `a_menu_takes_the_keyboard_…`, `a_dialog_blocks_the_rest_…`, `a_menu_covers_the_rest_of_the_window_…`, `a_submenu_…` | menus of the system, a dropdown that opens on its choice and scrolls a long list |
 | Hints on hover | 1 | `a_hint_shows_and_takes_nothing`, `a_hint_opens_after_the_pointer_rests_…` | hints for what has the keyboard, a look taken from nodalia-design |
 | Docking, tabs, ribbon | 0 | | |
-| Slider | 1 | `a_slider_follows_the_pointer_and_the_keys_within_its_range`, `a_bar_starts_where_the_slider_says`, `a_ramp_takes_the_place_of_the_bar`, `a_double_press_resets_and_two_presses_apart_do_not`, `a_slider_says_while_it_is_held_and_can_leave_the_keyboard_alone`, `a_knob_grows_while_it_is_held_and_then_rests` | two knobs, a logarithmic scale, upright |
+| Slider | 1 | `a_slider_follows_the_pointer_and_the_keys_within_its_range`, `a_bar_starts_where_the_slider_says`, `a_ramp_takes_the_place_of_the_bar`, `a_double_press_resets_and_two_presses_apart_do_not`, `a_slider_says_while_it_is_held_and_can_leave_the_keyboard_alone`, `a_knob_grows_while_it_is_held_and_then_rests`, `escape_ends_a_drag_and_puts_back_what_it_changed` | two knobs, a logarithmic scale, upright |
 | Canvas | 1 | the catalogue | paths, images, zoom and pan |
 | Timelines, node editors, plots, colour pickers | 0 | | |
 | Keyboard navigation | 1 | `the_keyboard_goes_round_…`, `tab_comes_in_goes_through_and_goes_out_on_both_sides` | arrow keys in groups other than menus, visible focus rules |

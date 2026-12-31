@@ -107,7 +107,8 @@ impl Slider {
         self
     }
 
-    /// Is true from a press to its release, for an app that takes a whole drag as one change.
+    /// Is true from a press to its release, or until the press is taken away and the value is again the one
+    /// from before it, for an app that takes a whole drag as one change.
     pub fn held(mut self, held: Signal<bool>) -> Self {
         self.held = Some(held);
         self
@@ -125,6 +126,7 @@ impl Slider {
             slider: self,
             style: style.into_prop(),
             dragging: false,
+            before: None,
             hovered: false,
             focused: Signal::new(false),
             growth: Signal::new(0.0),
@@ -171,6 +173,8 @@ struct Capsule {
     slider: Slider,
     style: Prop<SliderStyle>,
     dragging: bool,
+    /// The value before the press that holds it.
+    before: Option<f32>,
     hovered: bool,
     focused: Signal<bool>,
     growth: Signal<f32>,
@@ -203,6 +207,7 @@ impl Capsule {
 
     fn hold(&mut self, cx: &mut EventCx, held: bool) {
         self.dragging = held;
+        self.before = held.then(|| self.slider.value.get());
         if let Some(signal) = &self.slider.held {
             signal.set(held);
         }
@@ -321,8 +326,14 @@ impl Widget for Capsule {
             Event::PointerUp {
                 button: Button::Primary,
                 ..
+            } => {
+                self.hold(cx, false);
+                true
             }
-            | Event::PointerCancel => {
+            Event::PointerCancel => {
+                if let Some(before) = self.before {
+                    self.slider.value.set(before);
+                }
                 self.hold(cx, false);
                 true
             }

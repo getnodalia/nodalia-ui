@@ -1200,6 +1200,11 @@ impl Ui {
         !self.holding().is_empty()
     }
 
+    /// Whether an element has the pointer until it is released, as in a drag.
+    pub fn has_pointer(&self) -> bool {
+        self.capture.is_some()
+    }
+
     /// How many overlays are open.
     pub fn overlay_count(&self) -> usize {
         self.overlays.len()
