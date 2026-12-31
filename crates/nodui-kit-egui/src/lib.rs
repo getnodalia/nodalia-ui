@@ -1066,6 +1066,13 @@ fn to_shape(
         )
         .into(),
         Command::Line { points, stroke } => {
+            // Two ends make a segment, which the tessellator lines up with the pixels.
+            if let [from, to] = **points {
+                return Shape::line_segment(
+                    [egui::pos2(from.x, from.y) + by, egui::pos2(to.x, to.y) + by],
+                    to_stroke(*stroke),
+                );
+            }
             let points = points.iter().map(|p| egui::pos2(p.x, p.y) + by).collect();
             Shape::line(points, PathStroke::from(to_stroke(*stroke)))
         }
