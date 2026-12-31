@@ -709,6 +709,16 @@ fn a_screen_reader_writes_in_a_field() {
     );
     let caret = node.text_selection().expect("where the caret is").focus;
     assert_eq!(caret.character_index, 7);
+    let parents = tree
+        .nodes
+        .iter()
+        .filter(|(_, n)| n.children().contains(field));
+    let parents: Vec<_> = parents.map(|(_, n)| n.role()).collect();
+    assert_eq!(
+        parents,
+        [Role::Group],
+        "under the panel, not under the window"
+    );
 
     let ask = |app: &mut App, action: Action, data: ActionData| {
         app.pass(vec![Event::AccessKitActionRequest(ActionRequest {

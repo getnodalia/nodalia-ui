@@ -875,19 +875,6 @@ impl Host {
         if on.is_none() {
             return;
         }
-        if let Some(input) = self.ui.text_input()
-            && let Some(node) = input.id
-            && let Some(shaped) = input.layout.as_any().downcast_ref::<Shaped>()
-        {
-            let at = self.origin + egui::vec2(input.origin.x, input.origin.y);
-            text::describe(
-                shaped,
-                ctx,
-                accessible_id(id, node),
-                at,
-                input.shown_selection,
-            );
-        }
         for item in self.ui.semantics() {
             let node_id = accessible_id(id, item.id);
             let parent = item.parent.map_or(id, |p| accessible_id(id, p));
@@ -996,6 +983,20 @@ impl Host {
                     node.add_action(accesskit::Action::Click);
                 }
             });
+        }
+        // Its rows go under its node, so only once that has its place under the panel.
+        if let Some(input) = self.ui.text_input()
+            && let Some(node) = input.id
+            && let Some(shaped) = input.layout.as_any().downcast_ref::<Shaped>()
+        {
+            let at = self.origin + egui::vec2(input.origin.x, input.origin.y);
+            text::describe(
+                shaped,
+                ctx,
+                accessible_id(id, node),
+                at,
+                input.shown_selection,
+            );
         }
     }
 
