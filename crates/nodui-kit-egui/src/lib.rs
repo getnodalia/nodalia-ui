@@ -893,10 +893,14 @@ impl Host {
         if on.is_none() {
             return;
         }
-        for item in self.ui.semantics() {
-            let node_id = accessible_id(id, item.id);
-            let parent = item.parent.map_or(id, |p| accessible_id(id, p));
-            ctx.register_accesskit_parent(node_id, parent);
+        let nodes = self.ui.semantics();
+        let names = Names::new(id, &nodes, self.ui.size());
+        for item in nodes {
+            let node_id = names.of(item.id);
+            let parent = item.parent.map_or(id, |p| names.of(p));
+            if node_id != id {
+                ctx.register_accesskit_parent(node_id, parent);
+            }
             if matches!(item.semantics.role, Role::TreeItem { selected: true, .. }) {
                 ctx.accesskit_node_builder(parent, |node| {
                     node.set_active_descendant(node_id.accesskit_id());
@@ -1015,13 +1019,7 @@ impl Host {
             && let Some(shaped) = input.layout.as_any().downcast_ref::<Shaped>()
         {
             let at = self.origin + egui::vec2(input.origin.x, input.origin.y);
-            text::describe(
-                shaped,
-                ctx,
-                accessible_id(id, node),
-                at,
-                input.shown_selection,
-            );
+            text::describe(shaped, ctx, names.of(node), at, input.shown_selection);
         }
     }
 
@@ -1038,9 +1036,9 @@ impl Host {
             return;
         }
         let nodes = self.ui.semantics();
+        let names = Names::new(id, &nodes, self.ui.size());
         for (request, event) in asked {
-            let own =
-                |n: &&SemanticNode| accessible_id(id, n.id).accesskit_id() == request.target_node;
+            let own = |n: &&SemanticNode| names.of(n.id).accesskit_id() == request.target_node;
             let Some(node) = nodes.iter().find(own) else {
                 continue;
             };
@@ -1075,7 +1073,7 @@ impl Host {
                     let shaped = layout.as_ref().and_then(|l| l.as_any().downcast_ref());
                     if let Some(shaped) = shaped
                         && let Some(selection) =
-                            text::asked(shaped, ui.ctx(), &event, accessible_id(id, node.id))
+                            text::asked(shaped, ui.ctx(), &event, names.of(node.id))
                     {
                         self.ui.tell(node.id, &Event::Select(selection));
                     }
@@ -1104,8 +1102,31 @@ fn to_icon(cursor: Cursor) -> CursorIcon {
     }
 }
 
-fn accessible_id(host: egui::Id, node: NodeId) -> egui::Id {
-    host.with(node.to_u64())
+/// What the elements of a host are called in the accessibility tree.
+struct Names {
+    host: egui::Id,
+    /// The control that takes the whole host. It goes by the name of the host, so that a program finds it
+    /// where it finds one of egui's, and no group with nothing else in it is read around it.
+    whole: Option<NodeId>,
+}
+
+impl Names {
+    fn new(host: egui::Id, nodes: &[SemanticNode], size: Size) -> Self {
+        let takes_all = |n: &&SemanticNode| {
+            let left = (n.bounds.min.x, n.bounds.min.y) == (0.0, 0.0);
+            left && n.bounds.max.x >= size.width && n.bounds.max.y >= size.height
+        };
+        let whole = nodes.first().filter(takes_all).map(|n| n.id);
+        Self { host, whole }
+    }
+
+    fn of(&self, node: NodeId) -> egui::Id {
+        if self.whole == Some(node) {
+            self.host
+        } else {
+            self.host.with(node.to_u64())
+        }
+    }
 }
 
 fn to_rect(r: Rect) -> egui::Rect {

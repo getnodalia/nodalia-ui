@@ -32,9 +32,9 @@ always a line of ours: many are ports of other people's patches (`PATCHES.md`, `
 | `epaint` | 23,571 | 18,731 | 4,840 | derived |
 | `epaint_default_fonts` | 114 | 114 | 0 | derived |
 | `nodui-kit-core` | 19,324 | 0 | 19,324 | **own** |
-| `nodui-kit-egui` | 4,820 | 0 | 4,820 | **own** |
+| `nodui-kit-egui` | 4,865 | 0 | 4,865 | **own** |
 | `winit` | 83,108 | 59,929 | 23,179 | derived |
-| All | 276,450 | 195,146 | 81,304 | 24,144 own |
+| All | 276,495 | 195,146 | 81,349 | 24,189 own |
 
 70.6 % of the lines are as upstream wrote them; 8.7 % are in parts of our own.
 <!-- /table -->

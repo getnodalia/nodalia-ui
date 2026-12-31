@@ -590,6 +590,30 @@ fn a_screen_reader_finds_and_works_it() {
 }
 
 #[test]
+fn a_control_that_takes_the_whole_host_goes_by_its_id() {
+    let count = Signal::new(0);
+    let mut app = App::new(Host::new(counter("Add", &count)));
+    app.ctx.enable_accesskit();
+    app.pass(vec![]);
+    let tree = app.pass(vec![]).platform_output.accesskit_update;
+    let tree = tree.expect("on");
+    let (add, _) = find(&tree, Role::Button)
+        .find(|(_, n)| n.label() == Some("Add"))
+        .expect("the button");
+    let groups = find(&tree, Role::Group).filter(|(_, n)| n.children().contains(add));
+    assert_eq!(groups.count(), 0, "nothing around it to be read");
+
+    let target_node = *add;
+    app.pass(vec![Event::AccessKitActionRequest(ActionRequest {
+        action: Action::Click,
+        target_tree: TreeId::ROOT,
+        target_node,
+        data: None,
+    })]);
+    assert_eq!(count.get(), 1);
+}
+
+#[test]
 fn the_wheel_scrolls_a_list_that_can_move() {
     let offset = Signal::new(0.0);
     let view = list(1_000_usize, 20.0, offset.clone(), |i| text(i.to_string()));
