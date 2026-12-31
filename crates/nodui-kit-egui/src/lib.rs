@@ -57,7 +57,7 @@ use nodui_kit_core::event::{
 };
 use nodui_kit_core::geometry::{Point, Rect, Size};
 use nodui_kit_core::scene::{
-    Bitmap, Color, Command, Family, Stroke, TextMeasurer, TextStyle, Wrap,
+    self, Bitmap, Color, Command, Family, Stroke, TextMeasurer, TextStyle, Wrap,
 };
 use nodui_kit_core::text::TextLayout;
 use nodui_kit_core::tree::{self, Blink, NodeId, Work};
@@ -177,6 +177,35 @@ fn layout_at(ctx: &Context, text: &str, style: TextStyle, max_width: f32) -> Arc
         job.wrap = TextWrapping::truncate_at_width(max_width);
         f.layout_job(job)
     })
+}
+
+/// Drawing with the kit where a tree of elements does not fit, such as a sheet that reads a whole
+/// document as it draws. It is drawn again in every pass. Keep one for as long as what it draws.
+#[derive(Default)]
+pub struct Sketch {
+    measurer: Rc<Measurer>,
+    pictures: Pictures,
+}
+
+impl Sketch {
+    /// Draw what `draw` asks for with `painter`, in the coordinates of its screen and within its clip.
+    pub fn paint(&mut self, painter: &egui::Painter, draw: impl FnOnce(&mut scene::Painter)) {
+        let ctx = painter.ctx().clone();
+        *self.measurer.0.borrow_mut() = Some(ctx.clone());
+        let measurer: Rc<dyn TextMeasurer> = Rc::<Measurer>::clone(&self.measurer);
+        let mut kit = scene::Painter::measured_by(measurer);
+        draw(&mut kit);
+        for command in kit.into_commands() {
+            let shape = to_shape(&ctx, &mut self.pictures, &command, egui::Vec2::ZERO, 1.0);
+            match command {
+                Command::Clipped { to, .. } => painter
+                    .with_clip_rect(painter.clip_rect().intersect(to_rect(to)))
+                    .add(shape),
+                _ => painter.add(shape),
+            };
+        }
+        self.pictures.forget_dropped();
+    }
 }
 
 impl Host {

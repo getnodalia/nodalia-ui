@@ -1048,3 +1048,45 @@ fn a_text_can_be_measured_while_drawing() {
     });
     assert_eq!(filled, written);
 }
+
+#[test]
+fn a_program_can_draw_with_the_kit_over_what_it_borrows() {
+    let heading = String::from("borrowed, not moved");
+    let ctx = egui::Context::default();
+    let mut sketch = nodui_kit_egui::Sketch::default();
+    let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+        sketch.paint(ui.painter(), |p| {
+            let style = TextStyle::new(12.0).one_line();
+            let size = p.measure(&heading, style, f32::INFINITY);
+            p.clipped(Rect::new(0.0, 0.0, 20.0, 20.0), |p| {
+                p.fill(
+                    Rect::new(0.0, 0.0, size.width, size.height),
+                    0.0,
+                    Color::rgb(255, 0, 0),
+                );
+            });
+            p.text(
+                Rect::new(0.0, 40.0, 200.0, 60.0),
+                heading.as_str(),
+                style,
+                Color::BLACK,
+            );
+        });
+    });
+    out.textures_delta.clear();
+    let red = out
+        .shapes
+        .iter()
+        .find(|c| matches!(&c.shape, egui::Shape::Rect(r) if r.fill == egui::Color32::RED))
+        .expect("the fill was drawn");
+    assert_eq!(red.clip_rect.max, egui::pos2(20.0, 20.0));
+    assert!(
+        red.shape.visual_bounding_rect().width() > 20.0,
+        "measured, not nothing"
+    );
+    assert!(
+        out.shapes
+            .iter()
+            .any(|c| matches!(&c.shape, egui::Shape::Text(t) if t.galley.text() == heading))
+    );
+}

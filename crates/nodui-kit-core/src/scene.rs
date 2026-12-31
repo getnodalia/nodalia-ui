@@ -375,6 +375,19 @@ pub struct Painter {
 }
 
 impl Painter {
+    /// A painter that belongs to no element, for a host that lets a program draw over what it borrows.
+    pub fn measured_by(measurer: Rc<dyn TextMeasurer>) -> Self {
+        Self {
+            measurer: Some(measurer),
+            ..Self::default()
+        }
+    }
+
+    /// What has been drawn, in order.
+    pub fn into_commands(self) -> Vec<Command> {
+        self.commands
+    }
+
     /// Give the element an [`Event::Frame`](crate::event::Event::Frame) before the next frame, for something
     /// that is on its way. Returns whether it will come: without a clock it does not, and what is painted now
     /// has to be the end of the way.
