@@ -5,7 +5,9 @@
 //! comes from the host's [`TextLayout`], so nothing here depends on a script or a direction of writing.
 
 use alloc::rc::Rc;
+use alloc::string::String;
 use alloc::vec::Vec;
+use core::any::Any;
 use core::cell::{Cell, RefCell};
 use core::cmp::Ordering;
 use core::ops::Range;
@@ -90,6 +92,7 @@ struct Click {
 /// The layout of what is shown, for as long as that is the same.
 struct Shaped {
     text: Rc<String>,
+    masked: bool,
     width: f32,
     /// Goes up when the fonts change.
     fonts: u64,
@@ -120,6 +123,116 @@ struct Edit {
     by_input_method: Cell<bool>,
     style: TextStyle,
     limit: usize,
+    masked: Prop<bool>,
+}
+
+/// What stands for each character of a masked field.
+const DOT: char = '•';
+
+fn dots(text: &str) -> String {
+    text.chars().map(|_| DOT).collect()
+}
+
+/// The place in the dots of a place in the text.
+fn hidden(text: &str, index: usize) -> usize {
+    text.get(..floor(text, index))
+        .unwrap_or(text)
+        .chars()
+        .count()
+        * DOT.len_utf8()
+}
+
+/// The place in the text of a place in the dots.
+fn revealed(text: &str, index: usize) -> usize {
+    let characters = index / DOT.len_utf8();
+    text.char_indices()
+        .nth(characters)
+        .map_or(text.len(), |(at, _)| at)
+}
+
+fn hidden_caret(text: &str, caret: Caret) -> Caret {
+    Caret {
+        index: hidden(text, caret.index),
+        ..caret
+    }
+}
+
+fn revealed_caret(text: &str, caret: Caret) -> Caret {
+    Caret {
+        index: revealed(text, caret.index),
+        ..caret
+    }
+}
+
+/// The layout of the dots, asked and answered in places of the text they stand for.
+struct Masked {
+    dots: Rc<dyn TextLayout>,
+    text: Rc<String>,
+}
+
+impl Masked {
+    fn range(&self, range: Range<usize>) -> Range<usize> {
+        revealed(&self.text, range.start)..revealed(&self.text, range.end)
+    }
+}
+
+impl TextLayout for Masked {
+    // The host draws the dots as its own layout.
+    fn as_any(&self) -> &dyn Any {
+        self.dots.as_any()
+    }
+
+    fn size(&self) -> Size {
+        self.dots.size()
+    }
+
+    fn bounds(&self) -> Rect {
+        self.dots.bounds()
+    }
+
+    fn lines(&self) -> (f32, f32) {
+        self.dots.lines()
+    }
+
+    fn row_bottoms(&self) -> Vec<f32> {
+        self.dots.row_bottoms()
+    }
+
+    fn caret_rect(&self, caret: Caret) -> Rect {
+        self.dots.caret_rect(hidden_caret(&self.text, caret))
+    }
+
+    fn caret_at(&self, point: Point) -> Caret {
+        revealed_caret(&self.text, self.dots.caret_at(point))
+    }
+
+    fn go(&self, from: Caret, motion: Motion, x: Option<f32>) -> (Caret, Option<f32>) {
+        let (to, x) = self.dots.go(hidden_caret(&self.text, from), motion, x);
+        (revealed_caret(&self.text, to), x)
+    }
+
+    fn word(&self, index: usize) -> Range<usize> {
+        self.range(self.dots.word(hidden(&self.text, index)))
+    }
+
+    fn paragraph(&self, index: usize) -> Range<usize> {
+        self.range(self.dots.paragraph(hidden(&self.text, index)))
+    }
+
+    fn rects(&self, range: Range<usize>) -> Vec<Rect> {
+        let range = hidden(&self.text, range.start)..hidden(&self.text, range.end);
+        self.dots.rects(range)
+    }
+
+    fn sides(&self, selection: Selection) -> [Caret; 2] {
+        let selection = Selection {
+            anchor: hidden_caret(&self.text, selection.anchor),
+            head: hidden_caret(&self.text, selection.head),
+        };
+        self.dots
+            .sides(selection)
+            .map(|caret| revealed_caret(&self.text, caret))
+    }
 }
 
 impl Edit {
@@ -227,17 +340,27 @@ impl Edit {
     ) -> Rc<dyn TextLayout> {
         let text = self.shown();
         let width = self.width.get();
+        let masked = self.masked.get();
         let kept = self.shaped.borrow();
         if let Some(kept) = kept.as_ref()
             && (Rc::ptr_eq(&kept.text, &text) || kept.text == text)
             && kept.width == width
             && kept.fonts == fonts
+            && kept.masked == masked
         {
             return Rc::clone(&kept.layout);
         }
         drop(kept);
-        let layout = shape(&text, self.style, width);
+        let layout: Rc<dyn TextLayout> = if masked {
+            Rc::new(Masked {
+                dots: shape(&dots(&text), self.style, width),
+                text: Rc::clone(&text),
+            })
+        } else {
+            shape(&text, self.style, width)
+        };
         self.shaped.replace(Some(Shaped {
+            masked,
             text,
             width,
             fonts,
@@ -703,6 +826,9 @@ impl Field {
     }
 
     fn copy(&self, cx: &mut EventCx) -> bool {
+        if untracked(|| self.edit.masked.get()) {
+            return false;
+        }
         let range = self.edit.selected().range();
         let text = self
             .edit
@@ -893,7 +1019,19 @@ impl Widget for Field {
             Event::Select(selection) => {
                 self.edit.drop_composed(cx);
                 self.edit.column.set(None);
-                let to = self.edit.value.with(|text| selection.within(text));
+                let masked = untracked(|| self.edit.masked.get());
+                let to = self.edit.value.with(|text| {
+                    // Of a masked field, others know only the dots.
+                    let selection = if masked {
+                        Selection {
+                            anchor: revealed_caret(text, selection.anchor),
+                            head: revealed_caret(text, selection.head),
+                        }
+                    } else {
+                        *selection
+                    };
+                    selection.within(text)
+                });
                 self.edit.selection.set(to);
                 self.moved(cx);
                 true
@@ -911,7 +1049,12 @@ impl Widget for Field {
         let label = Some(self.label.get()).filter(|l| !l.is_empty());
         let label = label.or_else(|| Some(self.hint.get()).filter(|h| !h.is_empty()));
         semantics.label = label.map(|l| l.to_string());
-        semantics.value = Some(self.edit.value.get());
+        let value = self.edit.value.get();
+        semantics.value = Some(if self.edit.masked.get() {
+            dots(&value)
+        } else {
+            value
+        });
         semantics.read_only = self.read_only.get();
         Some(semantics)
     }
@@ -929,19 +1072,37 @@ impl Widget for Field {
         let selection = self.edit.selected();
         let shown = self.edit.shown_caret();
         let composing = self.edit.composed.with(Option::is_some);
+        let caret = self.caret(&*layout);
+        let mut text = self.edit.value.shared();
+        let mut layout = layout;
+        let mut chosen = selection;
+        let mut shown_selection = if composing {
+            Selection::caret(shown)
+        } else {
+            selection
+        };
+        if self.edit.masked.get() {
+            // What the host is told is the dots and places in them.
+            let within = |s: Selection, of: &str| Selection {
+                anchor: hidden_caret(of, s.anchor),
+                head: hidden_caret(of, s.head),
+            };
+            chosen = within(chosen, &text);
+            shown_selection = within(shown_selection, &self.edit.shown());
+            text = Rc::new(dots(&text));
+            if let Some(masked) = layout.as_any().downcast_ref::<Masked>() {
+                layout = Rc::clone(&masked.dots);
+            }
+        }
         Some(TextInput {
             id: None,
             bounds: Rect::from_size(Point::ZERO, self.size),
             origin: self.edit.origin(),
-            caret: self.caret(&*layout),
-            text: self.edit.value.shared(),
-            selection,
+            caret,
+            text,
+            selection: chosen,
             layout,
-            shown_selection: if composing {
-                Selection::caret(shown)
-            } else {
-                selection
-            },
+            shown_selection,
             read_only: self.read_only.get(),
             by_input_method: self.edit.by_input_method.get(),
         })
@@ -1144,6 +1305,7 @@ pub struct TextField {
     rows: usize,
     limit: usize,
     read_only: Prop<bool>,
+    masked: Prop<bool>,
     on_submit: Option<Box<dyn Fn()>>,
     autofocus: bool,
 }
@@ -1163,6 +1325,7 @@ impl TextField {
             rows: 1,
             limit: usize::MAX,
             read_only: Prop::Fixed(false),
+            masked: Prop::Fixed(false),
             on_submit: None,
             autofocus: false,
         }
@@ -1235,6 +1398,13 @@ impl TextField {
         self
     }
 
+    /// Show a dot for each character, as for a password. What it holds can't be copied or cut, and
+    /// those who can't see it are told only the dots.
+    pub fn masked<M>(mut self, when: impl IntoProp<bool, M>) -> Self {
+        self.masked = when.into_prop();
+        self
+    }
+
     /// Follow and set what is selected with this signal.
     pub fn selection(mut self, selection: Signal<Selection>) -> Self {
         self.selection = Some(selection);
@@ -1278,6 +1448,7 @@ impl TextField {
             by_input_method: Cell::new(false),
             style: self.style,
             limit: self.limit,
+            masked: self.masked,
         });
         let state = PressState {
             hovered: Signal::new(false),
