@@ -928,6 +928,7 @@ impl Host {
                     Role::Dialog => accesskit::Role::Dialog,
                     Role::TextField => accesskit::Role::TextInput,
                     Role::TextArea => accesskit::Role::MultilineTextInput,
+                    Role::PasswordField => accesskit::Role::PasswordInput,
                 };
                 if item.semantics.role == Role::Dialog {
                     node.set_modal();
@@ -961,7 +962,10 @@ impl Host {
                         node.set_size_of_set(count);
                     }
                 }
-                let writes = matches!(item.semantics.role, Role::TextField | Role::TextArea);
+                let writes = matches!(
+                    item.semantics.role,
+                    Role::TextField | Role::TextArea | Role::PasswordField
+                );
                 if writes && item.semantics.read_only {
                     node.set_read_only();
                 } else if writes && item.enabled {

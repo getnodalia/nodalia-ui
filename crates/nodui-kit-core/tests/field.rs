@@ -535,7 +535,7 @@ fn a_masked_field_shows_dots_and_gives_nothing_away() {
     ui.update();
     assert_eq!(laid.borrow().as_slice(), ["•••"]);
     let node = (form.ui.semantics().into_iter())
-        .find(|n| n.semantics.role == Role::TextField)
+        .find(|n| n.semantics.role == Role::PasswordField)
         .unwrap();
     assert_eq!(node.semantics.value.as_deref(), Some("•••"));
     form.command(Key::Character('a'));

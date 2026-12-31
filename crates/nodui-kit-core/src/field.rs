@@ -1043,6 +1043,8 @@ impl Widget for Field {
     fn semantics(&self) -> Option<Semantics> {
         let mut semantics = Semantics::new(if self.edit.many_lines() {
             Role::TextArea
+        } else if self.edit.masked.get() {
+            Role::PasswordField
         } else {
             Role::TextField
         });
