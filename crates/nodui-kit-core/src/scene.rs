@@ -485,7 +485,6 @@ impl Command {
                 stroke,
             } => hull(&[*center]).expand(radius.max(0.0) + stroke.width.max(0.0) / 2.0),
             Self::Polygon { points, .. } | Self::Triangles { points, .. } => hull(points),
-            Self::Path { points, stroke, .. } => hull(points).expand(stroke.width.max(1.0) * 2.0),
             Self::Turned {
                 rect, angle, style, ..
             } => {
@@ -507,7 +506,9 @@ impl Command {
             }
             Self::Rect { rect, stroke, .. } => rect.expand(stroke.width.max(0.0) / 2.0),
             // Joins of a thin angle reach further than half the width.
-            Self::Line { points, stroke } => hull(points).expand(stroke.width.max(1.0) * 2.0),
+            Self::Line { points, stroke } | Self::Path { points, stroke, .. } => {
+                hull(points).expand(stroke.width.max(1.0) * 2.0)
+            }
             Self::Text { rect, style, .. } => {
                 // Accents and slanted letters reach outside their line box.
                 rect.expand(style.size.max(0.0) * 0.25)
