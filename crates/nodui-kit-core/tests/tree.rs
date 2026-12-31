@@ -565,7 +565,7 @@ fn a_toggle_button_says_whether_it_is_on_and_leaves_that_to_what_it_does() {
 
 #[test]
 fn a_button_shows_the_keyboard_is_on_it_only_when_the_pointer_did_not_bring_it() {
-    let ring = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let ring = std::rc::Rc::new(core::cell::RefCell::new(None));
     let kept = std::rc::Rc::clone(&ring);
     let mut ui = ui(column([button(
         "Bold",
