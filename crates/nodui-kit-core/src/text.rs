@@ -133,6 +133,18 @@ pub trait TextLayout: 'static {
 
     fn size(&self) -> Size;
 
+    /// What it covers, from its origin. Lines that are aligned at their middle or end lie before it.
+    fn bounds(&self) -> Rect {
+        Rect::from_size(Point::ZERO, self.size())
+    }
+
+    /// The top of the first line and the bottom of the last, from the origin, by the face that was asked
+    /// for: a line with characters of a taller one is measured by the same baseline.
+    fn lines(&self) -> (f32, f32) {
+        let bounds = self.bounds();
+        (bounds.min.y, bounds.max.y)
+    }
+
     /// A line without width, as high as its row.
     fn caret_rect(&self, caret: Caret) -> Rect;
 

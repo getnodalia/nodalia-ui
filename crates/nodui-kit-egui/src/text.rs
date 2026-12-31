@@ -67,6 +67,36 @@ impl Shaped {
 }
 
 impl TextLayout for Shaped {
+    fn bounds(&self) -> Rect {
+        let r = self.galley.rect;
+        Rect::new(r.min.x, r.min.y, r.max.x, r.max.y)
+    }
+
+    fn lines(&self) -> (f32, f32) {
+        // By the baseline of a glyph of the face that was asked for, so that fallback faces do not move it.
+        let of = |row: &egui::epaint::text::PlacedRow| {
+            row.glyphs
+                .iter()
+                .find(|glyph| {
+                    glyph.font_face_align == egui::epaint::text::FallbackAlign::Baseline
+                        || (glyph.font_face_ascent == glyph.font_ascent
+                            && glyph.font_face_height == glyph.font_height)
+                })
+                .map_or_else(
+                    || (row.rect().top(), row.rect().bottom()),
+                    |glyph| {
+                        let top = row.pos.y + glyph.pos.y - glyph.font_ascent;
+                        (top, top + glyph.font_height)
+                    },
+                )
+        };
+        let first = self.galley.rows.first().map(|row| of(row).0);
+        let last = self.galley.rows.last().map(|row| of(row).1);
+        first
+            .zip(last)
+            .unwrap_or_else(|| (0.0, self.galley.size().y))
+    }
+
     fn as_any(&self) -> &dyn Any {
         self
     }

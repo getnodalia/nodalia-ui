@@ -44,7 +44,7 @@ use alloc::sync::Arc;
 use core::time::Duration;
 use std::collections::HashMap;
 
-use egui::epaint::text::{LayoutJob, TextWrapping};
+use egui::epaint::text::{LayoutJob, TextDirection, TextWrapping};
 use egui::epaint::{PathStroke, TextShape};
 use egui::output::{IMEOutput, IMESurroundingText, ImeChangeCause};
 use egui::{
@@ -57,7 +57,8 @@ use nodui_kit_core::event::{
 };
 use nodui_kit_core::geometry::{Point, Rect, Size};
 use nodui_kit_core::scene::{
-    self, Bitmap, Color, Command, Family, Stroke, TextMeasurer, TextStyle, Wrap,
+    self, Align, Bitmap, Color, Command, Direction, Family, Paragraph, Stroke, TextMeasurer,
+    TextStyle, Wrap,
 };
 use nodui_kit_core::text::TextLayout;
 use nodui_kit_core::tree::{self, Blink, NodeId, Work};
@@ -131,6 +132,35 @@ impl TextMeasurer for Measurer {
             Shaped::new(f.layout_job(job), row_height)
         }))
     }
+
+    fn lay(&self, paragraph: &Paragraph<'_>) -> Rc<dyn TextLayout> {
+        let ctx = self.0.borrow();
+        let Some(ctx) = ctx.as_ref() else {
+            return nodui_kit_core::scene::FixedMeasurer.lay(paragraph);
+        };
+        Rc::new(ctx.fonts_mut(|f| {
+            let font = face_font(f, paragraph.face, paragraph.size);
+            let row_height = f.row_height(&font);
+            let mut job = LayoutJob::simple(
+                paragraph.text.to_owned(),
+                font,
+                Color32::PLACEHOLDER,
+                paragraph.wrap_width,
+            );
+            job.direction = match paragraph.direction {
+                Direction::Auto => TextDirection::Auto,
+                Direction::LeftToRight => TextDirection::LeftToRight,
+                Direction::RightToLeft => TextDirection::RightToLeft,
+            };
+            job.halign = match paragraph.align {
+                Align::Start => egui::Align::LEFT,
+                Align::Center => egui::Align::Center,
+                Align::End => egui::Align::RIGHT,
+            };
+            job.halign_min_is_start = false;
+            Shaped::new(f.layout_job(job), row_height)
+        }))
+    }
 }
 
 /// Text in lines of at most `max_width`.
@@ -165,6 +195,21 @@ fn to_font(fonts: &egui::epaint::text::FontsView<'_>, style: TextStyle) -> FontI
         FontFamily::Proportional
     };
     FontId::new(size, family)
+}
+
+/// The face named `face`, or the interface's where egui has none of that name.
+fn face_font(fonts: &egui::epaint::text::FontsView<'_>, face: &str, size: f32) -> FontId {
+    let size = if size.is_finite() {
+        size.clamp(0.1, 1_000.0)
+    } else {
+        TextStyle::default().size
+    };
+    let family = FontFamily::Name(face.into());
+    if fonts.definitions().families.contains_key(&family) {
+        FontId::new(size, family)
+    } else {
+        FontId::proportional(size)
+    }
 }
 
 fn layout_at(ctx: &Context, text: &str, style: TextStyle, max_width: f32) -> Arc<Galley> {
@@ -1115,6 +1160,20 @@ fn to_shape(
             let galley = layout(ctx, text, *style, rect.width() + 0.5);
             let at = egui::pos2(rect.min.x, rect.min.y) + by;
             TextShape::new(at, galley, to_color(*color)).into()
+        }
+        Command::Laid {
+            at,
+            angle,
+            layout,
+            color,
+        } => {
+            let Some(shaped) = layout.as_any().downcast_ref::<Shaped>() else {
+                return Shape::Noop;
+            };
+            let at = egui::pos2(at.x, at.y) + by;
+            let mut text = TextShape::new(at, Arc::clone(&shaped.galley), to_color(*color));
+            text.angle = *angle;
+            text.into()
         }
         Command::Shaped { at, layout, color } => {
             // The one measurer there is made it, except before the first pass.

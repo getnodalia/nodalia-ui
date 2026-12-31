@@ -1136,3 +1136,30 @@ fn a_ring_and_a_border_are_drawn_as_egui_draws_them() {
         egui::Shape::Rect(r) if r.stroke_kind == egui::StrokeKind::Inside && r.fill == egui::Color32::TRANSPARENT
     )));
 }
+
+#[test]
+fn a_paragraph_is_laid_out_in_a_named_face_and_drawn_where_it_is_put() {
+    use nodui_kit_core::scene::{Align, Direction, Paragraph};
+    let shapes = painted(|p| {
+        let laid = p.lay(&Paragraph {
+            text: "abc",
+            size: 14.0,
+            face: "a face egui does not have",
+            wrap_width: f32::INFINITY,
+            align: Align::End,
+            direction: Direction::RightToLeft,
+        });
+        let (top, bottom) = laid.lines();
+        assert!(top >= -1.0 && bottom > top, "{top} {bottom} {:?}", laid.bounds());
+        // Aligned at its end, it lies to the left of its origin.
+        assert!(laid.bounds().min.x < 0.0);
+        p.laid(Point::new(50.0, 10.0), 0.5, laid, Color::rgb(255, 0, 0));
+    });
+    assert!(shapes.iter().any(|s| matches!(
+        s,
+        egui::Shape::Text(t) if t.pos == egui::pos2(50.0, 10.0)
+            && t.angle == 0.5
+            && t.fallback_color == egui::Color32::RED
+            && t.galley.job.halign == egui::Align::RIGHT
+    )));
+}
