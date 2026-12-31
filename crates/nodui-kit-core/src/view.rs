@@ -1153,6 +1153,8 @@ struct Popup {
     overlay: Overlay,
     label: Rc<str>,
     content: Rc<dyn Fn() -> View>,
+    /// It was opened from an entry of a menu, and closes as [`submenu`] says.
+    branch: bool,
 }
 
 impl Widget for Popup {
@@ -1164,6 +1166,7 @@ impl Widget for Popup {
                 open: self.open.clone(),
                 overlay: self.overlay,
                 label: Rc::clone(&self.label),
+                branch: self.branch,
             };
             View::new(layer, vec![(self.content)()])
         });
@@ -1179,6 +1182,7 @@ struct Layer {
     open: Signal<bool>,
     overlay: Overlay,
     label: Rc<str>,
+    branch: bool,
 }
 
 impl Widget for Layer {
@@ -1189,11 +1193,16 @@ impl Widget for Layer {
     }
 
     fn event(&mut self, _cx: &mut EventCx, event: &Event) -> bool {
-        if *event == Event::Dismiss {
+        let back = self.branch && matches!(event, Event::Key { key: Key::Left, .. });
+        if back || *event == Event::Dismiss {
             self.open.set(false);
             return true;
         }
         false
+    }
+
+    fn leaves_with_pointer(&self) -> bool {
+        self.branch
     }
 
     fn semantics(&self) -> Option<Semantics> {
@@ -1228,8 +1237,65 @@ pub fn popup(
         overlay: Overlay { placement, kind },
         label: label.into(),
         content: Rc::new(content),
+        branch: false,
     };
     View::new(widget, vec![anchor.key(0)])
+}
+
+// -------------------------------------------------------------------- submenus
+
+struct Branch {
+    open: Signal<bool>,
+}
+
+impl Widget for Branch {
+    fn layout(&mut self, cx: &mut LayoutCx<'_>, constraints: Constraints) -> Size {
+        let size = cx.layout_child(0, constraints);
+        cx.place_child(0, Point::ZERO);
+        size
+    }
+
+    fn event(&mut self, cx: &mut EventCx, event: &Event) -> bool {
+        match event {
+            Event::PointerEnter
+            | Event::Key {
+                key: Key::Right, ..
+            } => {
+                self.open.set(true);
+                cx.request_layout();
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
+/// An entry of a menu that opens another beside it, under the pointer, when pressed or with the right
+/// arrow.
+///
+/// It closes with the left arrow, with Escape, with a press outside, and when the pointer goes to another
+/// entry of the menu it came from. `look` draws the entry and `content` builds what is in the other menu.
+/// `label` names both for those who cannot see them.
+pub fn submenu(
+    label: &str,
+    look: impl FnOnce(PressState) -> View,
+    content: impl Fn() -> View + 'static,
+) -> View {
+    let open = Signal::new(false);
+    let show = open.clone();
+    let entry = menu_item(label, move || show.set(true), look);
+    let widget = Popup {
+        open: open.clone(),
+        overlay: Overlay {
+            placement: Placement::Right,
+            kind: OverlayKind::Menu,
+        },
+        label: label.into(),
+        content: Rc::new(content),
+        branch: true,
+    };
+    let menu = View::new(widget, vec![entry.key(0)]);
+    View::new(Branch { open }, vec![menu.key(0)])
 }
 
 // -------------------------------------------------------------------- dropdowns
