@@ -895,6 +895,7 @@ impl Host {
                     Role::RadioButton => accesskit::Role::RadioButton,
                     Role::Tab => accesskit::Role::Tab,
                     Role::Slider => accesskit::Role::Slider,
+                    Role::SpinButton => accesskit::Role::SpinButton,
                     Role::Image => accesskit::Role::Image,
                     Role::List => accesskit::Role::List,
                     Role::ListItem => accesskit::Role::ListItem,

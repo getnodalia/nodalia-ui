@@ -124,6 +124,7 @@ struct Edit {
     style: TextStyle,
     limit: usize,
     masked: Prop<bool>,
+    on_change: Option<Box<dyn Fn(&str)>>,
 }
 
 /// What stands for each character of a masked field.
@@ -385,6 +386,9 @@ impl Edit {
         self.value.replace(text);
         self.known.replace(untracked(|| self.value.shared()));
         self.changes.set(self.changes.get() + 1);
+        if let Some(changed) = &self.on_change {
+            changed(&self.known.borrow().clone());
+        }
     }
 
     /// Put `new` where `range` was, and the caret after it.
@@ -559,6 +563,7 @@ struct Field {
     rows: usize,
     read_only: Prop<bool>,
     on_submit: Option<Box<dyn Fn()>>,
+    on_blur: Option<Box<dyn Fn()>>,
     drag: Option<Drag>,
     click: Option<Click>,
     /// A finger that is down and has not scrolled.
@@ -965,6 +970,9 @@ impl Widget for Field {
                     self.edit.composed.set(None);
                 }
                 self.blink(cx);
+                if !*focused && let Some(left) = &self.on_blur {
+                    left();
+                }
                 true
             }
             Event::Frame(_) => {
@@ -1310,6 +1318,8 @@ pub struct TextField {
     masked: Prop<bool>,
     on_submit: Option<Box<dyn Fn()>>,
     autofocus: bool,
+    on_change: Option<Box<dyn Fn(&str)>>,
+    on_blur: Option<Box<dyn Fn()>>,
 }
 
 impl TextField {
@@ -1329,6 +1339,8 @@ impl TextField {
             read_only: Prop::Fixed(false),
             masked: Prop::Fixed(false),
             on_submit: None,
+            on_change: None,
+            on_blur: None,
             autofocus: false,
         }
     }
@@ -1419,6 +1431,18 @@ impl TextField {
         self
     }
 
+    /// Told the text each time it is changed here, not when the signal is set from outside.
+    pub fn on_change(mut self, changed: impl Fn(&str) + 'static) -> Self {
+        self.on_change = Some(Box::new(changed));
+        self
+    }
+
+    /// Told when the field loses the keyboard.
+    pub fn on_blur(mut self, left: impl Fn() + 'static) -> Self {
+        self.on_blur = Some(Box::new(left));
+        self
+    }
+
     pub fn view(self) -> View {
         self.view_with(|_| empty())
     }
@@ -1451,6 +1475,7 @@ impl TextField {
             style: self.style,
             limit: self.limit,
             masked: self.masked,
+            on_change: self.on_change,
         });
         let state = PressState {
             hovered: Signal::new(false),
@@ -1497,6 +1522,7 @@ impl TextField {
             rows: self.rows,
             read_only: self.read_only,
             on_submit: self.on_submit,
+            on_blur: self.on_blur,
             autofocus: self.autofocus,
             drag: None,
             click: None,

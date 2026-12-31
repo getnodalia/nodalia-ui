@@ -720,6 +720,8 @@ impl Ui {
             }
             self.damage.add(node.painted);
             pending.extend(node.children);
+            // Gone with the keyboard, or after someone else took it.
+            let held = self.holds_focus(id);
             self.focus = self.focus.filter(|f| *f != id);
             self.capture = self.capture.filter(|c| *c != id);
             self.hovered.retain(|h| *h != id);
@@ -728,13 +730,25 @@ impl Ui {
                 self.overlays.retain(|o| *o != id);
             }
             if node.overlay.map_or_else(
-                || node.widget.as_ref().is_some_and(|w| w.takes_focus()),
+                || held && node.widget.as_ref().is_some_and(|w| w.takes_focus()),
                 |o| o.kind != OverlayKind::Hint,
             ) {
                 // Of a menu and its submenus, the menu is the first to go.
                 self.returned = self.returned.or(node.restore);
             }
         }
+    }
+
+    /// Whether the keyboard is in the element or in something inside it.
+    fn holds_focus(&self, id: NodeId) -> bool {
+        let mut at = self.focus;
+        while let Some(node) = at {
+            if node == id {
+                return true;
+            }
+            at = self.node(node).and_then(|n| n.parent);
+        }
+        false
     }
 
     // ---------------------------------------------------------------- updating
