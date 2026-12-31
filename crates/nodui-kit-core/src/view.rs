@@ -715,6 +715,9 @@ pub use image::image;
 mod outline;
 pub use outline::{Outline, OutlineRow};
 
+mod tiles;
+pub use tiles::{Tiles, proportion, tiles};
+
 mod slider;
 pub use slider::{Slider, SliderStyle, slider};
 
@@ -1552,6 +1555,28 @@ impl Widget for Pointed {
     fn cursor(&self) -> Option<Cursor> {
         Some(self.cursor.get())
     }
+}
+
+struct KeyboardLeft;
+
+impl Widget for KeyboardLeft {
+    fn layout(&mut self, cx: &mut LayoutCx<'_>, constraints: Constraints) -> Size {
+        let size = cx.layout_child(0, constraints);
+        cx.place_child(0, Point::ZERO);
+        size
+    }
+
+    fn leaves_keyboard(&self) -> bool {
+        true
+    }
+}
+
+/// `child`, where a press does not take the keyboard from where it was, except on a text.
+///
+/// It is for an app whose own keys must go on working after a button is pressed. The Tab key still reaches
+/// everything in it.
+pub fn leave_keyboard(child: View) -> View {
+    View::new(KeyboardLeft, vec![child])
 }
 
 /// `child`, over which the pointer has the shape `cursor` unless something in it says otherwise.

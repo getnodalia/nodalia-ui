@@ -99,6 +99,11 @@ pub trait Widget: 'static {
         true
     }
 
+    /// Whether a press on what is in the element leaves the keyboard where it was, unless it is on a text.
+    fn leaves_keyboard(&self) -> bool {
+        false
+    }
+
     /// Whether the element and everything in it can be used. Asked after each layout.
     fn enabled(&self) -> bool {
         true
@@ -1326,9 +1331,15 @@ impl Ui {
     }
 
     fn takes_keyboard_on_press(&self, id: NodeId) -> bool {
-        self.node(id)
-            .and_then(|n| n.widget.as_ref())
-            .is_some_and(|w| w.takes_keyboard_on_press())
+        let widget = |id| self.node(id)?.widget.as_ref();
+        widget(id).is_some_and(|w| {
+            w.takes_keyboard_on_press()
+                && (w.text_input().is_some()
+                    || !self
+                        .ancestors(Some(id))
+                        .into_iter()
+                        .any(|up| widget(up).is_some_and(|w| w.leaves_keyboard())))
+        })
     }
 
     fn is_focusable(&self, id: NodeId) -> bool {
