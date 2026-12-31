@@ -1014,6 +1014,26 @@ fn to_shape(
             *radius,
             to_color(*fill),
         ),
+        Command::Ring {
+            center,
+            radius,
+            stroke,
+        } => Shape::circle_stroke(
+            egui::pos2(center.x, center.y) + by,
+            *radius,
+            to_stroke(*stroke),
+        ),
+        Command::Border {
+            rect,
+            radius,
+            stroke,
+        } => egui::epaint::RectShape::stroke(
+            to_rect(*rect).translate(by),
+            *radius,
+            to_stroke(*stroke),
+            egui::StrokeKind::Inside,
+        )
+        .into(),
         Command::Polygon { points, fill } => Shape::convex_polygon(
             points.iter().map(|p| egui::pos2(p.x, p.y) + by).collect(),
             to_color(*fill),

@@ -173,6 +173,18 @@ pub enum Command {
         color: Color,
     },
     /// A convex shape with straight sides, filled.
+    /// The outline of a circle, centred on its edge.
+    Ring {
+        center: Point,
+        radius: f32,
+        stroke: Stroke,
+    },
+    /// The outline of a rectangle, all of it inside.
+    Border {
+        rect: Rect,
+        radius: f32,
+        stroke: Stroke,
+    },
     Circle {
         center: Point,
         radius: f32,
@@ -276,6 +288,30 @@ impl PartialEq for Command {
                     fill: f,
                 },
             ) => (center, radius, fill) == (c, r, f),
+            (
+                Self::Ring {
+                    center,
+                    radius,
+                    stroke,
+                },
+                Self::Ring {
+                    center: c,
+                    radius: r,
+                    stroke: k,
+                },
+            ) => (center, radius, stroke) == (c, r, k),
+            (
+                Self::Border {
+                    rect,
+                    radius,
+                    stroke,
+                },
+                Self::Border {
+                    rect: c,
+                    radius: r,
+                    stroke: k,
+                },
+            ) => (rect, radius, stroke) == (c, r, k),
             (Self::Polygon { points, fill }, Self::Polygon { points: p, fill: f }) => {
                 (points, fill) == (p, f)
             }
@@ -323,6 +359,16 @@ impl core::fmt::Debug for Command {
                 radius,
                 fill,
             } => write!(f, "Circle({center:?}, {radius}, {fill:?})"),
+            Self::Ring {
+                center,
+                radius,
+                stroke,
+            } => write!(f, "Ring({center:?}, {radius}, {stroke:?})"),
+            Self::Border {
+                rect,
+                radius,
+                stroke,
+            } => write!(f, "Border({rect:?}, {radius}, {stroke:?})"),
             Self::Polygon { points, fill } => write!(f, "Polygon({points:?}, {fill:?})"),
             Self::Gradient { rect, left, right } => {
                 write!(f, "Gradient({rect:?}, {left:?}, {right:?})")
@@ -339,8 +385,15 @@ impl Command {
     /// A rectangle that holds everything the command draws.
     pub fn bounds(&self) -> Rect {
         match self {
-            Self::Image { rect, .. } | Self::Gradient { rect, .. } => *rect,
+            Self::Image { rect, .. } | Self::Gradient { rect, .. } | Self::Border { rect, .. } => {
+                *rect
+            }
             Self::Circle { center, radius, .. } => hull(&[*center]).expand(radius.max(0.0)),
+            Self::Ring {
+                center,
+                radius,
+                stroke,
+            } => hull(&[*center]).expand(radius.max(0.0) + stroke.width.max(0.0) / 2.0),
             Self::Polygon { points, .. } => hull(points),
             Self::Turned {
                 rect, angle, style, ..
@@ -510,6 +563,23 @@ impl Painter {
             center,
             radius,
             fill,
+        });
+    }
+
+    pub fn ring(&mut self, center: Point, radius: f32, stroke: Stroke) {
+        self.push(Command::Ring {
+            center,
+            radius,
+            stroke,
+        });
+    }
+
+    /// A line round `rect` that does not reach outside it.
+    pub fn border(&mut self, rect: Rect, radius: f32, stroke: Stroke) {
+        self.push(Command::Border {
+            rect,
+            radius,
+            stroke,
         });
     }
 
