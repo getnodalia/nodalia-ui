@@ -823,3 +823,42 @@ fn a_field_that_asks_for_the_keyboard_has_it_with_everything_chosen_when_it_appe
     pass(vec![Event::Text("7".into())]);
     assert_eq!(value.get(), "7");
 }
+
+#[test]
+fn what_is_painted_clipped_is_cut_and_what_follows_is_not() {
+    use nodui_kit_core::geometry::{Rect, Size};
+    let ctx = Context::default();
+    let red = Color::rgb(255, 0, 0);
+    let mut host = Host::new(nodui_kit_core::view::canvas(
+        "cut",
+        Size::new(100.0, 100.0),
+        move |painter, _| {
+            painter.clipped(Rect::new(0.0, 0.0, 40.0, 40.0), |painter| {
+                painter.clipped(Rect::new(20.0, 10.0, 90.0, 90.0), |painter| {
+                    painter.fill(Rect::new(0.0, 0.0, 100.0, 100.0), 0.0, red);
+                });
+            });
+            painter.fill(Rect::new(0.0, 0.0, 100.0, 100.0), 0.0, Color::BLACK);
+        },
+    ));
+    let mut origin = Pos2::ZERO;
+    let mut output = ctx.run_ui(RawInput::default(), |ui| {
+        origin = host.show(ui, egui::vec2(100.0, 100.0)).rect.min;
+    });
+    output.textures_delta.clear();
+    let clip_of = |fill: egui::Color32| {
+        output.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Rect(r) if r.fill == fill => Some(s.clip_rect),
+            _ => None,
+        })
+    };
+    let at = |x: f32, y: f32| origin + egui::vec2(x, y);
+    assert_eq!(
+        clip_of(egui::Color32::RED),
+        Some(egui::Rect::from_min_max(at(20.0, 10.0), at(40.0, 40.0)))
+    );
+    assert_eq!(
+        clip_of(egui::Color32::BLACK).map(|c| c.max),
+        Some(at(100.0, 100.0))
+    );
+}

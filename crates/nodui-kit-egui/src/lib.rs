@@ -93,7 +93,8 @@ struct Drawn {
     layer: usize,
     clip: egui::Rect,
     at: egui::Vec2,
-    shapes: Vec<Shape>,
+    /// Each with what it is cut to, where it is cut to less than the element.
+    shapes: Vec<(Shape, Option<egui::Rect>)>,
 }
 
 /// Measures with egui's fonts, in the pass that is running.
@@ -331,7 +332,12 @@ impl Host {
                 continue;
             };
             if painter.clip_rect().is_positive() {
-                painter.extend(group.iter().flat_map(|d| d.shapes.iter().cloned()));
+                for (shape, to) in group.iter().flat_map(|d| &d.shapes) {
+                    match to {
+                        Some(to) => painter.with_clip_rect(*to).add(shape.clone()),
+                        None => painter.add(shape.clone()),
+                    };
+                }
             }
         }
     }
@@ -382,15 +388,22 @@ impl Host {
                 kept.filter(|d| d.revision == placed.revision && d.opacity == placed.opacity)
             {
                 if kept.at != at {
-                    for shape in &mut kept.shapes {
+                    for (shape, to) in &mut kept.shapes {
                         shape.translate(at - kept.at);
+                        *to = to.map(|to| to.translate(at - kept.at));
                     }
                 }
                 kept.shapes
             } else {
                 let commands = placed.commands.iter();
                 commands
-                    .map(|c| to_shape(ctx, pictures, c, at, placed.opacity))
+                    .map(|c| match c {
+                        Command::Clipped { to, command } => (
+                            to_shape(ctx, pictures, command, at, placed.opacity),
+                            Some(to_rect(*to).translate(at)),
+                        ),
+                        c => (to_shape(ctx, pictures, c, at, placed.opacity), None),
+                    })
                     .collect()
             };
             drawn.push(Drawn {
@@ -963,6 +976,8 @@ fn to_shape(
     let to_color = |c: Color| to_color(c).gamma_multiply(opacity);
     let to_stroke = |s: Stroke| egui::Stroke::new(s.width, to_color(s.color));
     match command {
+        // The one that keeps the shapes takes the cut off first, and one is never inside another.
+        Command::Clipped { command, .. } => to_shape(ctx, pictures, command, by, opacity),
         Command::Image {
             rect,
             bitmap,
