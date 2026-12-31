@@ -629,6 +629,53 @@ impl Painter {
         }
     }
 
+    /// Dashes along the straight lines through `points`, going on round each corner. The first starts
+    /// `offset` from the first point, so that a growing offset makes them march. Where `dash` and `gap` do
+    /// not make a pattern, the lines are whole.
+    pub fn dashed_path(
+        &mut self,
+        points: &[Point],
+        stroke: Stroke,
+        dash: f32,
+        gap: f32,
+        offset: f32,
+    ) {
+        let pattern = dash > 0.0 && gap > 0.0 && (dash + gap).is_finite() && offset.is_finite();
+        if !pattern {
+            self.line(points.to_vec(), stroke);
+            return;
+        }
+        // Where along the current line the next dash starts or ends.
+        let mut next = offset;
+        let mut inked = false;
+        let mut left = MOST_DASHES;
+        for pair in points.windows(2) {
+            let &[from, to] = pair else { continue };
+            let (dx, dy) = (to.x - from.x, to.y - from.y);
+            let length = dx.hypot(dy);
+            if !length.is_finite() {
+                continue;
+            }
+            let mut start = from;
+            while next < length && left > 0 {
+                let at = Point::new(from.x + dx * (next / length), from.y + dy * (next / length));
+                if inked {
+                    self.line([start, at], stroke);
+                    next += gap;
+                    left -= 1;
+                } else {
+                    next += dash;
+                }
+                start = at;
+                inked = !inked;
+            }
+            if inked {
+                self.line([start, to], stroke);
+            }
+            next -= length;
+        }
+    }
+
     /// Fill the convex shape with corners at `points`.
     pub fn polygon(&mut self, points: impl Into<Rc<[Point]>>, fill: Color) {
         self.push(Command::Polygon {
@@ -745,6 +792,7 @@ impl TextMeasurer for FixedMeasurer {
 
 #[cfg(test)]
 mod tests {
+    use alloc::vec;
     use alloc::vec::Vec;
 
     use super::*;
@@ -767,6 +815,42 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn dashes_along_a_path_go_on_round_its_corners_and_march_with_the_offset() {
+        let drawn = |dash: f32, gap: f32, offset: f32| {
+            let mut painter = Painter::default();
+            let corner = [Point::ZERO, Point::new(5.0, 0.0), Point::new(5.0, 5.0)];
+            let stroke = Stroke {
+                width: 1.0,
+                color: Color::BLACK,
+            };
+            painter.dashed_path(&corner, stroke, dash, gap, offset);
+            painter
+                .commands
+                .iter()
+                .filter_map(|command| match command {
+                    Command::Line { points, .. } => {
+                        Some(points.iter().map(|p| (p.x, p.y)).collect::<Vec<_>>())
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            drawn(4.0, 3.0, 0.0),
+            [vec![(0.0, 0.0), (4.0, 0.0)], vec![(5.0, 2.0), (5.0, 5.0)]]
+        );
+        assert_eq!(
+            drawn(4.0, 3.0, 2.0),
+            [
+                vec![(2.0, 0.0), (5.0, 0.0)],
+                vec![(5.0, 0.0), (5.0, 1.0)],
+                vec![(5.0, 4.0), (5.0, 5.0)]
+            ]
+        );
+        assert_eq!(drawn(0.0, 3.0, 0.0).len(), 1);
     }
 
     #[test]
