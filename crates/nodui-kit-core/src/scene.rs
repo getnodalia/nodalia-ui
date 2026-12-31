@@ -230,6 +230,20 @@ pub enum Command {
         layout: Rc<dyn TextLayout>,
         color: Color,
     },
+    /// Lines through the points exactly where they are, joined, and filled where they close a convex shape.
+    /// Unlike a [`Command::Line`] it is not moved onto whole pixels.
+    Path {
+        points: Rc<[Point]>,
+        closed: bool,
+        fill: Color,
+        stroke: Stroke,
+    },
+    /// Triangles of one colour, each three places in `points`, for a shape that is not convex.
+    Triangles {
+        points: Rc<[Point]>,
+        corners: Rc<[[u32; 3]]>,
+        fill: Color,
+    },
     /// A rectangle filled from `left` at one side to `right` at the other.
     Gradient {
         rect: Rect,
@@ -320,6 +334,32 @@ impl PartialEq for Command {
                     color: c,
                 },
             ) => (at, angle, color) == (a, n, c) && Rc::ptr_eq(layout, l),
+            (
+                Self::Path {
+                    points,
+                    closed,
+                    fill,
+                    stroke,
+                },
+                Self::Path {
+                    points: p,
+                    closed: c,
+                    fill: f,
+                    stroke: s,
+                },
+            ) => (points, closed, fill, stroke) == (p, c, f, s),
+            (
+                Self::Triangles {
+                    points,
+                    corners,
+                    fill,
+                },
+                Self::Triangles {
+                    points: p,
+                    corners: c,
+                    fill: f,
+                },
+            ) => (points, corners, fill) == (p, c, f),
             (Self::Clipped { to, command }, Self::Clipped { to: t, command: c }) => {
                 (to, command) == (t, c)
             }
@@ -401,6 +441,8 @@ impl core::fmt::Debug for Command {
             Self::Line { points, stroke } => write!(f, "Line({points:?}, {stroke:?})"),
             Self::Text { rect, text, .. } => write!(f, "Text({rect:?}, {text:?})"),
             Self::Shaped { at, layout, .. } => write!(f, "Shaped({at:?}, {:?})", layout.size()),
+            Self::Path { points, closed, .. } => write!(f, "Path({points:?}, {closed})"),
+            Self::Triangles { points, .. } => write!(f, "Triangles({points:?})"),
             Self::Laid { at, angle, .. } => write!(f, "Laid({at:?}, {angle})"),
             Self::Circle {
                 center,
@@ -442,7 +484,8 @@ impl Command {
                 radius,
                 stroke,
             } => hull(&[*center]).expand(radius.max(0.0) + stroke.width.max(0.0) / 2.0),
-            Self::Polygon { points, .. } => hull(points),
+            Self::Polygon { points, .. } | Self::Triangles { points, .. } => hull(points),
+            Self::Path { points, stroke, .. } => hull(points).expand(stroke.width.max(1.0) * 2.0),
             Self::Turned {
                 rect, angle, style, ..
             } => {
@@ -706,6 +749,34 @@ impl Painter {
             rect,
             radius,
             stroke,
+        });
+    }
+
+    pub fn path(
+        &mut self,
+        points: impl Into<Rc<[Point]>>,
+        closed: bool,
+        fill: Color,
+        stroke: Stroke,
+    ) {
+        self.push(Command::Path {
+            points: points.into(),
+            closed,
+            fill,
+            stroke,
+        });
+    }
+
+    pub fn triangles(
+        &mut self,
+        points: impl Into<Rc<[Point]>>,
+        corners: impl Into<Rc<[[u32; 3]]>>,
+        fill: Color,
+    ) {
+        self.push(Command::Triangles {
+            points: points.into(),
+            corners: corners.into(),
+            fill,
         });
     }
 

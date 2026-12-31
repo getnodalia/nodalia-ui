@@ -1085,6 +1085,34 @@ fn to_shape(
             to_color(*fill),
             egui::Stroke::NONE,
         ),
+        Command::Path {
+            points,
+            closed,
+            fill,
+            stroke,
+        } => egui::epaint::PathShape {
+            points: points.iter().map(|p| egui::pos2(p.x, p.y) + by).collect(),
+            closed: *closed,
+            fill: to_color(*fill),
+            stroke: PathStroke::new(stroke.width, to_color(stroke.color)),
+        }
+        .into(),
+        Command::Triangles {
+            points,
+            corners,
+            fill,
+        } => {
+            let color = to_color(*fill);
+            let mut mesh = egui::Mesh::default();
+            for point in points.iter() {
+                mesh.colored_vertex(egui::pos2(point.x, point.y) + by, color);
+            }
+            let there = |corner: &u32| (*corner as usize) < points.len();
+            for &[a, b, c] in corners.iter().filter(|three| three.iter().all(there)) {
+                mesh.add_triangle(a, b, c);
+            }
+            Shape::mesh(mesh)
+        }
         Command::Gradient { rect, left, right } => {
             let rect = to_rect(*rect).translate(by);
             let (left, right) = (to_color(*left), to_color(*right));
