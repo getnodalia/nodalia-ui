@@ -1,5 +1,6 @@
 //! Text fields through the public interface, with characters that are all 5 wide and rows 12.5 high.
 
+use core::cell::RefCell;
 use std::rc::Rc;
 
 use nodui_kit_core::access::Role;
@@ -7,8 +8,8 @@ use nodui_kit_core::event::{Button, Event, Ime, Key, Modifiers, Pointer, Pointer
 use nodui_kit_core::field::TextField;
 use nodui_kit_core::geometry::{Point, Size};
 use nodui_kit_core::reactive::Signal;
-use nodui_kit_core::scene::{Command, FixedMeasurer, TextStyle};
-use nodui_kit_core::text::Selection;
+use nodui_kit_core::scene::{Command, FixedMeasurer, TextMeasurer, TextStyle};
+use nodui_kit_core::text::{Selection, TextLayout};
 use nodui_kit_core::tree::{Blink, Ui};
 use nodui_kit_core::view::{Scroll, View, button, column, enabled, scroll, sized, text};
 
@@ -505,4 +506,54 @@ fn it_loses_the_keyboard_and_keeps_its_place() {
     form.ui.update();
     form.write("x");
     assert_eq!(form.seen(), "|one", "it is disabled");
+}
+
+/// Says what it was asked to lay out.
+#[derive(Default)]
+struct Spy(Rc<RefCell<Vec<String>>>);
+
+impl TextMeasurer for Spy {
+    fn measure(&self, text: &str, style: TextStyle, max_width: f32) -> Size {
+        FixedMeasurer.measure(text, style, max_width)
+    }
+
+    fn shape(&self, text: &str, style: TextStyle, max_width: f32) -> Rc<dyn TextLayout> {
+        self.0.borrow_mut().push(text.to_owned());
+        FixedMeasurer.shape(text, style, max_width)
+    }
+}
+
+#[test]
+fn a_masked_field_shows_dots_and_gives_nothing_away() {
+    let mut form = Form::new("a1ñ", |field| field.masked(true));
+    let spy = Spy::default();
+    let laid = Rc::clone(&spy.0);
+    let view = TextField::new(Signal::new("a1ñ".to_owned()))
+        .masked(true)
+        .view();
+    let mut ui = Ui::new(view, Size::new(100.0, 50.0), Rc::new(spy));
+    ui.update();
+    assert_eq!(laid.borrow().as_slice(), ["•••"]);
+    let node = (form.ui.semantics().into_iter())
+        .find(|n| n.semantics.role == Role::TextField)
+        .unwrap();
+    assert_eq!(node.semantics.value.as_deref(), Some("•••"));
+    form.command(Key::Character('a'));
+    assert!(!form.ui.event(&Event::Copy), "a password is not copied");
+    form.ui.event(&Event::Cut);
+    assert_eq!(form.ui.take_copied(), None);
+    assert_eq!(form.value.get(), "a1ñ", "nor cut away");
+}
+
+#[test]
+fn a_masked_field_is_written_and_pointed_at_by_character() {
+    let mut form = Form::new("ñé", |field| field.masked(true));
+    // Every dot is 5 wide, whatever the letter under it takes.
+    form.click(5.0, 6.0);
+    assert_eq!(form.seen(), "ñ|é");
+    form.write("x");
+    assert_eq!(form.seen(), "ñx|é");
+    form.key(Key::Backspace);
+    form.key(Key::Right);
+    assert_eq!(form.seen(), "ñé|");
 }
