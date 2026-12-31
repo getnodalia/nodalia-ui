@@ -798,3 +798,28 @@ fn a_field_without_the_keyboard_waits_for_nothing() {
     app.pass(vec![]);
     assert_eq!(app.host.core().next_frame(), None);
 }
+
+#[test]
+fn a_field_that_asks_for_the_keyboard_has_it_with_everything_chosen_when_it_appears() {
+    let ctx = Context::default();
+    let value = Signal::new(String::from("100"));
+    let mut host = Host::new(
+        TextField::new(value.clone())
+            .autofocus()
+            .view_with(|_| sized(Some(100.0), Some(20.0), nodui_kit_core::view::empty())),
+    );
+    let mut pass = |events: Vec<Event>| {
+        let input = RawInput {
+            events,
+            ..RawInput::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| {
+            host.show(ui, egui::vec2(100.0, 20.0));
+        });
+        output.textures_delta.clear();
+    };
+    pass(Vec::new());
+    pass(Vec::new());
+    pass(vec![Event::Text("7".into())]);
+    assert_eq!(value.get(), "7");
+}
