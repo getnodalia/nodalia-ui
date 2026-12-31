@@ -4,9 +4,11 @@ use nodui_kit_core::access::Role;
 use nodui_kit_core::event::{Button, Cursor, Event, Key, Modifiers, Pointer};
 use nodui_kit_core::geometry::Size;
 use nodui_kit_core::reactive::Signal;
-use nodui_kit_core::scene::{Bitmap, Color, FixedMeasurer};
+use nodui_kit_core::scene::{Bitmap, Color, Command, FixedMeasurer};
 use nodui_kit_core::tree::Ui;
-use nodui_kit_core::view::{SliderStyle, SplitStyle, View, empty, image, slider, split, text};
+use nodui_kit_core::view::{
+    Slider, SliderStyle, SplitStyle, View, empty, image, slider, split, text,
+};
 
 fn ui(view: View, width: f32, height: f32) -> Ui {
     let mut ui = Ui::new(view, Size::new(width, height), Rc::new(FixedMeasurer));
@@ -38,10 +40,7 @@ fn key(ui: &mut Ui, key: Key) -> bool {
 fn style() -> SliderStyle {
     SliderStyle {
         height: 20.0,
-        track: Color::default(),
-        fill: Color::default(),
-        knob: Color::default(),
-        focus: Color::default(),
+        ..SliderStyle::default()
     }
 }
 
@@ -82,6 +81,137 @@ fn a_slider_with_no_room_or_a_bad_range_takes_nothing() {
         key(&mut ui, Key::End);
         assert!(value.get().is_finite(), "{range:?}");
     }
+}
+
+/// What the interface draws, without where each element is.
+fn drawn(ui: &Ui) -> Vec<Command> {
+    let mut commands = Vec::new();
+    ui.replay_all(|placed| commands.extend(placed.commands.iter().cloned()));
+    commands
+}
+
+const FILL: Color = Color {
+    r: 1,
+    g: 2,
+    b: 3,
+    a: 255,
+};
+
+fn bar(ui: &Ui) -> Option<(f32, f32)> {
+    drawn(ui).iter().find_map(|command| match command {
+        Command::Rect { rect, fill, .. } if *fill == FILL => Some((rect.min.x, rect.max.x)),
+        _ => None,
+    })
+}
+
+#[test]
+fn a_bar_starts_where_the_slider_says() {
+    let value = Signal::new(50.0);
+    let look = SliderStyle {
+        inset: 3.0,
+        fill: FILL,
+        ..style()
+    };
+    let view = Slider::new("Tint", value.clone(), (-100.0, 100.0))
+        .from(0.0)
+        .view(look);
+    let mut ui = ui(view, 120.0, 20.0);
+    // The knob travels from 10 to 110, and is 7 wide on each side.
+    assert_eq!(bar(&ui), Some((60.0, 92.0)));
+    value.set(-50.0);
+    ui.update();
+    assert_eq!(bar(&ui), Some((28.0, 60.0)));
+    value.set(-900.0);
+    ui.update();
+    assert_eq!(bar(&ui), Some((3.0, 60.0)), "never past the end");
+}
+
+#[test]
+fn a_ramp_takes_the_place_of_the_bar() {
+    let look = SliderStyle {
+        fill: FILL,
+        ..style()
+    };
+    let view = Slider::new("Hue", Signal::new(0.0), (0.0, 1.0))
+        .ramp([FILL, Color::default()])
+        .view(look);
+    let ui = ui(view, 120.0, 20.0);
+    assert_eq!(bar(&ui), None);
+    let ramp = |c: &Command| matches!(c, Command::Ramp { colors, .. } if colors.len() == 2);
+    assert!(drawn(&ui).iter().any(ramp));
+}
+
+#[test]
+fn a_double_press_resets_and_two_presses_apart_do_not() {
+    let value = Signal::new(0.0);
+    let view = Slider::new("Scale", value.clone(), (0.0, 100.0))
+        .reset(25.0)
+        .view(style());
+    let mut ui = ui(view, 120.0, 20.0);
+    let mut press = |time: f64, x: f32| {
+        ui.tick(time);
+        down(&mut ui, x, 10.0);
+        // A hand is never still.
+        to(&mut ui, x + 1.0, 10.0);
+        up(&mut ui, x + 1.0, 10.0);
+        value.get()
+    };
+    assert_eq!(press(1.0, 60.0), 51.0);
+    assert_eq!(press(1.2, 60.0), 25.0);
+    assert_eq!(press(1.4, 60.0), 51.0, "the third is a new press");
+    assert_eq!(press(3.0, 60.0), 51.0, "too late");
+    assert_eq!(press(3.2, 90.0), 81.0, "somewhere else");
+}
+
+#[test]
+fn a_slider_says_while_it_is_held_and_can_leave_the_keyboard_alone() {
+    let held = Signal::new(false);
+    let view = Slider::new("Scale", Signal::new(0.0), (0.0, 100.0))
+        .held(held.clone())
+        .keyboard_on_press(false)
+        .view(style());
+    let mut ui = ui(view, 120.0, 20.0);
+    down(&mut ui, 60.0, 10.0);
+    assert!(held.get());
+    assert_eq!(ui.focus(), None);
+    up(&mut ui, 60.0, 10.0);
+    assert!(!held.get());
+    down(&mut ui, 60.0, 10.0);
+    ui.event(&Event::PointerCancel);
+    assert!(!held.get(), "taken away");
+    assert!(key(&mut ui, Key::Tab));
+    assert!(ui.focus().is_some(), "Tab still reaches it");
+}
+
+#[test]
+fn a_knob_grows_while_it_is_held_and_then_rests() {
+    let mut ui = ui(
+        slider("x", Signal::new(0.0), (0.0, 1.0), 0.0, style()),
+        120.0,
+        20.0,
+    );
+    let knob = |ui: &Ui| {
+        drawn(ui).iter().rev().find_map(|c| match c {
+            Command::Circle { radius, .. } => Some(*radius),
+            _ => None,
+        })
+    };
+    let wait = |ui: &mut Ui, from: f64| {
+        for frame in 0..30 {
+            ui.tick(from + f64::from(frame) / 60.0);
+            ui.update();
+        }
+        knob(ui)
+    };
+    assert_eq!(wait(&mut ui, 0.0), Some(10.0));
+    down(&mut ui, 60.0, 10.0);
+    assert_eq!(wait(&mut ui, 1.0), Some(12.0));
+    up(&mut ui, 60.0, 10.0);
+    assert_eq!(wait(&mut ui, 2.0), Some(11.0), "still under the pointer");
+    ui.set_focus(None);
+    ui.event(&Event::PointerLeave);
+    assert_eq!(wait(&mut ui, 3.0), Some(10.0));
+    assert!(!ui.wants_frame(), "nothing left to move");
 }
 
 fn left_of(ui: &Ui, label: &str) -> Option<f32> {

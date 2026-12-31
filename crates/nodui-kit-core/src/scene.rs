@@ -285,6 +285,13 @@ pub enum Command {
         left: Color,
         right: Color,
     },
+    /// A rectangle with corners of `radius`, filled through `colors` from one side to the other, all as far
+    /// apart. One colour fills it whole, and none draws nothing.
+    Ramp {
+        rect: Rect,
+        radius: f32,
+        colors: Rc<[Color]>,
+    },
     /// One line of text in `rect`, then turned by `angle` radians, clockwise, about `rect.min`.
     Turned {
         rect: Rect,
@@ -484,6 +491,18 @@ impl PartialEq for Command {
                 },
             ) => (rect, left, right) == (r, l, g),
             (
+                Self::Ramp {
+                    rect,
+                    radius,
+                    colors,
+                },
+                Self::Ramp {
+                    rect: r,
+                    radius: a,
+                    colors: c,
+                },
+            ) => (rect, radius, colors) == (r, a, c),
+            (
                 Self::Turned {
                     rect,
                     angle,
@@ -539,6 +558,7 @@ impl core::fmt::Debug for Command {
             Self::Gradient { rect, left, right } => {
                 write!(f, "Gradient({rect:?}, {left:?}, {right:?})")
             }
+            Self::Ramp { rect, colors, .. } => write!(f, "Ramp({rect:?}, {colors:?})"),
             Self::Turned {
                 rect, angle, text, ..
             } => write!(f, "Turned({rect:?}, {angle}, {text:?})"),
@@ -561,6 +581,7 @@ impl Command {
             Self::Image { rect, .. }
             | Self::Picture { rect, .. }
             | Self::Gradient { rect, .. }
+            | Self::Ramp { rect, .. }
             | Self::Border { rect, .. } => *rect,
             Self::Recoloured { at, layout, .. } => {
                 let b = layout.bounds();
@@ -926,6 +947,15 @@ impl Painter {
 
     pub fn gradient(&mut self, rect: Rect, left: Color, right: Color) {
         self.push(Command::Gradient { rect, left, right });
+    }
+
+    /// See [`Command::Ramp`].
+    pub fn ramp(&mut self, rect: Rect, radius: f32, colors: impl Into<Rc<[Color]>>) {
+        self.push(Command::Ramp {
+            rect,
+            radius,
+            colors: colors.into(),
+        });
     }
 
     pub fn turned_text(

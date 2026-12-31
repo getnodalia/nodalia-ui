@@ -716,7 +716,7 @@ mod outline;
 pub use outline::{Outline, OutlineRow};
 
 mod slider;
-pub use slider::{SliderStyle, slider};
+pub use slider::{Slider, SliderStyle, slider};
 
 mod number;
 pub use number::{NumberField, number_field};

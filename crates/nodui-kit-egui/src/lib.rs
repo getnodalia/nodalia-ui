@@ -37,6 +37,7 @@
 
 extern crate alloc;
 
+mod ramp;
 mod text;
 
 use alloc::rc::{Rc, Weak};
@@ -1211,6 +1212,15 @@ fn to_shape(
                 mesh.add_triangle(a, b, c);
             }
             Shape::mesh(mesh)
+        }
+        Command::Ramp {
+            rect,
+            radius,
+            colors,
+        } => {
+            let feather = 1.0 / ctx.pixels_per_point().max(0.1);
+            let rect = to_rect(*rect).translate(by);
+            ramp::shape(rect, *radius, colors, opacity, feather)
         }
         Command::Gradient { rect, left, right } => {
             let rect = to_rect(*rect).translate(by);

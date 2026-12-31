@@ -93,6 +93,12 @@ pub trait Widget: 'static {
         false
     }
 
+    /// Whether a press on an element that can have the keyboard gives it that. With `false` it takes the press
+    /// and only the Tab key reaches it, so that who presses it goes on using the keyboard where it was.
+    fn takes_keyboard_on_press(&self) -> bool {
+        true
+    }
+
     /// Whether the element and everything in it can be used. Asked after each layout.
     fn enabled(&self) -> bool {
         true
@@ -1314,6 +1320,12 @@ impl Ui {
         }
     }
 
+    fn takes_keyboard_on_press(&self, id: NodeId) -> bool {
+        self.node(id)
+            .and_then(|n| n.widget.as_ref())
+            .is_some_and(|w| w.takes_keyboard_on_press())
+    }
+
     fn is_focusable(&self, id: NodeId) -> bool {
         self.node(id)
             .filter(|n| n.enabled)
@@ -1484,7 +1496,9 @@ impl Ui {
                     .into_iter()
                     .chain(self.ancestors(target))
                     .find(|id| self.is_focusable(*id));
-                self.set_focus(focus);
+                if focus.is_none_or(|id| self.takes_keyboard_on_press(id)) {
+                    self.set_focus(focus);
+                }
                 self.bubble(target, event)
             }
             Event::PointerMove(pointer) => {
