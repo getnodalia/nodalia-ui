@@ -16,8 +16,8 @@ use nodui_kit_core::tree::{MAX_DEPTH, Ui, Work};
 use nodui_kit_core::view::{
     Align, FrameStyle, Scroll, ScrollBarStyle, View, button, canvas, column, column_with,
     context_menu, dropdown, dynamic, empty, enabled, frame, hint, list, list_with, menu_item,
-    popup, radio, row, row_with, scroll, scroll_bar, sized, stack, styled_text, tab, text, toggle,
-    with_cursor,
+    popup, radio, row, row_with, scroll, scroll_bar, sized, stack, styled_text, submenu, tab, text,
+    toggle, with_cursor,
 };
 
 const W: usize = 240;
@@ -1633,4 +1633,106 @@ fn a_secondary_press_opens_a_menu_where_the_pointer_is() {
     assert_eq!(item(&ui), None, "an entry closes it");
     secondary(&mut ui, 100.0, 50.0);
     assert_eq!(item(&ui), Some((100.0, 50.0)), "and again elsewhere");
+}
+
+/// A menu with an entry, an entry that opens another menu, and what was chosen.
+fn menu_with_a_submenu(log: &Signal<Vec<&'static str>>, open: &Signal<bool>) -> Ui {
+    let log = log.clone();
+    let mut ui = ui(popup(
+        "File",
+        open.clone(),
+        OverlayKind::Menu,
+        Placement::Below,
+        sized(Some(10.0), Some(10.0), empty()),
+        move || {
+            let (log, inner) = (log.clone(), log.clone());
+            let item = |name: &'static str, log: &Signal<Vec<&'static str>>| {
+                let log = log.clone();
+                menu_item(
+                    name,
+                    move || {
+                        let mut seen = log.get();
+                        seen.push(name);
+                        log.set(seen);
+                    },
+                    move |_| sized(Some(60.0), Some(20.0), text(name)),
+                )
+            };
+            column([
+                item("open", &log),
+                submenu(
+                    "recent",
+                    |_| sized(Some(60.0), Some(20.0), text("recent")),
+                    move || column([item("one", &inner)]),
+                ),
+            ])
+        },
+    ));
+    ui.update();
+    ui
+}
+
+fn centre(ui: &Ui, label: &str) -> Option<Point> {
+    let nodes = ui.semantics();
+    let found = nodes.into_iter().find(|n| {
+        n.semantics.role == Role::MenuItem && n.semantics.label.as_deref() == Some(label)
+    })?;
+    Some(Point::new(
+        f32::midpoint(found.bounds.min.x, found.bounds.max.x),
+        f32::midpoint(found.bounds.min.y, found.bounds.max.y),
+    ))
+}
+
+fn point_at(ui: &mut Ui, label: &str) {
+    let at = centre(ui, label).expect("shown");
+    ui.event(&Event::PointerMove(Pointer::mouse(at.x, at.y)));
+    ui.update();
+}
+
+#[test]
+fn a_submenu_opens_beside_its_entry_under_the_pointer_and_leaves_for_another() {
+    let (log, open) = (Signal::new(Vec::new()), Signal::new(true));
+    let mut ui = menu_with_a_submenu(&log, &open);
+    assert_eq!(centre(&ui, "one"), None);
+    point_at(&mut ui, "recent");
+    let (entry, inner) = (centre(&ui, "recent"), centre(&ui, "one").expect("opened"));
+    assert!(inner.x > entry.expect("still there").x + 30.0, "beside it");
+    point_at(&mut ui, "one");
+    assert!(centre(&ui, "one").is_some(), "the pointer is in it");
+    point_at(&mut ui, "open");
+    assert_eq!(centre(&ui, "one"), None, "another entry closes it");
+    assert!(open.get(), "and not the menu it came from");
+}
+
+#[test]
+fn a_submenu_is_worked_with_the_arrows() {
+    let (log, open) = (Signal::new(Vec::new()), Signal::new(true));
+    let mut ui = menu_with_a_submenu(&log, &open);
+    key(&mut ui, Key::Down);
+    ui.update();
+    assert_eq!(focused(&ui).as_deref(), Some("recent"));
+    key(&mut ui, Key::Right);
+    ui.update();
+    assert_eq!(focused(&ui).as_deref(), Some("one"));
+    key(&mut ui, Key::Left);
+    ui.update();
+    assert_eq!(centre(&ui, "one"), None);
+    assert_eq!(focused(&ui).as_deref(), Some("recent"));
+    assert!(open.get());
+}
+
+#[test]
+fn what_is_in_a_submenu_is_chosen_and_a_press_outside_closes_both() {
+    let (log, open) = (Signal::new(Vec::new()), Signal::new(true));
+    let mut ui = menu_with_a_submenu(&log, &open);
+    point_at(&mut ui, "recent");
+    let at = centre(&ui, "one").expect("opened");
+    click(&mut ui, at.x, at.y);
+    assert_eq!(log.get(), ["one"]);
+    assert!(open.get(), "what an entry does is up to the app");
+    ui.update();
+    click(&mut ui, 230.0, 150.0);
+    ui.update();
+    assert!(!open.get());
+    assert_eq!(centre(&ui, "one"), None);
 }

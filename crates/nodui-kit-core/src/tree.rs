@@ -125,6 +125,12 @@ pub trait Widget: 'static {
     fn dismisses_on_press(&self) -> bool {
         false
     }
+
+    /// Whether it is an overlay opened from an entry of a menu, to be sent [`Event::Dismiss`] when the
+    /// pointer goes to something else in that menu.
+    fn leaves_with_pointer(&self) -> bool {
+        false
+    }
 }
 
 /// The text that has the keyboard. See [`Ui::text_input`].
@@ -1661,6 +1667,41 @@ impl Ui {
         home.is_none_or(|(_, o)| closed && o.kind != OverlayKind::Menu)
     }
 
+    /// Close what was opened from another entry of the menu `target` is in.
+    fn leave_submenus(&mut self, target: Option<NodeId>) {
+        let Some((menu, _)) = target.and_then(|id| self.overlay_of(id)) else {
+            return;
+        };
+        let mut path = self.ancestors(target);
+        path.extend(target);
+        let left: Vec<NodeId> = self
+            .overlays
+            .iter()
+            .copied()
+            .filter(|id| {
+                let Some(node) = self.node(*id) else {
+                    return false;
+                };
+                let leaves = node
+                    .widget
+                    .as_ref()
+                    .is_some_and(|w| w.leaves_with_pointer());
+                let entry = node.parent;
+                leaves
+                    && entry.is_some_and(|entry| !path.contains(&entry))
+                    && self.overlay_of_above(entry) == Some(menu)
+            })
+            .collect();
+        for id in left {
+            self.send(id, &Event::Dismiss);
+        }
+    }
+
+    /// The overlay an element is in, if any.
+    fn overlay_of_above(&self, id: Option<NodeId>) -> Option<NodeId> {
+        id.and_then(|id| self.overlay_of(id)).map(|(id, _)| id)
+    }
+
     /// What an element is in, the closest first, up to the overlay it is in.
     fn ancestors(&self, id: Option<NodeId>) -> Vec<NodeId> {
         let mut out = Vec::new();
@@ -1703,6 +1744,7 @@ impl Ui {
         for id in now.iter().filter(|id| !before.contains(id)) {
             self.send(*id, &Event::PointerEnter);
         }
+        self.leave_submenus(target);
         true
     }
 
