@@ -568,6 +568,36 @@ fn a_toggle_button_says_whether_it_is_on_and_leaves_that_to_what_it_does() {
 }
 
 #[test]
+fn a_button_shows_the_keyboard_is_on_it_only_when_the_pointer_did_not_bring_it() {
+    let ring = std::rc::Rc::new(core::cell::RefCell::new(None));
+    let kept = std::rc::Rc::clone(&ring);
+    let mut ui = ui(column([button(
+        "Bold",
+        || {},
+        move |state| {
+            *kept.borrow_mut() = Some(state.marked.clone());
+            text("Bold")
+        },
+    )]));
+    ui.update();
+    let ringed = || ring.borrow().as_ref().is_some_and(Signal::get);
+
+    click(&mut ui, 5.0, 5.0);
+    assert!(ui.focus().is_some(), "a click still gives it the keyboard");
+    assert!(!ringed(), "and shows nothing for it");
+
+    ui.set_focus(None);
+    ui.event(&Event::Key {
+        key: Key::Tab,
+        modifiers: Modifiers::default(),
+    });
+    assert!(ringed(), "coming by keyboard shows it");
+
+    click(&mut ui, 5.0, 5.0);
+    assert!(!ringed(), "pointing at it puts the mark away");
+}
+
+#[test]
 fn flexible_children_share_what_is_left() {
     let mut ui = ui(row_with(
         10.0,

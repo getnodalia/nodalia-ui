@@ -1480,6 +1480,7 @@ impl TextField {
         let state = PressState {
             hovered: Signal::new(false),
             pressed: Signal::new(false),
+            marked: focused.clone(),
             focused,
         };
         let colors = Rc::new(self.colors);

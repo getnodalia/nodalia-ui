@@ -407,6 +407,7 @@ impl NumberField {
             hovered: Signal::new(false),
             pressed: Signal::new(false),
             focused: Signal::new(false),
+            marked: Signal::new(false),
         };
         // While it is written it looks as with the keyboard.
         let lit = Signal::new(false);
@@ -414,6 +415,7 @@ impl NumberField {
             hovered: state.hovered.clone(),
             pressed: state.pressed.clone(),
             focused: lit.clone(),
+            marked: lit.clone(),
         });
         let written = Rc::clone(&number);
         let label = Rc::clone(&self.label);
