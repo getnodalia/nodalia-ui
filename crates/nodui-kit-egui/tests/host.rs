@@ -1090,3 +1090,29 @@ fn a_program_can_draw_with_the_kit_over_what_it_borrows() {
             .any(|c| matches!(&c.shape, egui::Shape::Text(t) if t.galley.text() == heading))
     );
 }
+
+#[test]
+fn a_straight_line_is_snapped_to_the_pixels_as_egui_snaps_its_own() {
+    let shapes = painted(|p| {
+        let stroke = nodui_kit_core::scene::Stroke {
+            width: 1.0,
+            color: Color::rgb(255, 0, 0),
+        };
+        p.line([Point::new(2.3, 0.0), Point::new(2.3, 50.0)], stroke);
+    });
+    assert!(
+        shapes
+            .iter()
+            .any(|s| matches!(s, egui::Shape::LineSegment { stroke, .. } if stroke.color == egui::Color32::RED)),
+        "a segment, which the tessellator lines up with the pixels"
+    );
+}
+
+#[test]
+fn a_dot_is_drawn_round() {
+    let shapes = painted(|p| p.circle(Point::new(5.0, 5.0), 0.5, Color::rgb(255, 0, 0)));
+    assert!(shapes.iter().any(|s| matches!(
+        s,
+        egui::Shape::Circle(c) if c.radius == 0.5 && c.fill == egui::Color32::RED
+    )));
+}

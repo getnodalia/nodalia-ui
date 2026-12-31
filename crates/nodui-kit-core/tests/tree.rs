@@ -67,6 +67,15 @@ impl Screen {
                         command => (command, cut),
                     };
                     match command {
+                        Command::Circle {
+                            center,
+                            radius,
+                            fill,
+                        } => {
+                            let dot = Rect::from_size(*center, Size::new(1.0, 1.0)).expand(*radius);
+                            let ink = hash(&format!("{fill:?}{opacity}"));
+                            self.fill(dot.translate(placed.origin), &cut, ink);
+                        }
                         Command::Polygon { points, fill } => {
                             for p in points.iter() {
                                 let dot = Rect::from_size(*p, Size::new(1.0, 1.0));
