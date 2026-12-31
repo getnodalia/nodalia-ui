@@ -246,6 +246,50 @@ fn what_is_disabled_is_drawn_faded_and_the_pointer_says_what_is_pressed() {
     assert_eq!(count.get(), 0);
 }
 
+/// egui fades and stops what is in a disabled part of a window; a host in it is a part of that.
+#[test]
+fn a_host_in_a_disabled_part_of_the_window_is_disabled_and_faded_once() {
+    let (ctx, count) = (Context::default(), Signal::new(0));
+    let mut host = Host::new(counter("Add", &count));
+    let mut pass = |on: bool, events: Vec<Event>| {
+        let input = RawInput {
+            events,
+            ..RawInput::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            ui.add_enabled_ui(on, |ui| {
+                host.show(ui, vec2(200.0, 200.0));
+            });
+        });
+        out.textures_delta.clear();
+        let shapes = out.shapes.iter().map(|s| &s.shape);
+        let mut found = shapes.filter_map(|s| match s {
+            egui::Shape::Text(t) if t.galley.text() == "Add" => Some(t.fallback_color),
+            _ => None,
+        });
+        found.next().expect("drawn").a()
+    };
+    let at = pos2(12.0, 14.0);
+    let button = |pressed| Event::PointerButton {
+        pos: at,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    let mut click = |on| {
+        pass(on, vec![Event::PointerMoved(at)]);
+        pass(on, vec![button(true)]);
+        pass(on, vec![button(false)])
+    };
+    assert_eq!(click(true), 255);
+    assert_eq!(count.get(), 1);
+    let faded = egui::Visuals::default().disabled_alpha();
+    assert_eq!(click(false), (255.0 * faded).round() as u8);
+    assert_eq!(count.get(), 1, "it is disabled");
+    click(true);
+    assert_eq!(count.get(), 2, "and works again");
+}
+
 #[test]
 fn a_line_that_does_not_fit_ends_in_an_ellipsis_and_faces_have_names() {
     let mut fonts = egui::FontDefinitions::default();

@@ -313,6 +313,8 @@ pub struct Ui {
     waiting: Vec<Waiting>,
     blink: Option<Blink>,
     apple: bool,
+    /// Whether the host lets it be used.
+    usable: bool,
     /// How many times the fonts may have changed.
     fonts: u64,
     copied: Option<String>,
@@ -380,6 +382,7 @@ impl Ui {
             waiting: Vec::new(),
             blink: None,
             apple: cfg!(target_os = "macos"),
+            usable: true,
             fonts: 0,
             copied: None,
             drops_composition: false,
@@ -489,6 +492,16 @@ impl Ui {
     /// Whether the keys that move a caret are those of a Mac. Where this crate was built for one, they are.
     pub fn set_apple_keys(&mut self, on: bool) {
         self.apple = on;
+    }
+
+    /// Whether it can be used at all, as where the host has disabled the place it is shown in. While it
+    /// cannot, everything in it is as inside [`crate::view::enabled`] but not faded: the host fades it
+    /// with the rest of that place.
+    pub fn set_usable(&mut self, on: bool) {
+        if self.usable != on {
+            self.usable = on;
+            self.unplaced.extend(self.root);
+        }
     }
 
     /// What was copied or cut since the last time, for the clipboard of the system.
@@ -996,7 +1009,11 @@ impl Ui {
             while let Some(id) = pending.pop() {
                 let Some(node) = self.node(id) else { continue };
                 let (origin, clip, enabled) = match node.parent {
-                    None => (Point::ZERO, Rect::from_size(Point::ZERO, self.size), true),
+                    None => (
+                        Point::ZERO,
+                        Rect::from_size(Point::ZERO, self.size),
+                        self.usable,
+                    ),
                     // A parent that was never placed places its children when it is.
                     Some(parent) => match self.node(parent) {
                         Some(p) if p.positioned => {
@@ -1121,7 +1138,11 @@ impl Ui {
                     clip: node.clip,
                     commands: &node.commands,
                     revision: node.revision,
-                    opacity: if node.enabled { 1.0 } else { DISABLED_OPACITY },
+                    opacity: if node.enabled || !self.usable {
+                        1.0
+                    } else {
+                        DISABLED_OPACITY
+                    },
                     layer,
                 });
             }

@@ -17,6 +17,7 @@ CAD app Torno's code began as (SolidCraft), over the same egui 0.37.0.
 
 | # | Commit | Crate | Change | Upstream | Why | Author |
 |---|---|---|---|---|---|---|
+| C23 | (this repository) | nodui-kit-core, nodui-kit-egui | `Ui::set_usable`: a host in a disabled part of a window is disabled too, and faded once | original Nodui component | a control of the kit's own among egui's has to stop with them | Nodalia |
 | C22 | (this repository) | nodui-kit-egui | a host given less than no room shows nothing | original Nodui component | a squeezed panel comes out smaller than its margins, and the engine stops the app on a negative size in debug builds | Nodalia |
 | C21 | (this repository) | nodui-kit-core, nodui-kit-egui | `view::item`: a thing that is chosen, opened, carried away and has a menu | original Nodui component | media panels need clicks with their modifiers and count, drags and menus from one place | Nodalia |
 | C20 | (this repository) | nodui-kit-core, nodui-kit-egui | `Slider` with a centre, a coloured track, a reset and a way back; `tiles`, `proportion`, `leave_keyboard`; bitmaps compared by identity | original Nodui component | editors have sliders that start at zero and grids of pictures, and their transport keys stay theirs | Nodalia |
