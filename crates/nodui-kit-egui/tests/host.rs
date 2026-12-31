@@ -9,10 +9,10 @@ use egui::{
     TouchPhase, pos2, vec2,
 };
 use nodui_kit_core::field::{FieldColors, TextField};
-use nodui_kit_core::geometry::Point;
+use nodui_kit_core::geometry::{Point, Rect, Size};
 use nodui_kit_core::overlay::{OverlayKind, Placement};
 use nodui_kit_core::reactive::Signal;
-use nodui_kit_core::scene::{Color, Family, Stroke, TextStyle};
+use nodui_kit_core::scene::{Color, Family, Painter, Stroke, TextStyle};
 use nodui_kit_core::view::{
     FrameStyle, Scroll, button, column, enabled, frame, list, menu_item, popup, sized, styled_text,
     text, toggle,
@@ -826,7 +826,6 @@ fn a_field_that_asks_for_the_keyboard_has_it_with_everything_chosen_when_it_appe
 
 #[test]
 fn what_is_painted_clipped_is_cut_and_what_follows_is_not() {
-    use nodui_kit_core::geometry::{Rect, Size};
     let ctx = Context::default();
     let red = Color::rgb(255, 0, 0);
     let mut host = Host::new(nodui_kit_core::view::canvas(
@@ -945,4 +944,149 @@ fn chosen_text_of_a_field_can_have_a_colour_of_its_own() {
             );
         }
     }
+}
+
+/// What a canvas draws, as egui gets it.
+fn painted(draw: impl Fn(&mut Painter) + 'static) -> Vec<egui::Shape> {
+    let ctx = Context::default();
+    let mut host = Host::new(nodui_kit_core::view::canvas(
+        "drawing",
+        Size::new(100.0, 100.0),
+        move |painter, _| draw(painter),
+    ));
+    let mut output = ctx.run_ui(RawInput::default(), |ui| {
+        host.show(ui, egui::vec2(100.0, 100.0));
+    });
+    output.textures_delta.clear();
+    output.shapes.into_iter().map(|s| s.shape).collect()
+}
+
+#[test]
+fn a_shape_of_straight_sides_can_be_filled() {
+    let shapes = painted(|p| {
+        let corners = [
+            Point::new(0.0, 0.0),
+            Point::new(10.0, 0.0),
+            Point::new(0.0, 10.0),
+        ];
+        p.polygon(corners, Color::rgb(255, 0, 0));
+    });
+    assert!(shapes.iter().any(|s| matches!(
+        s,
+        egui::Shape::Path(path) if path.closed && path.fill == egui::Color32::RED && path.points.len() == 3
+    )));
+}
+
+#[test]
+fn a_fill_can_go_from_one_colour_to_another() {
+    let shapes = painted(|p| {
+        let rect = Rect::new(0.0, 0.0, 40.0, 10.0);
+        p.gradient(rect, Color::rgb(255, 0, 0), Color::rgb(0, 0, 255));
+    });
+    let mesh = shapes.iter().find_map(|s| match s {
+        egui::Shape::Mesh(mesh) => Some(mesh),
+        _ => None,
+    });
+    let mesh = mesh.expect("a mesh");
+    let left = mesh
+        .vertices
+        .iter()
+        .map(|v| v.pos.x)
+        .fold(f32::MAX, f32::min);
+    for vertex in &mesh.vertices {
+        let want = if vertex.pos.x == left {
+            egui::Color32::RED
+        } else {
+            egui::Color32::BLUE
+        };
+        assert_eq!(vertex.color, want);
+    }
+}
+
+#[test]
+fn a_text_can_be_turned() {
+    let shapes = painted(|p| {
+        let rect = Rect::new(10.0, 50.0, 80.0, 70.0);
+        p.turned_text(
+            rect,
+            -1.0,
+            "up",
+            TextStyle::new(12.0).one_line(),
+            Color::BLACK,
+        );
+    });
+    assert!(shapes.iter().any(|s| matches!(
+        s,
+        egui::Shape::Text(t) if t.galley.text() == "up" && t.angle == -1.0
+    )));
+}
+
+#[test]
+fn a_text_can_be_measured_while_drawing() {
+    let shapes = painted(|p| {
+        let style = TextStyle::new(12.0).one_line();
+        let size = p.measure("a wide heading", style, f32::INFINITY);
+        p.fill(
+            Rect::new(0.0, 0.0, size.width, size.height),
+            0.0,
+            Color::rgb(255, 0, 0),
+        );
+        p.text(
+            Rect::new(0.0, 40.0, 100.0, 60.0),
+            "a wide heading",
+            style,
+            Color::BLACK,
+        );
+    });
+    let filled = shapes.iter().find_map(|s| match s {
+        egui::Shape::Rect(r) if r.fill == egui::Color32::RED => Some(r.rect.size()),
+        _ => None,
+    });
+    let written = shapes.iter().find_map(|s| match s {
+        egui::Shape::Text(t) => Some(t.galley.size()),
+        _ => None,
+    });
+    assert_eq!(filled, written);
+}
+
+#[test]
+fn a_program_can_draw_with_the_kit_over_what_it_borrows() {
+    let heading = String::from("borrowed, not moved");
+    let ctx = egui::Context::default();
+    let mut sketch = nodui_kit_egui::Sketch::default();
+    let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+        sketch.paint(ui.painter(), |p| {
+            let style = TextStyle::new(12.0).one_line();
+            let size = p.measure(&heading, style, f32::INFINITY);
+            p.clipped(Rect::new(0.0, 0.0, 20.0, 20.0), |p| {
+                p.fill(
+                    Rect::new(0.0, 0.0, size.width, size.height),
+                    0.0,
+                    Color::rgb(255, 0, 0),
+                );
+            });
+            p.text(
+                Rect::new(0.0, 40.0, 200.0, 60.0),
+                heading.as_str(),
+                style,
+                Color::BLACK,
+            );
+        });
+    });
+    out.textures_delta.clear();
+    let red = out
+        .shapes
+        .iter()
+        .find(|c| matches!(&c.shape, egui::Shape::Rect(r) if r.fill == egui::Color32::RED))
+        .expect("the fill was drawn");
+    assert_eq!(red.clip_rect.max, egui::pos2(20.0, 20.0));
+    assert!(
+        red.shape.visual_bounding_rect().width() > 20.0,
+        "measured, not nothing"
+    );
+    assert!(
+        out.shapes
+            .iter()
+            .any(|c| matches!(&c.shape, egui::Shape::Text(t) if t.galley.text() == heading))
+    );
 }

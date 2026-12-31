@@ -57,7 +57,7 @@ use nodui_kit_core::event::{
 };
 use nodui_kit_core::geometry::{Point, Rect, Size};
 use nodui_kit_core::scene::{
-    Bitmap, Color, Command, Family, Stroke, TextMeasurer, TextStyle, Wrap,
+    self, Bitmap, Color, Command, Family, Stroke, TextMeasurer, TextStyle, Wrap,
 };
 use nodui_kit_core::text::TextLayout;
 use nodui_kit_core::tree::{self, Blink, NodeId, Work};
@@ -177,6 +177,35 @@ fn layout_at(ctx: &Context, text: &str, style: TextStyle, max_width: f32) -> Arc
         job.wrap = TextWrapping::truncate_at_width(max_width);
         f.layout_job(job)
     })
+}
+
+/// Drawing with the kit where a tree of elements does not fit, such as a sheet that reads a whole
+/// document as it draws. It is drawn again in every pass. Keep one for as long as what it draws.
+#[derive(Default)]
+pub struct Sketch {
+    measurer: Rc<Measurer>,
+    pictures: Pictures,
+}
+
+impl Sketch {
+    /// Draw what `draw` asks for with `painter`, in the coordinates of its screen and within its clip.
+    pub fn paint(&mut self, painter: &egui::Painter, draw: impl FnOnce(&mut scene::Painter)) {
+        let ctx = painter.ctx().clone();
+        *self.measurer.0.borrow_mut() = Some(ctx.clone());
+        let measurer: Rc<dyn TextMeasurer> = Rc::<Measurer>::clone(&self.measurer);
+        let mut kit = scene::Painter::measured_by(measurer);
+        draw(&mut kit);
+        for command in kit.into_commands() {
+            let shape = to_shape(&ctx, &mut self.pictures, &command, egui::Vec2::ZERO, 1.0);
+            match command {
+                Command::Clipped { to, .. } => painter
+                    .with_clip_rect(painter.clip_rect().intersect(to_rect(to)))
+                    .add(shape),
+                _ => painter.add(shape),
+            };
+        }
+        self.pictures.forget_dropped();
+    }
 }
 
 impl Host {
@@ -976,6 +1005,36 @@ fn to_shape(
     let to_color = |c: Color| to_color(c).gamma_multiply(opacity);
     let to_stroke = |s: Stroke| egui::Stroke::new(s.width, to_color(s.color));
     match command {
+        Command::Polygon { points, fill } => Shape::convex_polygon(
+            points.iter().map(|p| egui::pos2(p.x, p.y) + by).collect(),
+            to_color(*fill),
+            egui::Stroke::NONE,
+        ),
+        Command::Gradient { rect, left, right } => {
+            let rect = to_rect(*rect).translate(by);
+            let (left, right) = (to_color(*left), to_color(*right));
+            let mut mesh = egui::Mesh::default();
+            mesh.colored_vertex(rect.left_top(), left);
+            mesh.colored_vertex(rect.right_top(), right);
+            mesh.colored_vertex(rect.right_bottom(), right);
+            mesh.colored_vertex(rect.left_bottom(), left);
+            mesh.add_triangle(0, 1, 2);
+            mesh.add_triangle(0, 2, 3);
+            Shape::mesh(mesh)
+        }
+        Command::Turned {
+            rect,
+            angle,
+            text,
+            style,
+            color,
+        } => {
+            let galley = layout(ctx, text, *style, rect.width() + 0.5);
+            let at = egui::pos2(rect.min.x, rect.min.y) + by;
+            let mut shape = TextShape::new(at, galley, to_color(*color));
+            shape.angle = if angle.is_finite() { *angle } else { 0.0 };
+            shape.into()
+        }
         // The one that keeps the shapes takes the cut off first, and one is never inside another.
         Command::Clipped { command, .. } => to_shape(ctx, pictures, command, by, opacity),
         Command::Image {
