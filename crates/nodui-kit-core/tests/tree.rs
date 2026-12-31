@@ -60,7 +60,15 @@ impl Screen {
                 let cut = cut.intersect(&placed.clip);
                 let opacity = placed.opacity;
                 for command in placed.commands {
+                    let (command, cut) = match command {
+                        Command::Clipped { to, command } => {
+                            (&**command, cut.intersect(&to.translate(placed.origin)))
+                        }
+                        command => (command, cut),
+                    };
                     match command {
+                        // One is never inside another.
+                        Command::Clipped { .. } => {}
                         Command::Text {
                             rect,
                             text,

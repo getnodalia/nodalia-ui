@@ -1,5 +1,6 @@
 //! What elements draw: a list of commands, independent of who turns them into pixels.
 
+use alloc::boxed::Box;
 use alloc::rc::Rc;
 
 use crate::geometry::{Point, Rect, Size};
@@ -168,6 +169,8 @@ pub enum Command {
         layout: Rc<dyn TextLayout>,
         color: Color,
     },
+    /// Only what of the command is inside `to`. See [`Painter::clipped`].
+    Clipped { to: Rect, command: Box<Self> },
 }
 
 impl PartialEq for Command {
@@ -228,6 +231,9 @@ impl PartialEq for Command {
                     color: c,
                 },
             ) => (at, color) == (a, c) && Rc::ptr_eq(layout, l),
+            (Self::Clipped { to, command }, Self::Clipped { to: t, command: c }) => {
+                (to, command) == (t, c)
+            }
             _ => false,
         }
     }
@@ -243,6 +249,7 @@ impl core::fmt::Debug for Command {
             Self::Line { points, stroke } => write!(f, "Line({points:?}, {stroke:?})"),
             Self::Text { rect, text, .. } => write!(f, "Text({rect:?}, {text:?})"),
             Self::Shaped { at, layout, .. } => write!(f, "Shaped({at:?}, {:?})", layout.size()),
+            Self::Clipped { to, command } => write!(f, "Clipped({to:?}, {command:?})"),
         }
     }
 }
@@ -277,6 +284,7 @@ impl Command {
                 let row = layout.caret_rect(Caret::default()).height();
                 Rect::from_size(*at, layout.size()).expand(row * 0.25)
             }
+            Self::Clipped { to, command } => command.bounds().intersect(to),
         }
     }
 }
@@ -301,6 +309,24 @@ impl Painter {
 
     pub fn push(&mut self, command: Command) {
         self.commands.push(command);
+    }
+
+    /// Draw with `draw`, keeping only what falls inside `to`. One inside another keeps what is inside both.
+    pub fn clipped(&mut self, to: Rect, draw: impl FnOnce(&mut Self)) {
+        let first = self.commands.len();
+        draw(self);
+        let drawn = self.commands.split_off(first);
+        self.commands
+            .extend(drawn.into_iter().map(|command| match command {
+                Command::Clipped { to: inner, command } => Command::Clipped {
+                    to: to.intersect(&inner),
+                    command,
+                },
+                command => Command::Clipped {
+                    to,
+                    command: Box::new(command),
+                },
+            }));
     }
 
     pub fn fill(&mut self, rect: Rect, radius: f32, fill: Color) {

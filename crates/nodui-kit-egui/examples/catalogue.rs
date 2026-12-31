@@ -227,6 +227,7 @@ fn field(field: TextField) -> View {
         text: INK,
         hint: QUIET,
         selection: Color::rgb(0xc6, 0xda, 0xfc),
+        selected_text: None,
         caret: ACCENT,
     };
     let field = field.style(TextStyle::new(14.0)).colors(colors);
