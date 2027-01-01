@@ -983,9 +983,13 @@ impl Painter {
     }
 
     pub fn text(&mut self, rect: Rect, text: impl Into<Rc<str>>, style: TextStyle, color: Color) {
+        let text = text.into();
+        if text.is_empty() {
+            return;
+        }
         self.push(Command::Text {
             rect,
-            text: text.into(),
+            text,
             style,
             color,
         });

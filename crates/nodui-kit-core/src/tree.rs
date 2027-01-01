@@ -1393,6 +1393,20 @@ impl Ui {
             .is_some_and(|w| w.focusable())
     }
 
+    /// Whether anything in it, an overlay's too, can have the keyboard.
+    pub fn can_have_keyboard(&self) -> bool {
+        let mut pending: Vec<NodeId> = self.root.into_iter().collect();
+        while let Some(id) = pending.pop() {
+            if let Some(node) = self.node(id) {
+                if node.enabled && node.widget.as_ref().is_some_and(|w| w.focusable()) {
+                    return true;
+                }
+                pending.extend(node.children.iter().rev());
+            }
+        }
+        false
+    }
+
     /// What can have the keyboard in an element, without the overlays, in order.
     fn focus_order(&self, start: NodeId) -> Vec<NodeId> {
         let mut order = Vec::new();

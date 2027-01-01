@@ -490,6 +490,22 @@ mod tests {
     }
 
     #[test]
+    fn what_is_typed_right_after_the_app_gives_it_the_keyboard_is_written() {
+        let mut h = harness("Take 1");
+        let id = Id::unique("name");
+        let all =
+            egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(6));
+        let mut state = egui::text_edit::TextEditState::default();
+        state.cursor.set_char_range(Some(all));
+        state.store(&h.ctx, id);
+        h.ctx.memory_mut(|m| m.request_focus(id));
+        h.event(egui::Event::Text("B".into()));
+        h.step();
+        assert_eq!(h.state().0, "B");
+        assert!(h.output().platform_output.ime.is_some());
+    }
+
+    #[test]
     fn a_selection_that_the_app_makes_is_what_the_next_key_replaces() {
         let mut h = harness("Take 1");
         h.get_by_label("Name").click();

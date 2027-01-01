@@ -61,6 +61,7 @@ struct Setup {
     from: Option<f32>,
     reset: Option<f32>,
     ramp: Vec<Color>,
+    keyboard: bool,
 }
 
 /// A wide capsule slider: press or drag to set, double-click to reset, Escape to take a drag back.
@@ -80,6 +81,7 @@ impl Capsule {
             from: (lo < 0.0 && hi > 0.0).then_some(0.0),
             reset: None,
             ramp: Vec::new(),
+            keyboard: true,
         };
         Self {
             setup,
@@ -125,6 +127,12 @@ impl Capsule {
     /// Shows these colours from one side to the other in place of the bar.
     pub fn ramp(mut self, colors: &[Color32]) -> Self {
         self.setup.ramp = colors.iter().map(|c| color(*c)).collect();
+        self
+    }
+
+    /// Out of the way of Tab, when a number beside it is where the keyboard sets the same value.
+    pub fn for_the_pointer(mut self) -> Self {
+        self.setup.keyboard = false;
         self
     }
 
@@ -359,6 +367,7 @@ fn build(
     let mut slider = view::Slider::new(&setup.label, value.clone(), setup.range)
         .held(held.clone())
         .keyboard_on_press(false)
+        .keyboard(setup.keyboard)
         .ramp(setup.ramp.clone());
     slider = match setup.form {
         Form::Across => slider,
@@ -403,5 +412,38 @@ fn dial_style(look: &Look, width: f32, on: bool) -> SliderStyle {
     SliderStyle {
         inset: (width * 0.1).clamp(3.0, 4.5),
         ..style(look, width, on)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Capsule;
+    use crate::Look;
+    use egui::{Id, Key, Role, vec2};
+    use egui_kittest::{Harness, kittest::Queryable as _};
+
+    #[test]
+    fn tab_passes_by_one_that_is_for_the_pointer() {
+        let mut h = Harness::new_ui(|ui| {
+            for (name, pointer) in [("Pointer", true), ("Both", false)] {
+                let (_, rect) = ui.allocate_space(vec2(120.0, 20.0));
+                let mut capsule = Capsule::new(name, 1.0, (0.0, 2.0));
+                if pointer {
+                    capsule = capsule.for_the_pointer();
+                }
+                let look = Look::of(ui.ctx());
+                capsule.show(ui, Id::unique(("tab_passes_by", name)), rect, look);
+            }
+        });
+        h.run();
+        for _ in 0..2 {
+            h.key_press(Key::Tab);
+            h.run();
+            let pointer = h.get_by_role_and_label(Role::Slider, "Pointer");
+            assert!(!pointer.is_focused());
+        }
+        h.key_press(Key::Tab);
+        h.run();
+        assert!(h.get_by_role_and_label(Role::Slider, "Both").is_focused());
     }
 }

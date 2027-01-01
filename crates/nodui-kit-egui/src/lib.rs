@@ -453,8 +453,18 @@ impl Host {
         }
 
         // Before egui decides who has the keyboard, so that Tab can go on past the last element.
-        let leaving = ui.memory(|m| m.has_focus(id)) && self.keys(ui);
-        let response = ui.interact(rect, id, Sense::click_and_drag());
+        let leaving = ui.memory(|m| m.has_focus(id)) && {
+            // The app gave it since the last pass, and these keys are already for it.
+            self.receive_keyboard(ui);
+            self.keys(ui)
+        };
+        // Tab passes by one in which nothing can have it. What is held needs it for Escape.
+        let sense = if self.ui.can_have_keyboard() || self.ui.is_held() {
+            Sense::click_and_drag()
+        } else {
+            Sense::CLICK | Sense::DRAG
+        };
+        let response = ui.interact(rect, id, sense);
         let over = self.cover(&ctx, id);
         self.pointer(ui, &response, over.as_ref());
         self.requests(ui, id);
@@ -914,17 +924,7 @@ impl Host {
             self.ui.set_focus(None);
             return;
         }
-        if self.ui.focus().is_none() && !held {
-            // The keyboard came from another widget: to the first element, or to the last.
-            let shift = ui.input(|i| i.modifiers.shift);
-            self.ui.event(&Event::Key {
-                key: Key::Tab,
-                modifiers: Modifiers {
-                    shift,
-                    ..Modifiers::default()
-                },
-            });
-        }
+        self.receive_keyboard(ui);
         let inside = held || self.ui.focus().is_some();
         ui.memory_mut(|m| {
             m.set_focus_lock_filter(
@@ -936,6 +936,21 @@ impl Host {
                     escape: held,
                 },
             );
+        });
+    }
+
+    /// The keyboard came from another widget: to the first element, or to the last.
+    fn receive_keyboard(&mut self, ui: &Ui) {
+        if self.ui.focus().is_some() || self.ui.is_held() {
+            return;
+        }
+        let shift = ui.input(|i| i.modifiers.shift);
+        self.ui.event(&Event::Key {
+            key: Key::Tab,
+            modifiers: Modifiers {
+                shift,
+                ..Modifiers::default()
+            },
         });
     }
 

@@ -80,6 +80,7 @@ pub struct Slider {
     scale: Option<Scale>,
     held: Option<Signal<bool>>,
     keyboard_on_press: bool,
+    keyboard: bool,
 }
 
 /// From a value to how far along it is, from 0 to 1, and back.
@@ -107,6 +108,7 @@ impl Slider {
             scale: None,
             held: None,
             keyboard_on_press: true,
+            keyboard: true,
         }
     }
 
@@ -172,6 +174,12 @@ impl Slider {
     /// the shortcuts of the app go on working after a drag.
     pub fn keyboard_on_press(mut self, takes: bool) -> Self {
         self.keyboard_on_press = takes;
+        self
+    }
+
+    /// Out of the way of Tab, when a field beside it is where the keyboard sets the same value.
+    pub fn keyboard(mut self, reaches: bool) -> Self {
+        self.keyboard = reaches;
         self
     }
 
@@ -530,7 +538,7 @@ impl Widget for Capsule {
     }
 
     fn focusable(&self) -> bool {
-        true
+        self.slider.keyboard
     }
 
     fn takes_keyboard_on_press(&self) -> bool {
