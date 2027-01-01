@@ -14,6 +14,7 @@ pub struct Area {
     room: Room,
     beside: bool,
     bar: bool,
+    marked: bool,
     follows: bool,
     /// Where it is put, across and down.
     to: [Option<f32>; 2],
@@ -54,6 +55,7 @@ impl Area {
             },
             beside: false,
             bar: true,
+            marked: false,
             follows: false,
             to: [None; 2],
         }
@@ -105,6 +107,13 @@ impl Area {
         self
     }
 
+    /// With a bar that stands out with the pointer away from it too: for what has nothing else to say
+    /// that there is more of it.
+    pub fn marked(mut self) -> Self {
+        self.marked = true;
+        self
+    }
+
     /// Without a bar: it scrolls with the wheel and with the finger.
     pub fn no_bar(mut self) -> Self {
         self.bar = false;
@@ -149,6 +158,9 @@ impl Area {
     pub fn show<R>(self, ui: &mut Ui, contents: impl FnOnce(&mut Ui) -> R) -> Scrolled<R> {
         let (ctx, id) = (ui.ctx().clone(), ui.make_persistent_id(self.salt));
         let mut bar = scroll_bar_style(ui.visuals().text_color());
+        if self.marked {
+            (bar.thumb, bar.near) = (bar.active, bar.active);
+        }
         if !self.bar {
             (bar.width, bar.resting) = (0.0, 0.0);
         }
@@ -307,6 +319,27 @@ mod tests {
         });
         h.run();
         assert_eq!(h.query_all_by_role(Role::ScrollBar).count(), 0);
+    }
+
+    /// The ink of the bar of an area that nothing points at.
+    fn ink(marked: bool) -> egui::Color32 {
+        let mut h = Harness::new_ui(|ui| {
+            let area = Area::vertical().max_height(50.0);
+            let area = if marked { area.marked() } else { area };
+            area.show(ui, |ui| ui.allocate_space(vec2(80.0, 400.0)));
+        });
+        h.run();
+        let bar = h.get_by_role(Role::ScrollBar).rect();
+        let mut inks = h.output().shapes.iter().filter_map(|s| match &s.shape {
+            egui::Shape::Rect(r) if bar.contains_rect(r.rect) && r.fill.a() > 0 => Some(r.fill),
+            _ => None,
+        });
+        inks.next_back().expect("the bar is painted")
+    }
+
+    #[test]
+    fn a_marked_bar_stands_out() {
+        assert!(ink(true).a() > 2 * ink(false).a());
     }
 
     /// Where what an area in a place with a margin around it has is, and where the area is.
