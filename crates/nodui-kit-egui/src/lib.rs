@@ -37,6 +37,7 @@
 
 extern crate alloc;
 
+mod pane;
 mod ramp;
 mod text;
 
@@ -65,6 +66,7 @@ use nodui_kit_core::text::TextLayout;
 use nodui_kit_core::tree::{self, Blink, NodeId, Work};
 use nodui_kit_core::view::View;
 
+pub use crate::pane::{Pane, PanePlace, PaneShown, Room};
 use crate::text::Shaped;
 pub use crate::text::lines_of;
 
@@ -460,14 +462,7 @@ impl Host {
         if (self.ui.focus().is_some() || self.ui.is_held()) && !ui.memory(|m| m.has_focus(id)) {
             ui.memory_mut(|m| m.request_focus(id));
         }
-        let waiting = self.ui.is_held() && self.held_passes < 3;
-        if self.ui.needs_update() || self.ui.wants_frame() || waiting {
-            ctx.request_repaint();
-        } else if let Some(wait) = self.ui.next_frame()
-            && let Ok(wait) = Duration::try_from_secs_f64(wait)
-        {
-            ctx.request_repaint_after(wait);
-        }
+        self.ask_for_frames(&ctx);
         if let Some(copied) = self.ui.take_copied() {
             ctx.copy_text(copied);
         }
@@ -485,6 +480,18 @@ impl Host {
         self.accessibility(ui, id);
         self.wake.replace(Some(ctx));
         response
+    }
+
+    /// Ask egui to come back when something is to move.
+    fn ask_for_frames(&self, ctx: &Context) {
+        let waiting = self.ui.is_held() && self.held_passes < 3;
+        if self.ui.needs_update() || self.ui.wants_frame() || waiting {
+            ctx.request_repaint();
+        } else if let Some(wait) = self.ui.next_frame()
+            && let Ok(wait) = Duration::try_from_secs_f64(wait)
+        {
+            ctx.request_repaint_after(wait);
+        }
     }
 
     fn draw(&self, ui: &Ui, rect: egui::Rect, over: LayerId) {
@@ -603,6 +610,33 @@ impl Host {
         let either = |f: fn(&egui::Response) -> bool| f(response) || over.is_some_and(f);
         let inside = either(egui::Response::contains_pointer);
         let held = either(egui::Response::is_pointer_button_down_on);
+        self.feed(ui, response.rect, (inside, held, inside), |core| {
+            if core.focus().is_some() || core.is_held() {
+                response.request_focus();
+            } else {
+                response.surrender_focus();
+            }
+        });
+
+        if over.is_some() && self.ui.focus().is_some() {
+            response.request_focus();
+        }
+
+        if inside && self.wheel(ui, response.rect, ui.input(|i| i.smooth_scroll_delta())) {
+            // Or the panel around would scroll as well.
+            ui.input_mut(|i| i.smooth_scroll_delta = egui::Vec2::ZERO);
+        }
+    }
+
+    /// Tell the interface at `rect` what the pointer did: whether it is `inside`, whether something
+    /// of the interface is `held`, and whether a press now is `pressable`, and so for it.
+    fn feed(
+        &mut self,
+        ui: &Ui,
+        rect: egui::Rect,
+        (inside, held, pressable): (bool, bool, bool),
+        mut pressed_it: impl FnMut(&tree::Ui),
+    ) {
         let (events, focused) = ui.input(|i| (i.events.clone(), i.focused));
         // Pens, their pressure and their tilt come with a later version.
         let kind = if ui.input(|i| i.any_touches()) {
@@ -612,7 +646,7 @@ impl Host {
         };
         let held_keys = to_modifiers(ui, ui.input(|i| i.modifiers));
         let at = |pos| {
-            let p = Self::point(ui, response.rect, pos);
+            let p = Self::point(ui, rect, pos);
             Pointer {
                 kind,
                 modifiers: held_keys,
@@ -652,7 +686,7 @@ impl Host {
                     let pointer = at(*pos);
                     if !*pressed {
                         out.push(Event::PointerUp { pointer, button });
-                    } else if inside {
+                    } else if pressable {
                         out.push(Event::PointerDown { pointer, button });
                     }
                 }
@@ -677,37 +711,27 @@ impl Host {
             let pressed = matches!(event, Event::PointerDown { .. });
             self.ui.event(&event);
             if pressed {
-                if self.ui.focus().is_some() || self.ui.is_held() {
-                    response.request_focus();
-                } else {
-                    response.surrender_focus();
-                }
+                pressed_it(&self.ui);
             }
         }
+    }
 
-        if over.is_some() && self.ui.focus().is_some() {
-            response.request_focus();
-        }
-
-        let scroll = ui.input(|i| i.smooth_scroll_delta());
-        if inside
-            && scroll != egui::Vec2::ZERO
-            && let Some(pos) = ui.input(|i| i.pointer.latest_pos())
-        {
-            let event = Event::Wheel {
-                position: Self::point(ui, response.rect, pos),
-                delta: Point::new(-scroll.x, -scroll.y),
+    /// Scroll by `delta` what the pointer is over in the interface at `rect`. Returns whether
+    /// something moved, or held it.
+    fn wheel(&mut self, ui: &Ui, rect: egui::Rect, delta: egui::Vec2) -> bool {
+        let Some(pos) = ui.input(|i| i.pointer.latest_pos()) else {
+            return false;
+        };
+        delta != egui::Vec2::ZERO
+            && self.ui.event(&Event::Wheel {
+                position: Self::point(ui, rect, pos),
+                delta: Point::new(-delta.x, -delta.y),
                 source: match ui.input(|i| i.scroll_source()) {
                     Some(MouseWheelSource::Trackpad) => WheelSource::Trackpad,
                     Some(MouseWheelSource::Momentum) => WheelSource::Momentum,
                     _ => WheelSource::Wheel,
                 },
-            };
-            if self.ui.event(&event) {
-                // Or the panel around would scroll as well.
-                ui.input_mut(|i| i.smooth_scroll_delta = egui::Vec2::ZERO);
-            }
-        }
+            })
     }
 
     /// Returns whether the keyboard went past the last element.

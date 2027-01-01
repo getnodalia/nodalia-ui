@@ -508,7 +508,7 @@ impl Scroll {
     }
 
     /// Where its content is, past the ends too.
-    fn shown(&self) -> f64 {
+    pub fn shown(&self) -> f64 {
         let stretch = self.stretch.get();
         self.at() + if stretch.is_finite() { stretch } else { 0.0 }
     }
@@ -638,8 +638,9 @@ impl Scroll {
         self.scroll_to(target)
     }
 
-    /// The wheel, the fingers and the keys. `line` is what an arrow moves.
-    fn event(&self, cx: &mut EventCx, event: &Event, line: f64) -> bool {
+    /// The wheel, the fingers and the keys, for an element that scrolls something of its own and keeps
+    /// [`Self::content`] and [`Self::view`]. `line` is what an arrow moves. Returns whether it was used.
+    pub fn event(&self, cx: &mut EventCx, event: &Event, line: f64) -> bool {
         self.axis_event(cx, event, line, false)
     }
 
@@ -1030,6 +1031,8 @@ struct ScrollBar {
     style: Prop<ScrollBarStyle>,
     /// While it is dragged, how far from the start of the thumb it was taken.
     grabbed: Option<f32>,
+    /// The wheel was over it, and what that started comes here.
+    pulled: bool,
     active: Signal<bool>,
     /// On their way to what `active` and the hovered of the scroll say.
     open: Fade,
@@ -1089,6 +1092,9 @@ impl Widget for ScrollBar {
             let (time, whole) = (*time as f32, self.style.get().time);
             self.open.step(self.active.get(), time, whole);
             self.near.step(self.scroll.hovered.get(), time, whole);
+            if self.pulled {
+                self.scroll.step(cx, f64::from(time));
+            }
             cx.request_paint();
             return true;
         }
@@ -1097,6 +1103,14 @@ impl Widget for ScrollBar {
             self.grabbed = None;
             return false;
         };
+        // It is beside what it scrolls, or over it.
+        self.pulled = matches!(
+            event,
+            Event::Wheel { .. } | Event::Overscroll { .. } | Event::Catch | Event::Fling(_)
+        );
+        if self.pulled {
+            return self.scroll.event(cx, event, LINE);
+        }
         match event {
             Event::PointerDown {
                 pointer,
@@ -1148,6 +1162,7 @@ pub fn scroll_bar<M>(scroll: Scroll, style: impl IntoProp<ScrollBarStyle, M>) ->
         scroll,
         style: style.into_prop(),
         grabbed: None,
+        pulled: false,
         active: Signal::new(false),
         open: Fade::default(),
         near: Fade::default(),

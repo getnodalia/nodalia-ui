@@ -35,7 +35,7 @@ use crate::{
     memory::{Options, Theme},
     os::OperatingSystem,
     output::{FullOutput, LogicOutput},
-    pass_state::PassState,
+    pass_state::{PassState, ScrollTarget},
     plugin::{self, TypedPluginHandle},
     resize, response, scroll_area, theme,
     util::IdTypeMap,
@@ -1376,6 +1376,36 @@ impl Context {
     #[inline]
     pub(crate) fn pass_state_mut<R>(&self, writer: impl FnOnce(&mut PassState) -> R) -> R {
         self.write(move |ctx| writer(&mut ctx.viewport().this_pass))
+    }
+
+    /// Take what [`crate::Ui::scroll_to_rect`] and the like asked for along `axis` (0 or 1) since
+    /// it was last taken, leaving `instead`.
+    ///
+    /// For a container that scrolls and is not a [`crate::ScrollArea`]: take what there is before
+    /// adding the contents, and put that back after taking what the contents asked for.
+    pub fn replace_scroll_target(
+        &self,
+        axis: usize,
+        instead: Option<ScrollTarget>,
+    ) -> Option<ScrollTarget> {
+        self.pass_state_mut(|state| {
+            let target = state.scroll_target.get_mut(axis)?;
+            core::mem::replace(target, instead)
+        })
+    }
+
+    /// Take what [`crate::Ui::scroll_with_delta`] asked for along `axis` (0 or 1) since it was last
+    /// taken. It is positive towards the start, as the finger goes.
+    pub fn take_scroll_delta(&self, axis: usize) -> (f32, crate::style::ScrollAnimation) {
+        self.pass_state_mut(|state| {
+            let (delta, animation) = &mut state.scroll_delta;
+            let delta = match axis {
+                0 => core::mem::take(&mut delta.x),
+                1 => core::mem::take(&mut delta.y),
+                _ => 0.0,
+            };
+            (delta, *animation)
+        })
     }
 
     /// Read-only access to the [`PassState`] from the previous pass.

@@ -27,6 +27,8 @@ CAD app Torno's code began as (SolidCraft), over the same egui 0.37.0.
 | C32 | (this repository) | nodui-kit-core | a number field can count what is written only at the end (Escape forgets it), be dragged only to the sides and at other paces, be aligned and light its text under the pointer | original Nodui component | the figures of Toma's properties and its timecodes work that way | Nodalia |
 | C33 | (this repository) | nodui-kit-egui | a control hears Escape before egui takes the keyboard from it | original Nodui component | Escape in a number that counts at the end kept what was written | Nodalia |
 | C34 | (this repository) | nodui-kit-core | a number field draws another text that is as wide as the one before | original Nodui component | A number set from outside went on showing the old one when both were as wide | Nodalia |
+| C35 | (this repository) | nodui-kit-core | the wheel and the fingers over a scroll bar move what it scrolls | original Nodui component | beside a list they did nothing there | Nodalia |
+| C36 | (this repository) | nodui-kit-core, nodui-kit-egui | `Pane`: a part of an egui window that scrolls up and down, with the inertia, the bounce and the bar of the core; `Scroll::event` and `Scroll::shown` are public | original Nodui component | a panel can leave `egui::ScrollArea` before its contents leave egui | Nodalia |
 | C24 | (this repository) | nodui-kit-core | the accessibility tree leaves out a text that only repeats the name of what it is in | original Nodui component | a screen reader read the name of each button twice | Nodalia |
 | C23 | (this repository) | nodui-kit-core, nodui-kit-egui | `Ui::set_usable`: a host in a disabled part of a window is disabled too, and faded once | original Nodui component | a control of the kit's own among egui's has to stop with them | Nodalia |
 | C22 | (this repository) | nodui-kit-egui | a host given less than no room shows nothing | original Nodui component | a squeezed panel comes out smaller than its margins, and the engine stops the app on a negative size in debug builds | Nodalia |
@@ -94,6 +96,7 @@ CAD app Torno's code began as (SolidCraft), over the same egui 0.37.0.
 | E42 | (this repository) | egui | a shift-click or a drag starts a new column for up and down | not proposed | they went back to the column of before the mouse moved the caret; found the same way | Nodalia |
 | E43 | (this repository) | egui, egui-winit | `set_wintab_pens`: an app can ask for WinTab pens (winit W34), for tablet drivers used with Windows Ink off | not proposed | drawing tablets as Lienzo supported them, now for every app | Nodalia |
 | E44 | (this repository) | epaint | separate text and emoji presentation in the face cache and prefer an installed color face for emoji | not proposed | Arco digits, hearts and signs hid color keycaps, selectors and joined sequences | Nodalia |
+| E45 | (this repository) | egui | `Context::replace_scroll_target` and `take_scroll_delta`: a container that is not a `ScrollArea` can answer `scroll_to_rect` and the like | not proposed | nodui-kit-egui's `Pane` (C36) | Nodalia |
 
 E1 changes from `e7e37ad`: the hooks are installed in `init_native`, so `create_native` uses them too, and a
 unit test covers installing and replacing them. E2+E3 is the same change as `b02321d` with a `surface_fit`

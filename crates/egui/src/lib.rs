@@ -525,6 +525,7 @@ pub use self::{
     load::SizeHint,
     memory::{FocusDirection, Memory, Options, Theme, ThemePreference},
     painter::Painter,
+    pass_state::ScrollTarget,
     plugin::Plugin,
     response::{InnerResponse, Response},
     sense::Sense,

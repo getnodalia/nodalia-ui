@@ -18,7 +18,7 @@ always a line of ours: many are ports of other people's patches (`PATCHES.md`, `
 |---|--:|--:|--:|---|
 | `ecolor` | 1,845 | 1,845 | 0 | derived |
 | `eframe` | 16,025 | 11,761 | 4,264 | derived |
-| `egui` | 70,713 | 59,243 | 11,470 | derived |
+| `egui` | 70,744 | 59,242 | 11,502 | derived |
 | `egui-wgpu` | 4,748 | 3,325 | 1,423 | derived |
 | `egui-winit` | 15,301 | 3,515 | 11,786 | derived |
 | `egui_demo_app` | 2,972 | 2,972 | 0 | derived |
@@ -31,12 +31,12 @@ always a line of ours: many are ports of other people's patches (`PATCHES.md`, `
 | `emath` | 5,056 | 5,056 | 0 | derived |
 | `epaint` | 23,571 | 18,731 | 4,840 | derived |
 | `epaint_default_fonts` | 114 | 114 | 0 | derived |
-| `nodui-kit-core` | 19,789 | 0 | 19,789 | **own** |
-| `nodui-kit-egui` | 4,977 | 0 | 4,977 | **own** |
+| `nodui-kit-core` | 19,827 | 0 | 19,827 | **own** |
+| `nodui-kit-egui` | 5,698 | 0 | 5,698 | **own** |
 | `winit` | 83,108 | 59,929 | 23,179 | derived |
-| All | 277,072 | 195,146 | 81,926 | 24,766 own |
+| All | 277,862 | 195,145 | 82,717 | 25,525 own |
 
-70.4 % of the lines are as upstream wrote them; 8.9 % are in parts of our own.
+70.2 % of the lines are as upstream wrote them; 9.2 % are in parts of our own.
 <!-- /table -->
 
 ## By module

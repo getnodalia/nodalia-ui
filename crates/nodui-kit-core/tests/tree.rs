@@ -1493,6 +1493,29 @@ fn a_scroll_bar_opens_little_by_little_and_then_costs_nothing() {
 }
 
 #[test]
+fn a_scroll_moves_with_the_wheel_over_its_bar_too() {
+    let bar = Scroll::default();
+    let rows = list(100_usize, 10.0, bar.clone(), |i| text(format!("{i}")));
+    let mut ui = ui(row([rows.flex(1.0), scroll_bar(bar.clone(), BAR)]));
+    let mut now = 1.0;
+    ui.tick(now);
+    ui.update();
+    let roll = |ui: &mut Ui, y, source| {
+        ui.event(&Event::Wheel {
+            position: Point::new(W as f32 - 1.0, 50.0),
+            delta: Point::new(0.0, y),
+            source,
+        })
+    };
+    assert!(roll(&mut ui, 40.0, WheelSource::Wheel));
+    assert_eq!(bar.offset.get(), 40.0);
+    // Thrown at the start it bounces once, as over the list.
+    assert!(roll(&mut ui, -90.0, WheelSource::Momentum));
+    assert!(settle(&mut ui, &mut now) > 2);
+    assert_eq!((bar.offset.get(), bar.stretch.get()), (0.0, 0.0));
+}
+
+#[test]
 fn what_comes_under_a_still_pointer_knows_it() {
     let offset = Signal::new(0.0);
     let mut ui = ui(list(100_usize, 20.0, offset.clone(), |i| {
