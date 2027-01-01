@@ -20,7 +20,7 @@ pub struct Area {
 }
 
 /// What an [`Area`] showed.
-pub struct Shown<R> {
+pub struct Scrolled<R> {
     pub inner: R,
     pub inner_rect: Rect,
     pub offset: egui::Vec2,
@@ -119,7 +119,7 @@ impl Area {
         height: f32,
         rows: usize,
         contents: impl FnOnce(&mut Ui, Range<usize>) -> R,
-    ) -> Shown<R> {
+    ) -> Scrolled<R> {
         let each = height + ui.spacing().item_spacing.y;
         self.show(ui, |ui| {
             let place = ui.max_rect();
@@ -141,7 +141,7 @@ impl Area {
         })
     }
 
-    pub fn show<R>(self, ui: &mut Ui, contents: impl FnOnce(&mut Ui) -> R) -> Shown<R> {
+    pub fn show<R>(self, ui: &mut Ui, contents: impl FnOnce(&mut Ui) -> R) -> Scrolled<R> {
         let (ctx, id) = (ui.ctx().clone(), ui.make_persistent_id(self.salt));
         let mut bar = scroll_bar_style(ui.visuals().text_color());
         if !self.bar {
@@ -199,7 +199,7 @@ impl Area {
             pane.scroll().offset.get() as f32,
         );
         PANES.with_borrow_mut(|panes| *panes.get(&ctx, id, |_| true, || None) = Some(pane));
-        Shown {
+        Scrolled {
             inner: shown.inner,
             inner_rect: shown.rect,
             offset,

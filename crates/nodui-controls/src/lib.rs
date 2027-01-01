@@ -38,7 +38,7 @@ mod spot;
 pub mod sum;
 mod swatch;
 
-pub use area::Area;
+pub use area::{Area, Scrolled};
 pub use button::{Button, Controls};
 pub use combo::Combo;
 pub use dialog::{Dialog, Opened, dialog_open, escape_closes};
