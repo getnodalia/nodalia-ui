@@ -88,6 +88,7 @@ pub struct Host {
     held_passes: u8,
     /// The text the input method writes in, and how many there were. The system is told when it is another.
     writing: (Option<NodeId>, u64),
+    keeps_tab: bool,
 }
 
 /// The shapes of an element, kept until it is painted again.
@@ -356,7 +357,14 @@ impl Host {
             window_focused: false,
             held_passes: 0,
             writing: (None, 0),
+            keeps_tab: false,
         }
+    }
+
+    /// Whether a Tab that nothing in it uses leaves the keyboard here, for the app to do something else
+    /// with it.
+    pub fn keep_tab(&mut self, on: bool) {
+        self.keeps_tab = on;
     }
 
     /// What the last [`Self::show`] had to do.
@@ -801,7 +809,7 @@ impl Host {
                 // egui's.
                 ui.memory_mut(|m| m.move_focus(way));
             }
-            if tab && !used {
+            if tab && !used && !self.keeps_tab {
                 left = true;
                 let direction = if modifiers.shift {
                     FocusDirection::Previous

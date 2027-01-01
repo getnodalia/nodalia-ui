@@ -106,6 +106,7 @@ impl Combo {
             cut: true,
             middle: false,
             toggles: false,
+            start: 0.0,
             end,
         };
         let open_ink = open.then_some(rest.fg_stroke.color);

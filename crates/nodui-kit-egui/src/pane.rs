@@ -380,9 +380,10 @@ impl Pane {
         let strips = [pos2(seen.left(), corner.y), pos2(corner.x, seen.top())];
         let mut on_bar = false;
         for (axis, (scroll, from)) in self.scrolls.iter().zip(strips).enumerate() {
-            if scroll.content.get() > scroll.view.get() {
+            if style.width > 0.0 && scroll.content.get() > scroll.view.get() {
                 let strip = egui::Rect::from_min_max(from, seen.max);
                 let bar = ui.interact(strip, id.with(("bar", axis)), Sense::click_and_drag());
+                bar.widget_info(|| egui::WidgetInfo::new(egui::Role::ScrollBar));
                 on_bar |= bar.is_pointer_button_down_on();
             }
         }

@@ -36,7 +36,11 @@ pub struct Button {
     small: bool,
     /// Room at the end for a sign, which goes over it.
     sign: f32,
+    before: Option<(Vec2, Drawing)>,
 }
+
+/// Draws something in a place.
+type Drawing = Box<dyn FnOnce(&egui::Painter, egui::Rect)>;
 
 impl Button {
     pub fn new(name: impl Into<WidgetText>) -> Self {
@@ -50,6 +54,7 @@ impl Button {
             min: Vec2::ZERO,
             small: false,
             sign: 0.0,
+            before: None,
         }
     }
 
@@ -103,6 +108,17 @@ impl Button {
         self
     }
 
+    /// Has something before its name, like the column of the marks of a menu: a place of this size, where
+    /// `draw` draws.
+    pub fn before(
+        mut self,
+        size: Vec2,
+        draw: impl FnOnce(&egui::Painter, egui::Rect) + 'static,
+    ) -> Self {
+        self.before = Some((size, Box::new(draw)));
+        self
+    }
+
     pub(super) fn sign_room(mut self, width: f32) -> Self {
         self.sign = width;
         self
@@ -125,7 +141,8 @@ pub(super) struct Setup {
     pub cut: bool,
     pub middle: bool,
     pub toggles: bool,
-    /// Room at the end for a sign, which goes over the button.
+    /// Room at the start and at the end for what goes over the button.
+    pub start: f32,
     pub end: f32,
 }
 
@@ -182,13 +199,16 @@ fn build(setup: Setup, look: &Signal<Look>, chosen: &Signal<bool>, pressed: &Sig
                 move || faint.with(|l| l.faint),
             );
             let room = || view::empty().flex(1.0);
+            let start = || view::sized(Some(setup.start), None, view::empty());
             let parts = match (setup.cut, setup.middle) {
                 (true, _) => vec![
+                    start(),
                     name.flex(1.0),
                     view::sized(Some(setup.end), None, view::empty()),
                 ],
                 (false, true) => vec![room(), name, room()],
                 (false, false) => vec![
+                    start(),
                     name,
                     room(),
                     beside,
@@ -343,11 +363,14 @@ impl Widget for Button {
             } else {
                 BETWEEN + wide(&beside).x
             };
-        let full = (vec2(text.x + end, text.y) + 2.0 * pad).max(least);
+        let (start, high) = self.before.as_ref().map_or((0.0, 0.0), |(size, _)| {
+            (size.x + spacing.icon_spacing, size.y)
+        });
+        let full = (vec2(start + text.x + end, text.y.max(high)) + 2.0 * pad).max(least);
         let room = room(ui);
         let size = vec2(full.x.min(room), full.y);
         let middle = beside.is_empty()
-            && sign == 0.0
+            && start + sign == 0.0
             && (ui.layout().horizontal_placement() != egui::Align::Min || self.min.x > 0.0);
 
         let style = ui.visuals();
@@ -398,11 +421,16 @@ impl Widget for Button {
             cut,
             middle,
             toggles: self.chosen.is_some(),
+            start,
             end: sign,
         };
 
         let id = ui.next_auto_id();
         let mut response = show(ui, id, size, setup, look, chosen);
+        if let Some((size, draw)) = self.before {
+            let middle = response.rect.left_center() + vec2(pad.x + size.x / 2.0, 0.0);
+            draw(ui.painter(), egui::Rect::from_center_size(middle, size));
+        }
         if cut {
             response = response.on_hover_text(&*name);
         }
@@ -504,5 +532,34 @@ impl Controls for Ui {
             response.mark_changed();
         }
         response
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Button;
+    use core::cell::Cell;
+    use egui::{Rect, vec2};
+    use egui_kittest::Harness;
+    use std::rc::Rc;
+
+    #[test]
+    fn what_goes_before_a_name_has_its_own_room() {
+        let places = Rc::new(Cell::new((Rect::NOTHING, Rect::NOTHING, 0.0)));
+        let told = Rc::clone(&places);
+        Harness::new_ui(move |ui| {
+            let sign = Rc::new(Cell::new(Rect::NOTHING));
+            let seen = Rc::clone(&sign);
+            let size = vec2(12.0, 12.0);
+            let with = ui.add(Button::new("Red").before(size, move |_, at| seen.set(at)));
+            let without = ui.add(Button::new("Red"));
+            let more = with.rect.width() - without.rect.width();
+            told.set((with.rect, sign.get(), more));
+        })
+        .run();
+        let (button, sign, more) = places.get();
+        assert!(button.contains_rect(sign));
+        assert_eq!(sign.size(), vec2(12.0, 12.0));
+        assert!(more > 12.0, "{more} more for a sign 12 wide");
     }
 }

@@ -38,6 +38,8 @@ pub struct Field<'a> {
     limit: usize,
     margin: Option<Margin>,
     bare: bool,
+    fixed: bool,
+    tab: bool,
 }
 
 impl<'a> Field<'a> {
@@ -55,7 +57,21 @@ impl<'a> Field<'a> {
             limit: usize::MAX,
             margin: None,
             bare: false,
+            fixed: false,
+            tab: false,
         }
+    }
+
+    /// Its text can be chosen and copied, and not changed.
+    pub fn read_only(mut self, fixed: bool) -> Self {
+        self.fixed = fixed;
+        self
+    }
+
+    /// Tab does not take the keyboard to what comes next: the app does something else with it.
+    pub fn keeps_tab(mut self) -> Self {
+        self.tab = true;
+        self
     }
 
     /// Lines without limit, in a field that grows with them from `rows`.
@@ -128,6 +144,7 @@ struct Setup {
     family: Family,
     rows: Option<usize>,
     limit: usize,
+    fixed: bool,
     pad: Point,
 }
 
@@ -237,6 +254,7 @@ fn build(
         .hint(move || hint.with(|l| Rc::clone(&l.hint)))
         .padding(setup.pad)
         .limit(setup.limit)
+        .read_only(setup.fixed)
         .caret_width(1.5)
         .on_submit(move || sent.set(true));
     if let Some(rows) = setup.rows {
@@ -358,6 +376,7 @@ impl Widget for Field<'_> {
             family: family(&font.family),
             rows: self.rows,
             limit: self.limit,
+            fixed: self.fixed,
             pad: Point::new(sides, above),
         };
         FIELDS.with_borrow_mut(|all| {
@@ -377,6 +396,7 @@ impl Widget for Field<'_> {
             };
             let kept = kept(all, &ctx, id, setup, &look, self.text.as_str());
             kept.sent.set(false);
+            kept.host.keep_tab(self.tab);
             kept.writer.take(ui.ctx(), id, &kept.text, &kept.selection);
             let before = kept.selection.get();
             let mut place = ui.new_child(
@@ -483,6 +503,33 @@ mod tests {
         h.event(egui::Event::Text("B".into()));
         h.run();
         assert_eq!(h.state().0, "B");
+    }
+
+    #[test]
+    fn tab_stays_in_one_that_keeps_it_and_a_fixed_one_does_not_change() {
+        let shown = |keeps: bool, fixed: bool| {
+            let mut h = Harness::new_ui_state(
+                move |ui, text: &mut (String, String)| {
+                    let field = Field::line(&mut text.0)
+                        .id_salt((keeps, fixed))
+                        .read_only(fixed);
+                    let field = if keeps { field.keeps_tab() } else { field };
+                    crate::named(ui.add(field), "First");
+                    crate::named(ui.add(Field::line(&mut text.1)), "Second");
+                },
+                ("a".to_owned(), String::new()),
+            );
+            h.get_by_label("First").click();
+            h.run();
+            h.event(egui::Event::Text("b".into()));
+            h.key_press(Key::Tab);
+            h.run();
+            let at = h.get_by_label("Second").accesskit_node().is_focused();
+            (h.state().0.clone(), at)
+        };
+        assert_eq!(shown(false, false), ("ab".to_owned(), true));
+        assert_eq!(shown(true, false), ("ab".to_owned(), false));
+        assert_eq!(shown(false, true), ("a".to_owned(), true));
     }
 
     /// Takes digits and nothing else.

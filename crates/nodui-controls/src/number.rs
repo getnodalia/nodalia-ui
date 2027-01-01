@@ -33,6 +33,10 @@ pub struct Number<'a> {
     parse: Parse,
     id: Option<Id>,
     hot: Option<Hot>,
+    /// It counts what is written at the end, and not as it is typed.
+    at_the_end: bool,
+    /// What is out of its range stays there until somebody changes it.
+    lenient: bool,
 }
 
 /// A figure in the text of a panel: it counts what is written at the end, and not as it is typed.
@@ -71,6 +75,8 @@ impl<'a> Number<'a> {
             parse: Rc::new(crate::sum::read),
             id: None,
             hot: None,
+            at_the_end: false,
+            lenient: false,
         }
     }
 
@@ -81,6 +87,20 @@ impl<'a> Number<'a> {
 
     pub fn hot(mut self, hot: Hot) -> Self {
         self.hot = Some(hot);
+        self.at_the_end = true;
+        self.lenient = true;
+        self
+    }
+
+    /// What is written counts when it is done, and not as it is typed.
+    pub fn at_the_end(mut self) -> Self {
+        self.at_the_end = true;
+        self
+    }
+
+    /// It shows what is out of its range as it is; only what somebody sets goes inside it.
+    pub fn lenient(mut self) -> Self {
+        self.lenient = true;
         self
     }
 
@@ -157,6 +177,7 @@ struct Setup {
     separator: char,
     colors: FieldColors,
     hot: bool,
+    at_the_end: bool,
     lit: Option<Color>,
     /// The line under it, when it is lit.
     line: Option<Color>,
@@ -219,6 +240,9 @@ impl Kept {
                 let parse = Rc::clone(&parse.borrow().1);
                 parse(&text, was)
             });
+        if setup.at_the_end {
+            field = field.at_the_end();
+        }
         if setup.hot {
             let align = if setup.placed {
                 Align::Start
@@ -226,7 +250,6 @@ impl Kept {
                 Align::Center
             };
             field = field
-                .at_the_end()
                 .sideways()
                 .paces(hot::PACES.0, hot::PACES.1)
                 .align(align)
@@ -360,6 +383,7 @@ impl Number<'_> {
                 caret: color(style.text_cursor.stroke.color),
             },
             hot: self.hot.is_some(),
+            at_the_end: self.at_the_end,
             lit: self.hot.as_ref().and_then(|h| h.lit).map(color),
             line: self
                 .hot
@@ -425,8 +449,7 @@ impl Number<'_> {
         );
         let (setup, look) = (self.setup(ui, &font), self.look(ui));
         let was = (self.value)(None);
-        // a figure may show what it could not be set to
-        let value = if self.hot.is_some() {
+        let value = if self.lenient {
             was
         } else {
             was.max(self.range.0).min(self.range.1)
@@ -478,7 +501,7 @@ impl Number<'_> {
                 kept.follow_drag(&mut response, value);
             }
             let now = kept.value.get();
-            if now != value || (self.hot.is_none() && now != was) {
+            if now != value || (!self.lenient && now != was) {
                 (self.value)(Some(now));
                 response.mark_changed();
                 ui.ctx().request_repaint();
@@ -620,6 +643,36 @@ mod tests {
         h.key_press(Key::Enter);
         h.run();
         assert_eq!((*h.state(), shown(&h).as_deref()), (12, Some("12")));
+    }
+
+    #[test]
+    fn to_show_what_is_out_of_its_range_changes_nothing_if_it_is_lenient() {
+        let mut h = harness(900, |ui, v: &mut i64| {
+            ui.add(Number::new(v).range(0..=600).lenient())
+        });
+        h.run();
+        assert_eq!((*h.state(), shown(&h).as_deref()), (900, Some("900")));
+        h.get_by_label("Size").click();
+        h.run();
+        h.event(egui::Event::Text("800".into()));
+        h.key_press(Key::Enter);
+        h.run();
+        assert_eq!(*h.state(), 600);
+    }
+
+    #[test]
+    fn what_is_written_can_wait_until_it_is_done() {
+        let mut h = harness(10, |ui, v: &mut i64| {
+            ui.add(Number::new(v).range(0..=600).at_the_end())
+        });
+        h.get_by_label("Size").click();
+        h.run();
+        h.event(egui::Event::Text("200".into()));
+        h.run();
+        assert_eq!(*h.state(), 10);
+        h.key_press(Key::Enter);
+        h.run();
+        assert_eq!(*h.state(), 200);
     }
 
     #[test]
