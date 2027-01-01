@@ -3,7 +3,7 @@
 //! They look as the style of the `Ui` they are in says, so the same one fits a panel and a menu, and
 //! they answer with the response of any other control.
 
-use super::look::Edge;
+use super::look::{Edge, tick};
 use super::mark::{Check, Pressed as _, Radio};
 use super::{Shelf, color, family};
 use core::cell::RefCell;
@@ -36,11 +36,16 @@ pub struct Button {
     small: bool,
     /// Room at the end for a sign, which goes over it.
     sign: f32,
-    before: Option<(Vec2, Drawing)>,
+    before: Vec<(Vec2, Drawing)>,
+    /// Whether what it stands for is on, if it can be.
+    ticked: Option<bool>,
 }
 
 /// Draws something in a place.
 type Drawing = Box<dyn FnOnce(&egui::Painter, egui::Rect)>;
+
+/// The column of the ticks of a menu.
+const TICK: Vec2 = Vec2::splat(14.0);
 
 impl Button {
     pub fn new(name: impl Into<WidgetText>) -> Self {
@@ -54,7 +59,8 @@ impl Button {
             min: Vec2::ZERO,
             small: false,
             sign: 0.0,
-            before: None,
+            before: Vec::new(),
+            ticked: None,
         }
     }
 
@@ -108,14 +114,24 @@ impl Button {
         self
     }
 
-    /// Has something before its name, like the column of the marks of a menu: a place of this size, where
-    /// `draw` draws.
+    /// One of a menu with a column for ticks: it has its room, and a tick there while it is on.
+    pub fn ticked(mut self, on: Option<bool>) -> Self {
+        self.ticked = on;
+        self.before(TICK, move |painter, place| {
+            if on == Some(true) {
+                let ink = painter.ctx().global_style().visuals.text_color();
+                tick(painter, place.center(), ink);
+            }
+        })
+    }
+
+    /// Has something before its name: a place of this size, where `draw` draws.
     pub fn before(
         mut self,
         size: Vec2,
         draw: impl FnOnce(&egui::Painter, egui::Rect) + 'static,
     ) -> Self {
-        self.before = Some((size, Box::new(draw)));
+        self.before.push((size, Box::new(draw)));
         self
     }
 
@@ -363,9 +379,13 @@ impl Widget for Button {
             } else {
                 BETWEEN + wide(&beside).x
             };
-        let (start, high) = self.before.as_ref().map_or((0.0, 0.0), |(size, _)| {
-            (size.x + spacing.icon_spacing, size.y)
-        });
+        let gap = spacing.icon_spacing;
+        let (start, high) = self
+            .before
+            .iter()
+            .fold((0.0, 0.0_f32), |(wide, high), (size, _)| {
+                (wide + size.x + gap, high.max(size.y))
+            });
         let full = (vec2(start + text.x + end, text.y.max(high)) + 2.0 * pad).max(least);
         let room = room(ui);
         let size = vec2(full.x.min(room), full.y);
@@ -427,9 +447,17 @@ impl Widget for Button {
 
         let id = ui.next_auto_id();
         let mut response = show(ui, id, size, setup, look, chosen);
-        if let Some((size, draw)) = self.before {
-            let middle = response.rect.left_center() + vec2(pad.x + size.x / 2.0, 0.0);
+        let mut from = response.rect.left_center() + vec2(pad.x, 0.0);
+        for (size, draw) in self.before {
+            let middle = from + vec2(size.x / 2.0, 0.0);
             draw(ui.painter(), egui::Rect::from_center_size(middle, size));
+            from.x += size.x + gap;
+        }
+        if let Some(on) = self.ticked
+            && ui.ctx().has_accesskit_node(response.id)
+        {
+            ui.ctx()
+                .accesskit_node_builder(response.id, |node| node.set_toggled(on.into()));
         }
         if cut {
             response = response.on_hover_text(&*name);
@@ -458,6 +486,12 @@ pub trait Controls {
         name: impl Into<WidgetText>,
         contents: impl FnOnce(&mut Ui) -> R,
     ) -> InnerResponse<Option<R>>;
+    /// The same, opened by a button that is not only a name.
+    fn menu_of<R>(
+        &mut self,
+        button: Button,
+        contents: impl FnOnce(&mut Ui) -> R,
+    ) -> InnerResponse<Option<R>>;
     /// Words that are no button, in a menu.
     fn note(&mut self, words: impl Into<WidgetText>) -> Response;
     /// A [`Check`].
@@ -483,7 +517,15 @@ impl Controls for Ui {
         name: impl Into<WidgetText>,
         contents: impl FnOnce(&mut Self) -> R,
     ) -> InnerResponse<Option<R>> {
-        super::menu::show(self, name.into(), contents)
+        super::menu::show(self, Button::new(name), contents)
+    }
+
+    fn menu_of<R>(
+        &mut self,
+        button: Button,
+        contents: impl FnOnce(&mut Self) -> R,
+    ) -> InnerResponse<Option<R>> {
+        super::menu::show(self, button, contents)
     }
 
     fn check(&mut self, on: &mut bool, words: impl Into<WidgetText>) -> Response {
@@ -540,8 +582,31 @@ mod tests {
     use super::Button;
     use core::cell::Cell;
     use egui::{Rect, vec2};
-    use egui_kittest::Harness;
+    use egui_kittest::{
+        Harness,
+        kittest::{NodeT as _, Queryable as _},
+    };
     use std::rc::Rc;
+
+    #[test]
+    fn a_tick_is_told_and_keeps_its_column_when_there_is_none() {
+        let mut wide = [0.0; 3];
+        let mut h = Harness::new_ui(|ui| {
+            for (wide, on) in wide.iter_mut().zip([None, Some(false), Some(true)]) {
+                let r = ui.add(Button::new("Snap").ticked(on));
+                *wide = r.rect.width();
+            }
+        });
+        h.run();
+        let told: Vec<_> = h
+            .get_all_by_role(egui::Role::Button)
+            .map(|b| b.accesskit_node().toggled())
+            .collect();
+        assert_eq!(told, [None, Some(false.into()), Some(true.into())]);
+        drop(h);
+        let [first, ..] = wide;
+        assert_eq!(wide, [first; 3]);
+    }
 
     #[test]
     fn what_goes_before_a_name_has_its_own_room() {

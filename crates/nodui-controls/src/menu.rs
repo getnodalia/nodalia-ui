@@ -6,23 +6,21 @@ use super::button::padding;
 use crate::look::{Way, chevron};
 use egui::containers::menu::{MenuConfig, MenuState, SubMenu, is_in_menu};
 use egui::response::Flags;
-use egui::{
-    InnerResponse, PointerButton, Popup, Response, Ui, UiKind, UiStackInfo, WidgetText, pos2,
-};
+use egui::{InnerResponse, PointerButton, Popup, Response, Ui, UiKind, UiStackInfo, pos2};
 
 /// The side of the sign that says there is another menu.
 const SIGN: f32 = 10.0;
 
 pub(super) fn show<R>(
     ui: &mut Ui,
-    name: WidgetText,
+    button: Button,
     contents: impl FnOnce(&mut Ui) -> R,
 ) -> InnerResponse<Option<R>> {
     if is_in_menu(ui) {
-        return next(ui, name, contents);
+        return next(ui, button, contents);
     }
     let popup = ui.next_auto_id().with("popup");
-    let response = lit(ui, Popup::is_id_open(ui.ctx(), popup), Button::new(name));
+    let response = lit(ui, Popup::is_id_open(ui.ctx(), popup), button);
     let around = MenuConfig::find(ui);
     // its own, for that of a bar says that what is in it is one
     let config = MenuConfig::new()
@@ -38,12 +36,12 @@ pub(super) fn show<R>(
 
 fn next<R>(
     ui: &mut Ui,
-    name: WidgetText,
+    button: Button,
     contents: impl FnOnce(&mut Ui) -> R,
 ) -> InnerResponse<Option<R>> {
     let menu = SubMenu::id_from_widget_id(ui.next_auto_id());
     let open = MenuState::from_ui(ui, |state, _| state.open_item == Some(menu));
-    let mut response = lit(ui, open, Button::new(name).sign_room(SIGN));
+    let mut response = lit(ui, open, button.sign_room(SIGN));
     // A slow press is one of the pointer too: taken for a press of the keyboard, it would close the menu.
     if response.contains_pointer() && !response.clicked_by(PointerButton::Primary) {
         response.flags.remove(Flags::FAKE_PRIMARY_CLICKED);

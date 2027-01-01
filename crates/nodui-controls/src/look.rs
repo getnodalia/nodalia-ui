@@ -211,6 +211,15 @@ pub(crate) fn chevron(painter: &Painter, middle: egui::Pos2, side: f32, way: Way
     );
 }
 
+/// The sign of what is on, in a menu.
+pub(crate) fn tick(painter: &Painter, middle: egui::Pos2, ink: Color32) {
+    let at = |x: f32, y: f32| middle + egui::vec2(x, y);
+    painter.line(
+        vec![at(-4.0, 0.5), at(-1.0, 3.5), at(4.5, -3.0)],
+        egui::Stroke::new(1.6, ink),
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Edge, Family, Look, PressState, Words, family};
