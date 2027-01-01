@@ -127,6 +127,12 @@ impl<'a> Number<'a> {
         self
     }
 
+    /// How it is shown; what a text means stays as it was.
+    pub fn shows(mut self, format: impl Fn(f64) -> String + 'static) -> Self {
+        self.format = Some(Rc::new(format));
+        self
+    }
+
     /// How it is shown and what a text means, given the number there was before it was written.
     pub fn reads(
         mut self,
@@ -594,6 +600,26 @@ mod tests {
         h.key_press_modifiers(Modifiers::NONE, Key::ArrowUp);
         h.run();
         assert_eq!(*h.state(), 1.6);
+    }
+
+    #[test]
+    fn what_it_shows_can_be_written_over_with_a_plain_number() {
+        let auto = |v: f64| {
+            if v == 0.0 {
+                "Auto".to_owned()
+            } else {
+                v.to_string()
+            }
+        };
+        let mut h = harness(0, move |ui, v: &mut i64| ui.add(Number::new(v).shows(auto)));
+        h.run();
+        assert_eq!(shown(&h).as_deref(), Some("Auto"));
+        h.get_by_label("Size").click();
+        h.run();
+        h.event(egui::Event::Text("12".into()));
+        h.key_press(Key::Enter);
+        h.run();
+        assert_eq!((*h.state(), shown(&h).as_deref()), (12, Some("12")));
     }
 
     #[test]
