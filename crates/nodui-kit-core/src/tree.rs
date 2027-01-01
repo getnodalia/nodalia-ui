@@ -67,6 +67,12 @@ pub trait Widget: 'static {
         None
     }
 
+    /// Whether the control inside the element is the element itself to whoever reads it: it is then said to
+    /// be as large as the element.
+    fn is_its_content(&self) -> bool {
+        false
+    }
+
     /// Describe a virtual outline child by its stable key, when applicable.
     fn tree_item(&self, _key: u64) -> Option<Semantics> {
         None
@@ -1270,11 +1276,19 @@ impl Ui {
             };
             if let Some(semantics) = info.filter(|s| !repeated(s)) {
                 let parent = above.map(|a| a.id);
+                // Up to the one it is in, which has a node of its own.
+                let up = core::iter::successors(node.parent, |p| self.node(*p)?.parent);
+                let up = up.take_while(|p| Some(*p) != parent);
+                let itself = up.filter_map(|p| self.node(p));
+                let itself = itself
+                    .filter(|n| n.widget.as_ref().is_some_and(|w| w.is_its_content()))
+                    .last();
+                let shape = itself.unwrap_or(node);
                 inside.insert(id, nodes.len());
                 nodes.push(SemanticNode {
                     id,
                     parent,
-                    bounds: Rect::from_size(node.origin, node.size).intersect(&node.clip),
+                    bounds: Rect::from_size(shape.origin, shape.size).intersect(&shape.clip),
                     focused: self.focus == Some(id),
                     focusable: node.enabled && widget.is_some_and(|w| w.focusable()),
                     enabled: node.enabled,

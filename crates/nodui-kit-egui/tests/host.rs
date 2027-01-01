@@ -14,8 +14,8 @@ use nodui_kit_core::overlay::{OverlayKind, Placement};
 use nodui_kit_core::reactive::Signal;
 use nodui_kit_core::scene::{Color, Family, Painter, Stroke, TextStyle};
 use nodui_kit_core::view::{
-    FrameStyle, Scroll, SliderStyle, button, column, enabled, frame, list, menu_item, popup, sized,
-    slider, styled_text, text, toggle,
+    FrameStyle, Scroll, SliderStyle, Writing, button, column, enabled, frame, list, menu_item,
+    number_field, popup, sized, slider, styled_text, text, toggle,
 };
 use nodui_kit_egui::Host;
 
@@ -611,6 +611,27 @@ fn a_control_that_takes_the_whole_host_goes_by_its_id() {
         data: None,
     })]);
     assert_eq!(count.get(), 1);
+}
+
+/// A number has a field inside while it is written, which is smaller, and it is still the same control.
+#[test]
+fn a_number_goes_by_the_id_of_its_host_while_it_is_written_too() {
+    let writing = Writing::default();
+    let field = number_field(Signal::new(5.0)).writing(writing.clone());
+    let mut app = App::new(Host::new(field.view()));
+    app.ctx.enable_accesskit();
+    app.pass(vec![]);
+    let mut named = |role| {
+        let tree = app.pass(vec![]).platform_output.accesskit_update;
+        let tree = tree.expect("on");
+        let ids: Vec<_> = find(&tree, role).map(|(id, _)| *id).collect();
+        ids
+    };
+    let number = named(Role::SpinButton);
+    assert_eq!(number.len(), 1);
+    writing.on.set(true);
+    named(Role::TextInput);
+    assert_eq!(named(Role::TextInput), number);
 }
 
 #[test]

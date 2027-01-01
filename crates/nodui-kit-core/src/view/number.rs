@@ -341,6 +341,10 @@ impl Widget for NumberBox {
         semantics.value = Some(self.number.shown());
         Some(semantics)
     }
+
+    fn is_its_content(&self) -> bool {
+        self.number.writing.on.get()
+    }
 }
 
 /// A number that is dragged, stepped with the arrows or written after a click. See [`number_field`].
