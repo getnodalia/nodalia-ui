@@ -10,7 +10,7 @@ use nodui_kit_core::scene::{Color, Command, FixedMeasurer, TextStyle};
 use nodui_kit_core::text::Selection;
 use nodui_kit_core::tree::Ui;
 use nodui_kit_core::view::{
-    FrameStyle, NumberField, View, Writing, column, empty, frame, number_field,
+    Align, FrameStyle, NumberField, View, Writing, column, empty, frame, number_field,
 };
 
 fn form(start: f64, autofocus: bool) -> (Ui, Signal<f64>) {
@@ -263,4 +263,87 @@ fn who_shows_it_knows_what_is_written_and_can_choose_a_part() {
     writing.selection.set(Selection::new(1, 2));
     type_text(&mut ui, "9");
     assert_eq!(value.get(), 19.0);
+}
+
+/// As `form`, with what `with` adds to the field.
+fn form_with(start: f64, with: impl FnOnce(NumberField) -> NumberField) -> (Ui, Signal<f64>) {
+    let value = Signal::new(start);
+    let field = number_field(value.clone())
+        .label("Height")
+        .speed(0.5)
+        .style(TextStyle::new(10.0))
+        .size(Size::new(40.0, 20.0));
+    let view: View = column([with(field).view()]);
+    let mut ui = Ui::new(view, Size::new(100.0, 50.0), Rc::new(FixedMeasurer));
+    ui.set_apple_keys(false);
+    ui.update();
+    (ui, value)
+}
+
+fn click(ui: &mut Ui) {
+    pointer(ui, 10.0, Some(true), false);
+    pointer(ui, 10.0, Some(false), false);
+}
+
+#[test]
+fn at_the_end_it_counts_with_enter_and_escape_forgets_it() {
+    let (mut ui, value) = form_with(15.256, NumberField::at_the_end);
+    click(&mut ui);
+    key(&mut ui, Key::Enter);
+    assert_eq!(value.get(), 15.256, "nobody wrote, so nothing is rounded");
+    click(&mut ui);
+    type_text(&mut ui, "42");
+    assert_eq!(value.get(), 15.256, "it is not done");
+    key(&mut ui, Key::Escape);
+    assert_eq!(value.get(), 15.256);
+    assert!(shown(&ui, Role::TextField).is_none());
+    click(&mut ui);
+    type_text(&mut ui, "42");
+    key(&mut ui, Key::Enter);
+    assert_eq!(value.get(), 42.0);
+}
+
+#[test]
+fn a_sideways_drag_ignores_the_height_and_goes_at_its_own_paces() {
+    let (mut ui, value) = form_with(0.0, |f| f.sideways().paces(10.0, 0.1).max_decimals(3));
+    let mut at = Pointer::mouse(10.0, 10.0);
+    let button = Button::Primary;
+    ui.event(&Event::PointerDown {
+        pointer: at,
+        button,
+    });
+    at.position = Point::new(10.0, 45.0);
+    ui.event(&Event::PointerMove(at));
+    at.position = Point::new(20.0, 45.0);
+    ui.event(&Event::PointerMove(at));
+    assert_eq!(value.get(), 5.0);
+    at.modifiers.shift = true;
+    at.position.x = 30.0;
+    ui.event(&Event::PointerMove(at));
+    assert_eq!(value.get(), 55.0);
+    at.modifiers = Modifiers::NONE;
+    at.modifiers.control = true;
+    at.position.x = 40.0;
+    ui.event(&Event::PointerMove(at));
+    assert_eq!(value.get(), 55.5);
+}
+
+#[test]
+fn it_is_written_where_it_is_aligned_in_the_color_of_the_pointer() {
+    let blue = Color::rgb(0, 0, 255);
+    let (mut ui, _) = form_with(15.0, |f| f.align(Align::Start).padding(3.0).lit(blue));
+    let text = |ui: &mut Ui| {
+        let mut found = None;
+        ui.replay_all(|placed| {
+            for command in placed.commands {
+                if let Command::Shaped { color, .. } = command {
+                    found = Some((placed.origin.x, *color == blue));
+                }
+            }
+        });
+        found
+    };
+    assert_eq!(text(&mut ui), Some((3.0, false)));
+    pointer(&mut ui, 10.0, None, false);
+    assert_eq!(text(&mut ui), Some((3.0, true)));
 }

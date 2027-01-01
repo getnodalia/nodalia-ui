@@ -4,11 +4,11 @@ use alloc::format;
 use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec;
-use core::cell::Cell;
+use core::cell::{Cell, RefCell};
 
-use super::{PressState, View, dynamic, empty};
+use super::{Align, PressState, View, dynamic, empty};
 use crate::access::{Role, Semantics};
-use crate::event::{Button, Cursor, Event, Key};
+use crate::event::{Button, Cursor, Event, Key, Modifiers};
 use crate::field::{FieldColors, TextField};
 use crate::geometry::{Constraints, Point, Size};
 use crate::reactive::{Signal, untracked};
@@ -54,8 +54,11 @@ struct Number {
     /// What goes around it while nobody writes.
     around: (Rc<str>, Rc<str>),
     writing: Writing,
-    /// The value when someone began to write.
+    /// Whether what is written counts only when it is done.
+    at_the_end: bool,
+    /// The value when someone began to write, and how it was written then.
     from: Cell<f64>,
+    from_text: RefCell<String>,
 }
 
 impl Number {
@@ -129,21 +132,71 @@ impl Number {
         }
     }
 
+    /// What is written counts now, if it means anything.
+    fn take(&self, text: &str) {
+        if let Some(value) = self.parse(text) {
+            self.set(value);
+        }
+    }
+
+    fn end(&self) {
+        if !untracked(|| self.writing.on.get()) {
+            return;
+        }
+        self.writing.on.set(false);
+        let text = untracked(|| self.writing.text.get());
+        // What was not touched is as exact as it was, whatever it shows.
+        if self.at_the_end && *self.from_text.borrow() != text {
+            self.take(&text);
+        }
+    }
+
+    /// Stops writing it. What does not count until the end is forgotten.
+    fn give_up(&self) {
+        if self.at_the_end {
+            self.writing.text.set(self.from_text.borrow().clone());
+        }
+        self.writing.on.set(false);
+    }
+
     fn start(&self, text: Option<String>) {
         let typed = text.is_some();
         self.from.set(untracked(|| self.value.get()));
-        let text = text.unwrap_or_else(|| self.format(untracked(|| self.value.get())));
+        let was = self.format(untracked(|| self.value.get()));
+        let text = text.unwrap_or_else(|| was.clone());
+        self.from_text.replace(was);
         let chosen = if typed {
             Selection::at(text.len())
         } else {
             Selection::new(0, text.len())
         };
-        if typed && let Some(value) = self.parse(&text) {
-            self.set(value);
+        if typed && !self.at_the_end {
+            self.take(&text);
         }
         self.writing.text.set(text);
         self.writing.selection.set(chosen);
         self.writing.on.set(true);
+    }
+}
+
+/// How a drag changes it.
+#[derive(Clone, Copy)]
+struct Drags {
+    /// Whether up is more as well as right.
+    upwards: bool,
+    /// How many times faster it goes with Shift and with Control, or Command in macOS.
+    paces: (f64, f64),
+}
+
+impl Drags {
+    fn pace(&self, modifiers: Modifiers) -> f64 {
+        if modifiers.shift {
+            self.paces.0
+        } else if modifiers.control || modifiers.command {
+            self.paces.1
+        } else {
+            1.0
+        }
     }
 }
 
@@ -159,6 +212,9 @@ struct NumberBox {
     number: Rc<Number>,
     label: Rc<str>,
     speed: f64,
+    drags: Drags,
+    align: Align,
+    padding: f32,
     style: TextStyle,
     size: Size,
     state: PressState,
@@ -173,6 +229,9 @@ struct Face {
     number: Rc<Number>,
     style: TextStyle,
     color: Color,
+    /// The color with the pointer on it or in a drag.
+    lit: Option<Color>,
+    state: PressState,
     shown: Option<Rc<dyn TextLayout>>,
 }
 
@@ -185,10 +244,12 @@ impl Widget for Face {
 
     fn paint(&self, painter: &mut Painter, _size: Size) {
         if let Some(layout) = &self.shown {
+            let pointed = || self.state.hovered.get() || self.state.pressed.get();
+            let color = self.lit.filter(|_| pointed()).unwrap_or(self.color);
             painter.push(Command::Shaped {
                 at: Point::ZERO,
                 layout: Rc::clone(layout),
-                color: self.color,
+                color,
             });
         }
     }
@@ -212,12 +273,19 @@ impl Widget for NumberBox {
         let shown = cx.shape_text(&text, self.style, f32::INFINITY);
         let width = shown.size().width;
         let height = shown.size().height;
+        let inside = (size.width - 2.0 * self.padding).max(0.0);
+        let free = (inside - width).max(0.0);
         let at = Point::new(
-            ((size.width - width) / 2.0).max(0.0),
+            self.padding
+                + match self.align {
+                    Align::Start => 0.0,
+                    Align::End => free,
+                    _ => free / 2.0,
+                },
             ((size.height - height) / 2.0).max(0.0),
         );
         // Room for the caret after the last character.
-        let room = Size::new((width + 2.0).min(size.width), height);
+        let room = Size::new((width + 2.0).min(size.width - at.x), height);
         cx.layout_child(1, Constraints::tight(room));
         cx.place_child(1, at);
         size
@@ -243,17 +311,27 @@ impl Widget for NumberBox {
             Event::PointerMove(pointer) if self.drag.is_some() => {
                 if let Some(drag) = &mut self.drag {
                     let moved = pointer.position - drag.from;
-                    if drag.raw.is_none() && moved.x.abs().max(moved.y.abs()) > DRAG_REACH {
+                    let up = if self.drags.upwards {
+                        moved.y.abs()
+                    } else {
+                        0.0
+                    };
+                    if drag.raw.is_none() && moved.x.abs().max(up) > DRAG_REACH {
                         drag.raw = Some(untracked(|| number.value.get()));
                     }
                     if let Some(raw) = &mut drag.raw {
                         // Right and up are more.
                         let by = pointer.position - drag.last;
-                        let slow = if pointer.modifiers.shift { 0.1 } else { 1.0 };
-                        *raw = (*raw + f64::from(by.x - by.y) * self.speed * slow)
+                        let by = if self.drags.upwards {
+                            by.x - by.y
+                        } else {
+                            by.x
+                        };
+                        let pace = self.drags.pace(pointer.modifiers);
+                        *raw = (*raw + f64::from(by) * self.speed * pace)
                             .max(number.min)
                             .min(number.max);
-                        number.set(number.round(*raw, self.speed * slow));
+                        number.set(number.round(*raw, self.speed * pace));
                         drag.last = pointer.position;
                     }
                 }
@@ -313,7 +391,7 @@ impl Widget for NumberBox {
                     true
                 }
                 Key::Escape if editing => {
-                    number.writing.on.set(false);
+                    number.give_up();
                     false
                 }
                 // What it writes comes as a text.
@@ -362,6 +440,11 @@ pub struct NumberField {
     style: TextStyle,
     colors: FieldColors,
     size: Size,
+    align: Align,
+    padding: f32,
+    lit: Option<Color>,
+    drags: Drags,
+    at_the_end: bool,
     autofocus: bool,
 }
 
@@ -392,6 +475,14 @@ pub fn number_field(value: Signal<f64>) -> NumberField {
         style: TextStyle::new(14.0),
         colors: FieldColors::default(),
         size: Size::new(56.0, 20.0),
+        align: Align::Center,
+        padding: 0.0,
+        lit: None,
+        drags: Drags {
+            upwards: true,
+            paces: (0.1, 1.0),
+        },
+        at_the_end: false,
         autofocus: false,
     }
 }
@@ -477,6 +568,46 @@ impl NumberField {
         self
     }
 
+    /// Where the text goes in a field wider than it.
+    pub fn align(mut self, align: Align) -> Self {
+        self.align = align;
+        self
+    }
+
+    /// The room left at each side of the text.
+    pub fn padding(mut self, padding: f32) -> Self {
+        self.padding = padding.max(0.0);
+        self
+    }
+
+    /// The color of the number with the pointer on it and in a drag.
+    pub fn lit(mut self, color: Color) -> Self {
+        self.lit = Some(color);
+        self
+    }
+
+    /// Only a drag to the sides changes it, not one up or down.
+    pub fn sideways(mut self) -> Self {
+        self.drags.upwards = false;
+        self
+    }
+
+    /// How many times faster a drag goes with Shift, and with Control or, in macOS, Command.
+    pub fn paces(mut self, shift: f64, command: f64) -> Self {
+        let usable = |pace: f64| pace.is_finite() && pace > 0.0;
+        if usable(shift) && usable(command) {
+            self.drags.paces = (shift, command);
+        }
+        self
+    }
+
+    /// What is written counts when it is done, with Enter or by going elsewhere, and not as it is
+    /// typed. Escape forgets it, and what nobody touched changes nothing.
+    pub fn at_the_end(mut self) -> Self {
+        self.at_the_end = true;
+        self
+    }
+
     /// Start being written, with all of it chosen.
     pub fn autofocus(mut self) -> Self {
         self.autofocus = true;
@@ -499,7 +630,9 @@ impl NumberField {
             parse: self.parse,
             around: self.around,
             writing: self.writing,
+            at_the_end: self.at_the_end,
             from: Cell::new(0.0),
+            from_text: RefCell::default(),
         });
         if self.autofocus {
             number.start(None);
@@ -520,13 +653,16 @@ impl NumberField {
         });
         let written = Rc::clone(&number);
         let label = Rc::clone(&self.label);
-        let (style, colors) = (self.style, self.colors);
+        let (style, colors, text_lit) = (self.style, self.colors, self.lit);
+        let shown_in = state.clone();
         let editor = dynamic(move || {
             if !written.writing.on.get() {
                 let face = Face {
                     number: Rc::clone(&written),
                     style,
                     color: colors.text,
+                    lit: text_lit,
+                    state: shown_in.clone(),
                     shown: None,
                 };
                 return View::new(face, Vec::new());
@@ -543,12 +679,12 @@ impl NumberField {
                 .colors(colors)
                 .padding(Point::ZERO)
                 .on_change(move |text| {
-                    if let Some(value) = changed.parse(text) {
-                        changed.set(value);
+                    if !changed.at_the_end {
+                        changed.take(text);
                     }
                 })
-                .on_blur(move || left.writing.on.set(false))
-                .on_submit(move || submit.writing.on.set(false))
+                .on_blur(move || left.end())
+                .on_submit(move || submit.end())
                 .autofocus();
             let chosen = untracked(|| written.writing.selection.get());
             let view = field.view();
@@ -560,6 +696,9 @@ impl NumberField {
             number,
             label: self.label,
             speed: self.speed,
+            drags: self.drags,
+            align: self.align,
+            padding: self.padding,
             style: self.style,
             size: self.size,
             state,
