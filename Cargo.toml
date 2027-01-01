@@ -16,6 +16,7 @@ members = [
   "crates/epaint",
   "crates/epaint_default_fonts",
   "crates/nodui-kit-core",
+  "crates/nodui-controls",
   "crates/nodui-kit-egui",
 
   "examples/*",
@@ -62,6 +63,7 @@ opt-level = 2
 
 [workspace.dependencies]
 nodui-kit-core = { path = "crates/nodui-kit-core", version = "0.1.0" }
+nodui-kit-egui = { path = "crates/nodui-kit-egui", version = "0.1.0" }
 emath = { version = "0.37.0", path = "crates/emath", default-features = false }
 ecolor = { version = "0.37.0", path = "crates/ecolor", default-features = false }
 epaint = { version = "0.37.0", path = "crates/epaint", default-features = false }

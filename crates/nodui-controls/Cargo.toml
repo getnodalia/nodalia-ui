@@ -1,0 +1,28 @@
+[package]
+name = "nodui-controls"
+version = "0.1.0"
+authors = ["Nodalia"]
+description = "The controls of an app on the core of Nodui: buttons, fields, lists, sliders, colours, dialogs"
+edition.workspace = true
+rust-version.workspace = true
+homepage = "https://github.com/getnodalia/nodui"
+license.workspace = true
+readme = "README.md"
+repository = "https://github.com/getnodalia/nodui"
+categories = ["gui"]
+keywords = ["gui", "widgets", "controls", "forms"]
+include = ["../../LICENSE-APACHE", "../../LICENSE-MIT", "**/*.rs", "Cargo.toml", "README.md"]
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+egui.workspace = true
+nodui-kit-core.workspace = true
+nodui-kit-egui.workspace = true
+
+[dev-dependencies]
+egui = { workspace = true, features = ["default_fonts"] }
+egui_kittest = { workspace = true, features = ["wgpu"] }
+

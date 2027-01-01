@@ -3001,6 +3001,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "nodui-controls"
+version = "0.1.0"
+dependencies = [
+ "egui",
+ "egui_kittest",
+ "nodui-kit-core",
+ "nodui-kit-egui",
+]
+
+[[package]]
 name = "nodui-kit-core"
 version = "0.1.0"
 

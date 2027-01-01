@@ -21,7 +21,8 @@ framework). `egui_extras` and `egui_kittest` sit beside them.
 
 `crates/nodui-kit-core` is Nodui's own core, which will replace the derived engine step by step: state,
 element tree, layout, damage, components. It takes nothing from egui, has no dependencies, and must stay
-that way. `crates/nodui-kit-egui` shows it inside egui apps. Design, maturity, roadmap, benchmarks and
+that way. `crates/nodui-kit-egui` shows it inside egui apps. `crates/nodui-controls` are the
+controls of an app made with both, which an app's panels use in place of egui's. Design, maturity, roadmap, benchmarks and
 what is ours: `docs/framework/`.
 
 `winit/` is Nodalia's winit, a Cargo workspace of its own; its changes go in `winit/PATCHES.md`.
