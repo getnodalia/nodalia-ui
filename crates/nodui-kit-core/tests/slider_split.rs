@@ -127,6 +127,146 @@ fn a_bar_starts_where_the_slider_says() {
 }
 
 #[test]
+fn an_upright_slider_goes_up_from_the_bottom() {
+    let value = Signal::new(0.0);
+    let look = SliderStyle {
+        inset: 3.0,
+        fill: FILL,
+        ..style()
+    };
+    let view = Slider::new("Level", value.clone(), (0.0, 100.0))
+        .upright()
+        .view(look);
+    // The knob travels from 110 at the bottom to 10 at the top.
+    let mut ui = ui(view, 20.0, 120.0);
+    down(&mut ui, 10.0, 85.0);
+    assert_eq!(value.get(), 25.0);
+    to(&mut ui, 300.0, 35.0);
+    assert_eq!(value.get(), 75.0, "only the height counts");
+    to(&mut ui, 10.0, 500.0);
+    assert_eq!(value.get(), 0.0);
+    up(&mut ui, 10.0, 500.0);
+    key(&mut ui, Key::Up);
+    assert_eq!(value.get(), 1.0);
+    value.set(50.0);
+    ui.update();
+    let bar = drawn(&ui).iter().find_map(|command| match command {
+        Command::Rect { rect, fill, .. } if *fill == FILL => Some(*rect),
+        _ => None,
+    });
+    // From the bottom to the knob, which is 7 wide on each side.
+    assert_eq!(
+        bar.map(|b| (b.min.x, b.min.y, b.max.x, b.max.y)),
+        Some((3.0, 53.0, 17.0, 117.0))
+    );
+}
+
+#[test]
+fn a_relative_slider_moves_only_by_a_drag() {
+    let value = Signal::new(50.0);
+    let view = Slider::new("Level", value.clone(), (0.0, 100.0))
+        .relative()
+        .view(style());
+    let mut ui = ui(view, 120.0, 20.0);
+    down(&mut ui, 20.0, 10.0);
+    assert_eq!(value.get(), 50.0);
+    to(&mut ui, 30.0, 10.0);
+    assert!((value.get() - 60.0).abs() < 1e-3, "{}", value.get());
+    // Past its end it does not wait for the pointer to come back.
+    to(&mut ui, 300.0, 10.0);
+    assert_eq!(value.get(), 100.0);
+    to(&mut ui, 290.0, 10.0);
+    assert!((value.get() - 90.0).abs() < 1e-3, "{}", value.get());
+    up(&mut ui, 290.0, 10.0);
+}
+
+#[test]
+fn a_dial_turns_to_the_right_and_up() {
+    let value = Signal::new(0.0);
+    let look = SliderStyle {
+        height: 40.0,
+        inset: 3.0,
+        fill: FILL,
+        ..SliderStyle::default()
+    };
+    let view = Slider::new("Pan", value.clone(), (-100.0, 100.0))
+        .from(0.0)
+        .reset(0.0)
+        .dial()
+        .view(look);
+    let mut ui = ui(view, 40.0, 40.0);
+    let arc = |ui: &Ui| {
+        drawn(ui).iter().find_map(|command| match command {
+            Command::Line { points, stroke } if stroke.color == FILL => {
+                Some((*points.first()?, *points.last()?))
+            }
+            _ => None,
+        })
+    };
+    assert_eq!(arc(&ui), None, "nothing is filled in the middle");
+    down(&mut ui, 5.0, 20.0);
+    assert_eq!(value.get(), 0.0);
+    to(&mut ui, 25.0, 10.0);
+    assert!((value.get() - 30.0).abs() < 1e-3, "{}", value.get());
+    ui.update();
+    let (start, end) = arc(&ui).expect("an arc");
+    assert!((start.x - 20.0).abs() < 1e-3 && start.y < 10.0, "the top");
+    assert!(end.x > 21.0, "to the right");
+    up(&mut ui, 25.0, 10.0);
+    value.set(-100.0);
+    ui.update();
+    let (start, end) = arc(&ui).expect("an arc");
+    assert!(start.x < 19.0 && start.y > 21.0, "the lower left");
+    assert!((end.x - 20.0).abs() < 1e-3, "to the top");
+    ui.tick(1.0);
+    for _ in 0..2 {
+        down(&mut ui, 20.0, 20.0);
+        up(&mut ui, 20.0, 20.0);
+    }
+    assert_eq!(value.get(), 0.0, "a double press puts it back");
+}
+
+#[test]
+fn a_drag_with_ctrl_is_ten_times_finer() {
+    let value = Signal::new(0.0);
+    let mut ui = ui(
+        slider("x", value.clone(), (0.0, 100.0), 0.0, style()),
+        120.0,
+        20.0,
+    );
+    let fine = |ui: &mut Ui, x: f32| {
+        let mut pointer = Pointer::mouse(x, 10.0);
+        pointer.modifiers.command = true;
+        ui.event(&Event::PointerMove(pointer));
+    };
+    down(&mut ui, 60.0, 10.0);
+    fine(&mut ui, 80.0);
+    assert!((value.get() - 52.0).abs() < 1e-3, "{}", value.get());
+    // Without it the knob goes on from where it is.
+    to(&mut ui, 90.0, 10.0);
+    assert!((value.get() - 62.0).abs() < 1e-3, "{}", value.get());
+}
+
+#[test]
+fn a_scale_spaces_the_values_as_it_says() {
+    let value = Signal::new(0.0);
+    let view = Slider::new("Level", value.clone(), (0.0, 100.0))
+        .scale(
+            |value| (value / 100.0).sqrt(),
+            |share| share * share * 100.0,
+        )
+        .view(style());
+    let mut ui = ui(view, 120.0, 20.0);
+    down(&mut ui, 60.0, 10.0);
+    assert_eq!(value.get(), 25.0);
+    up(&mut ui, 60.0, 10.0);
+    key(&mut ui, Key::Right);
+    assert!((value.get() - 26.01).abs() < 1e-3, "{}", value.get());
+    key(&mut ui, Key::End);
+    assert_eq!(value.get(), 100.0);
+}
+
+#[test]
 fn a_ramp_takes_the_place_of_the_bar() {
     let look = SliderStyle {
         fill: FILL,

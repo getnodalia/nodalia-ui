@@ -20,12 +20,21 @@ const GROWING: f32 = 0.12;
 const DOUBLE_PRESS: f64 = 0.4;
 /// And in place, in points.
 const DOUBLE_REACH: f32 = 4.0;
+/// How much of what the pointer moves a slider moves with Ctrl or Cmd held.
+const FINE: f32 = 0.1;
+/// How far the pointer goes from one end of a dial to the other, in points.
+const TURN: f32 = 200.0;
+/// How far a dial turns from upright to either end, in degrees.
+const REACH: f32 = 135.0;
+/// The straight lines a dial's ring is drawn with, in one turn.
+const LINES: f32 = 48.0;
 
 /// The look of a [`Slider`].
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct SliderStyle {
+    /// From side to side of the capsule: the width of one that stands upright, and how wide a dial is.
     pub height: f32,
-    /// Between the capsule's edge and the bar and the knob inside it.
+    /// Between the capsule's edge and the bar and the knob inside it. How thick the ring of a dial is.
     pub inset: f32,
     pub track: Color,
     pub fill: Color,
@@ -36,9 +45,18 @@ pub struct SliderStyle {
     pub focus: Color,
 }
 
+/// How a [`Slider`] is laid.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Form {
+    Across,
+    Upright,
+    Dial,
+}
+
 /// A capsule slider for a value, set up before it is made into a [`View`].
 ///
-/// It is as wide as it can be. It is pressed or dragged, and the arrow keys, Home and End move it.
+/// It is as long as it can be. It is pressed or dragged, a tenth as fast with Ctrl or Cmd, and the arrow
+/// keys, Home and End move it.
 ///
 /// ```
 /// # use nodui_kit_core::{reactive::Signal, view::{Slider, SliderStyle}};
@@ -57,9 +75,15 @@ pub struct Slider {
     from: Option<f32>,
     reset: Option<f32>,
     ramp: Rc<[Color]>,
+    form: Form,
+    relative: bool,
+    scale: Option<Scale>,
     held: Option<Signal<bool>>,
     keyboard_on_press: bool,
 }
+
+/// From a value to how far along it is, from 0 to 1, and back.
+type Scale = (fn(f32) -> f32, fn(f32) -> f32);
 
 impl Slider {
     /// From `range.0` to `range.1`. A range that is empty or not finite shows the start and takes nothing.
@@ -78,6 +102,9 @@ impl Slider {
             from: None,
             reset: None,
             ramp: Rc::default(),
+            form: Form::Across,
+            relative: false,
+            scale: None,
             held: None,
             keyboard_on_press: true,
         }
@@ -98,6 +125,33 @@ impl Slider {
     /// The value a double press goes back to.
     pub fn reset(mut self, value: f32) -> Self {
         self.reset = Some(value).filter(|v| v.is_finite());
+        self
+    }
+
+    /// It stands, with its start at the bottom. It has no [`ramp`](Self::ramp) then.
+    pub fn upright(mut self) -> Self {
+        self.form = Form::Upright;
+        self
+    }
+
+    /// It is round, with its start at the lower left, and is [`relative`](Self::relative): a drag to the
+    /// right or up turns it on. It has no [`ramp`](Self::ramp) then.
+    pub fn dial(mut self) -> Self {
+        self.form = Form::Dial;
+        self.relative()
+    }
+
+    /// A press takes hold of the knob from wherever it is, and only a drag moves it, for what should not
+    /// jump, like a level.
+    pub fn relative(mut self) -> Self {
+        self.relative = true;
+        self
+    }
+
+    /// The values are not evenly spaced: `share` says how far along one is, from 0 to 1, and `value` which
+    /// one is there. An arrow key moves it a hundredth of the way, unless it has a [`step`](Self::step).
+    pub fn scale(mut self, share: fn(f32) -> f32, value: fn(f32) -> f32) -> Self {
+        self.scale = Some((share, value));
         self
     }
 
@@ -127,6 +181,8 @@ impl Slider {
             style: style.into_prop(),
             dragging: false,
             before: None,
+            at: 0.0,
+            lag: 0.0,
             hovered: false,
             focused: Signal::new(false),
             growth: Signal::new(0.0),
@@ -137,7 +193,10 @@ impl Slider {
 
     /// How far along the track `value` is, from 0 to 1.
     fn share(&self, value: f32) -> f32 {
-        let share = (value - self.min) / (self.max - self.min);
+        let share = match self.scale {
+            Some((share, _)) => share(value),
+            None => (value - self.min) / (self.max - self.min),
+        };
         if share.is_finite() {
             share.clamp(0.0, 1.0)
         } else {
@@ -157,15 +216,49 @@ impl Slider {
         self.value.set(stepped.max(self.min).min(self.max));
     }
 
-    /// The value under `x` on a slider of this size. The knob's centre travels between the round ends.
-    fn point(&self, x: f32, size: Size) -> f32 {
-        let room = size.width - size.height;
-        let share = if room > 0.0 {
-            ((x - size.height / 2.0) / room).clamp(0.0, 1.0)
+    /// The value `share` of the way along, from 0 to 1.
+    fn value_at(&self, share: f32) -> f32 {
+        let share = share.clamp(0.0, 1.0);
+        match self.scale {
+            Some((_, value)) => value(share),
+            None => self.min + share * (self.max - self.min),
+        }
+    }
+
+    /// From where to where its knob travels, from its start.
+    fn travel(&self, size: Size) -> (f32, f32) {
+        let (length, width) = match self.form {
+            Form::Across => (size.width, size.height),
+            Form::Upright => (size.height, size.width),
+            Form::Dial => return (0.0, TURN),
+        };
+        (width / 2.0, (length - width / 2.0).max(width / 2.0))
+    }
+
+    /// How far from its start a place on it is.
+    fn along(&self, place: Point, size: Size) -> f32 {
+        match self.form {
+            Form::Across => place.x,
+            Form::Upright => size.height - place.y,
+            Form::Dial => place.x - place.y,
+        }
+    }
+
+    /// How far from its start the knob is for `value`.
+    fn knob(&self, value: f32, size: Size) -> f32 {
+        let (start, end) = self.travel(size);
+        start + self.share(value) * (end - start)
+    }
+
+    /// The value with the knob `along` from its start.
+    fn point(&self, along: f32, size: Size) -> f32 {
+        let (start, end) = self.travel(size);
+        let room = end - start;
+        self.value_at(if room > 0.0 {
+            (along - start) / room
         } else {
             0.0
-        };
-        self.min + share * (self.max - self.min)
+        })
     }
 }
 
@@ -175,6 +268,9 @@ struct Capsule {
     dragging: bool,
     /// The value before the press that holds it.
     before: Option<f32>,
+    /// Where the pointer last was, from the start, and how far the knob is behind it.
+    at: f32,
+    lag: f32,
     hovered: bool,
     focused: Signal<bool>,
     growth: Signal<f32>,
@@ -214,28 +310,31 @@ impl Capsule {
         self.grow(cx, 0.0);
     }
 
-    /// Whether a press at `x` is the second of two.
-    fn pressed_twice(&mut self, cx: &EventCx, x: f32) -> bool {
+    /// Whether a press `at` this far is the second of two.
+    fn pressed_twice(&mut self, cx: &EventCx, at: f32) -> bool {
         let Some(now) = cx.now() else {
             return false;
         };
-        let twice = self
-            .pressed
-            .is_some_and(|(then, at)| now - then <= DOUBLE_PRESS && (x - at).abs() <= DOUBLE_REACH);
-        self.pressed = (!twice).then_some((now, x));
+        let twice = self.pressed.is_some_and(|(then, was)| {
+            now - then <= DOUBLE_PRESS && (at - was).abs() <= DOUBLE_REACH
+        });
+        self.pressed = (!twice).then_some((now, at));
         twice
     }
 
     fn key(&self, key: &Key) -> bool {
         let slider = &self.slider;
-        let step = if slider.step > 0.0 {
-            slider.step
-        } else {
-            (slider.max - slider.min) / 100.0
+        let value = slider.value.get();
+        let moved = |way: f32| {
+            if slider.step > 0.0 {
+                value + way * slider.step
+            } else {
+                slider.value_at(slider.share(value) + way / 100.0)
+            }
         };
         match key {
-            Key::Left | Key::Down => slider.set(slider.value.get() - step),
-            Key::Right | Key::Up => slider.set(slider.value.get() + step),
+            Key::Left | Key::Down => slider.set(moved(-1.0)),
+            Key::Right | Key::Up => slider.set(moved(1.0)),
             Key::Home => slider.set(slider.min),
             Key::End => slider.set(slider.max),
             _ => return false,
@@ -244,44 +343,103 @@ impl Capsule {
     }
 }
 
-impl Widget for Capsule {
-    fn layout(&mut self, _cx: &mut LayoutCx<'_>, constraints: Constraints) -> Size {
-        let width = if constraints.max.width.is_finite() {
-            constraints.max.width
-        } else {
-            constraints.min.width
-        };
-        Size::new(width, self.style.get().height)
-    }
-
-    fn paint(&self, painter: &mut Painter, size: Size) {
-        let style = self.style.get();
+impl Capsule {
+    fn paint_capsule(&self, painter: &mut Painter, size: Size, style: &SliderStyle) {
         let slider = &self.slider;
-        let radius = size.height / 2.0;
+        let upright = slider.form == Form::Upright;
+        let radius = if upright { size.width } else { size.height } / 2.0;
         let whole = Rect::from_size(Point::ZERO, size);
-        let along = |value| radius + slider.share(value) * (size.width - size.height).max(0.0);
-        let centre = along(slider.value.get());
+        let centre = slider.knob(slider.value.get(), size);
         let knob = (radius - style.inset).max(1.0);
-        if slider.ramp.is_empty() {
+        if slider.ramp.is_empty() || upright {
             painter.fill(whole, radius, style.track);
-            let from = slider.from.map_or(radius - knob, along);
-            let bar = Rect::new(
-                from.min(centre - knob),
-                radius - knob,
-                from.max(centre + knob),
-                radius + knob,
-            );
+            let from = slider
+                .from
+                .map_or(radius - knob, |value| slider.knob(value, size));
+            let (start, end) = (from.min(centre - knob), from.max(centre + knob));
+            let bar = if upright {
+                let (top, bottom) = (size.height - end, size.height - start);
+                Rect::new(radius - knob, top, radius + knob, bottom)
+            } else {
+                Rect::new(start, radius - knob, end, radius + knob)
+            };
             painter.fill(bar, knob, style.fill);
         } else {
             painter.ramp(whole, radius, Rc::clone(&slider.ramp));
         }
-        let knob = knob + self.growth.get();
-        painter.circle(Point::new(centre, radius + 0.5), knob + 1.0, style.shade);
-        painter.circle(Point::new(centre, radius), knob, style.knob);
+        let middle = if upright {
+            Point::new(radius, size.height - centre)
+        } else {
+            Point::new(centre, radius)
+        };
+        self.paint_knob(painter, middle, knob, style);
+    }
+
+    fn paint_dial(&self, painter: &mut Painter, size: Size, style: &SliderStyle) {
+        let slider = &self.slider;
+        let centre = Point::new(size.width / 2.0, size.height / 2.0);
+        // Room for the knob, which is wider than the ring.
+        let thick = style.inset;
+        let radius = (size.width / 2.0 - thick - GROWTH).max(1.0);
+        let angle = |value: f32| (slider.share(value) * 2.0 - 1.0) * REACH.to_radians();
+        let at = |angle: f32| {
+            let (sin, cos) = angle.sin_cos();
+            Point::new(centre.x + sin * radius, centre.y - cos * radius)
+        };
+        let mut ring = |from: f32, to: f32, color: Color| {
+            let lines = ((to - from) / core::f32::consts::TAU * LINES)
+                .ceil()
+                .max(1.0) as u16;
+            let turn = |i: u16| at(from + (to - from) * f32::from(i) / f32::from(lines));
+            let points: Vec<Point> = (0..=lines).map(turn).collect();
+            painter.line(
+                points,
+                Stroke {
+                    width: thick,
+                    color,
+                },
+            );
+            painter.circle(at(from), thick / 2.0, color);
+            painter.circle(at(to), thick / 2.0, color);
+        };
+        ring(-REACH.to_radians(), REACH.to_radians(), style.track);
+        let from = angle(slider.from.unwrap_or(slider.min));
+        let to = angle(slider.value.get());
+        if from != to {
+            ring(from.min(to), from.max(to), style.fill);
+        }
+        self.paint_knob(painter, at(to), thick, style);
+    }
+
+    fn paint_knob(&self, painter: &mut Painter, at: Point, radius: f32, style: &SliderStyle) {
+        let radius = radius + self.growth.get();
+        painter.circle(Point::new(at.x, at.y + 0.5), radius + 1.0, style.shade);
+        painter.circle(at, radius, style.knob);
+    }
+}
+
+impl Widget for Capsule {
+    fn layout(&mut self, _cx: &mut LayoutCx<'_>, constraints: Constraints) -> Size {
+        let longest = |least: f32, most: f32| if most.is_finite() { most } else { least };
+        let (least, most, width) = (constraints.min, constraints.max, self.style.get().height);
+        match self.slider.form {
+            Form::Across => Size::new(longest(least.width, most.width), width),
+            Form::Upright => Size::new(width, longest(least.height, most.height)),
+            Form::Dial => Size::new(width, width),
+        }
+    }
+
+    fn paint(&self, painter: &mut Painter, size: Size) {
+        let style = self.style.get();
+        if self.slider.form == Form::Dial {
+            self.paint_dial(painter, size, &style);
+        } else {
+            self.paint_capsule(painter, size, &style);
+        }
         if self.focused.get() {
             painter.push(Command::Rect {
-                rect: whole,
-                radius,
+                rect: Rect::from_size(Point::ZERO, size),
+                radius: size.width.min(size.height) / 2.0,
                 fill: Color::default(),
                 stroke: Stroke {
                     width: 2.0,
@@ -299,28 +457,43 @@ impl Widget for Capsule {
             } => {
                 cx.capture_pointer();
                 self.hold(cx, true);
-                let x = pointer.position.x;
-                let twice = self.pressed_twice(cx, x);
+                let size = cx.size();
+                let at = self.slider.along(pointer.position, size);
+                let relative = self.slider.relative;
+                let knob = self.slider.knob(self.slider.value.get(), size);
+                (self.at, self.lag) = (at, if relative { at - knob } else { 0.0 });
+                let twice = self.pressed_twice(cx, at);
                 match self.slider.reset.filter(|_| twice) {
                     Some(value) => {
                         // The rest of this press moves nothing, or it would undo the reset.
                         self.dragging = false;
                         self.slider.set(value);
                     }
-                    None => self.slider.set(self.slider.point(x, cx.size())),
+                    None if relative => {}
+                    None => self.slider.set(self.slider.point(at, size)),
                 }
                 true
             }
             Event::PointerMove(pointer) if self.dragging => {
-                let x = pointer.position.x;
+                let size = cx.size();
+                let at = self.slider.along(pointer.position, size);
                 if self
                     .pressed
-                    .is_some_and(|(_, at)| (x - at).abs() > DOUBLE_REACH)
+                    .is_some_and(|(_, was)| (at - was).abs() > DOUBLE_REACH)
                 {
                     // A drag is not the first half of a double press.
                     self.pressed = None;
                 }
-                self.slider.set(self.slider.point(x, cx.size()));
+                if pointer.modifiers.command {
+                    self.lag += (at - self.at) * (1.0 - FINE);
+                }
+                if self.slider.relative {
+                    // Past an end it is taken hold of again, and turns back at once.
+                    let (start, end) = self.slider.travel(size);
+                    self.lag = at - (at - self.lag).clamp(start, end);
+                }
+                self.at = at;
+                self.slider.set(self.slider.point(at - self.lag, size));
                 true
             }
             Event::PointerUp {
