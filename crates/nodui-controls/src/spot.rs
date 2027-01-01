@@ -121,12 +121,22 @@ impl<'a> Spot<'a> {
     /// With a ground while the pointer is on it, and always while it is on.
     pub fn lit(self, look: impl Into<crate::Look>) -> Self {
         let look = look.into();
-        let rest = if self.on == Some(true) {
+        let rest = if self.is_on() {
             look.pressed
         } else {
             Color32::TRANSPARENT
         };
         self.ground([rest, look.hover, look.pressed], look.radius)
+    }
+
+    /// Where it is.
+    pub fn place(&self) -> Rect {
+        self.rect
+    }
+
+    /// Whether it is one that is on.
+    pub fn is_on(&self) -> bool {
+        self.on == Some(true)
     }
 
     pub fn show(self, ui: &mut Ui) -> Response {
@@ -149,7 +159,7 @@ impl<'a> Spot<'a> {
                 || Kept::new(look.clone(), toggles),
             );
             kept.look.set(look);
-            kept.on.set(self.on == Some(true));
+            kept.on.set(self.is_on());
             kept.pressed.set(false);
             let mut response = kept.host.show_as(&mut place, self.id, self.rect.size());
             // a slow press, or one that moved a little, is a click here and may not be for egui
