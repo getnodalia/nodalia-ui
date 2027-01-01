@@ -33,10 +33,11 @@ No row goes up without its evidence.
 | Hints on hover | 1 | `a_hint_shows_and_takes_nothing`, `a_hint_opens_after_the_pointer_rests_…` | hints for what has the keyboard, a look taken from nodalia-design |
 | Docking, tabs, ribbon | 0 | | |
 | Slider | 1 | `a_slider_follows_the_pointer_and_the_keys_within_its_range`, `a_bar_starts_where_the_slider_says`, `a_ramp_takes_the_place_of_the_bar`, `a_double_press_resets_and_two_presses_apart_do_not`, `a_slider_says_while_it_is_held_and_can_leave_the_keyboard_alone`, `a_knob_grows_while_it_is_held_and_then_rests`, `escape_ends_a_drag_and_puts_back_what_it_changed`, `an_upright_slider_goes_up_from_the_bottom`, `a_relative_slider_moves_only_by_a_drag`, `a_dial_turns_to_the_right_and_up`, `a_drag_with_ctrl_is_ten_times_finer`, `a_scale_spaces_the_values_as_it_says` | two knobs |
+| Surfaces with a knob that moves both ways | 1 | `tests/pad.rs` | a wheel of colours drawn by Nodui |
 | Tiles | 1 | `tiles_share_the_width_and_a_row_is_as_tall_as_its_tallest`, `a_proportion_is_kept_in_whatever_room_there_is` | tiles that are only laid out when in view |
 | Things that are chosen, opened, carried away and have a menu | 1 | `tests/item.rs`, `a_screen_reader_opens_a_thing_and_hears_that_it_is_chosen` | choosing several with a rectangle, dropping inside Nodui, carrying with a finger |
 | Canvas | 1 | the catalogue | paths, images, zoom and pan |
-| Timelines, node editors, plots, colour pickers | 0 | | |
+| Timelines, node editors, plots | 0 | | |
 | Keyboard navigation | 1 | `a_press_leaves_the_keyboard_where_it_was_except_on_a_text`, `the_keyboard_goes_round_…`, `tab_comes_in_goes_through_and_goes_out_on_both_sides` | arrow keys in groups other than menus, visible focus rules |
 | Screen readers | 1 | `a_screen_reader_finds_and_works_it` covers the focused field. `outline_access` sends AccessKit focus, expand and collapse requests and checks names, levels, selection, active descendant and stale IDs. `assistive_actions_after_a_resize_ignore_unmounted_rows` verifies direct tree requests before repaint | a session with a real reader on each system |
 | Mouse and wheel | 1 | host tests for double and triple clicks in text. `display_changes` covers a click before the first paint, clicking across a resize and a scale change, releasing a captured press, cancelling on window focus loss, keeping capture through secondary releases and checking the new accessible bounds | double clicks elsewhere, drag and drop |

@@ -733,6 +733,9 @@ pub use slider::{Slider, SliderStyle, slider};
 mod number;
 pub use number::{NumberField, Writing, number_field};
 
+mod pad;
+pub use pad::{Pad, PadStyle};
+
 mod split;
 pub use split::{SplitStyle, split};
 

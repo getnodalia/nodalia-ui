@@ -31,12 +31,12 @@ always a line of ours: many are ports of other people's patches (`PATCHES.md`, `
 | `emath` | 5,056 | 5,056 | 0 | derived |
 | `epaint` | 23,571 | 18,731 | 4,840 | derived |
 | `epaint_default_fonts` | 114 | 114 | 0 | derived |
-| `nodui-kit-core` | 20,245 | 0 | 20,245 | **own** |
+| `nodui-kit-core` | 20,718 | 0 | 20,718 | **own** |
 | `nodui-kit-egui` | 5,998 | 0 | 5,998 | **own** |
 | `winit` | 83,108 | 59,929 | 23,179 | derived |
-| All | 278,580 | 195,145 | 83,435 | 26,243 own |
+| All | 279,053 | 195,145 | 83,908 | 26,716 own |
 
-70.0 % of the lines are as upstream wrote them; 9.4 % are in parts of our own.
+69.9 % of the lines are as upstream wrote them; 9.6 % are in parts of our own.
 <!-- /table -->
 
 ## By module
