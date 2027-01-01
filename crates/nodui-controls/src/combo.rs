@@ -96,6 +96,7 @@ impl Combo {
             }),
             faint: color(style.weak_text_color()),
             fill: states.map(|s| color(s.weak_bg_fill)),
+            edge: super::look::Edge::new(style, true),
             radius: f32::from(style.widgets.inactive.corner_radius.nw),
         };
         let setup = Setup {

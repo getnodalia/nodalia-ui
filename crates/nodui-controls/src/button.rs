@@ -3,6 +3,7 @@
 //! They look as the style of the `Ui` they are in says, so the same one fits a panel and a menu, and
 //! they answer with the response of any other control.
 
+use super::look::Edge;
 use super::mark::{Check, Pressed as _, Radio};
 use super::{Shelf, color, family};
 use core::cell::RefCell;
@@ -12,7 +13,7 @@ use egui::{
 };
 use nodui_kit_core::geometry::Point;
 use nodui_kit_core::reactive::Signal;
-use nodui_kit_core::scene::{Color, Family, Stroke, TextStyle as Face};
+use nodui_kit_core::scene::{Color, Family, TextStyle as Face};
 use nodui_kit_core::view::{self, Align, FrameStyle, PressState, View};
 use nodui_kit_egui::Host;
 use std::rc::Rc;
@@ -136,6 +137,7 @@ pub(super) struct Look {
     pub ink: [Color; 3],
     pub faint: Color,
     pub fill: [Color; 3],
+    pub edge: Edge,
     pub radius: f32,
 }
 
@@ -194,10 +196,10 @@ fn build(setup: Setup, look: &Signal<Look>, chosen: &Signal<bool>, pressed: &Sig
                 ],
             };
             let style = move || {
-                let (fill, radius) = style.with(|l| (l.fill, l.radius));
+                let (fill, edge, radius) = style.with(|l| (l.fill, l.edge, l.radius));
                 FrameStyle {
                     fill: on_fill.of(fill),
-                    stroke: Stroke::default(),
+                    stroke: edge.of(&on_fill),
                     radius,
                 }
             };
@@ -369,11 +371,13 @@ impl Widget for Button {
             _ => [rest, over, down],
         };
         let of = |s: &egui::style::WidgetVisuals| {
-            if chosen {
-                style.selection.stroke.color
-            } else {
-                style.override_text_color.unwrap_or_else(|| s.text_color())
-            }
+            style.override_text_color.unwrap_or_else(|| {
+                if chosen {
+                    style.selection.stroke.color
+                } else {
+                    s.text_color()
+                }
+            })
         };
         let look = Look {
             name: Rc::clone(&name),
@@ -381,6 +385,7 @@ impl Widget for Button {
             ink: states.map(|s| color(ink.unwrap_or_else(|| of(s)))),
             faint: color(style.weak_text_color()),
             fill: shown.map(color),
+            edge: Edge::new(style, self.ground.0 || chosen),
             radius: self
                 .radius
                 .unwrap_or_else(|| f32::from(style.widgets.inactive.corner_radius.nw)),

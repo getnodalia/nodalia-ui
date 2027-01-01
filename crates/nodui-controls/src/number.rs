@@ -2,6 +2,7 @@
 //! understood ([`crate::sum`]): `100*2`, or `*2` to double what there was.
 
 use super::field::Writer;
+use super::look::Edge;
 use super::mark::Pressed as _;
 use super::{Shelf, color, family, hot};
 use core::cell::RefCell;
@@ -161,6 +162,7 @@ struct Setup {
 #[derive(Clone, PartialEq)]
 struct Look {
     fill: [Color; 3],
+    edge: Edge,
     /// Those it has with the keyboard.
     written: (Color, Stroke),
     radius: f32,
@@ -255,7 +257,7 @@ impl Kept {
                     let (fill, stroke) = if lit {
                         l.written
                     } else {
-                        (state.of(l.fill), Stroke::default())
+                        (state.of(l.fill), l.edge.of(&state))
                     };
                     FrameStyle {
                         fill,
@@ -380,6 +382,7 @@ impl Number<'_> {
                     s.weak_bg_fill
                 })
             }),
+            edge: Edge::new(style, self.hot.is_none()),
             written: (
                 color(style.text_edit_bg_color()),
                 Stroke {

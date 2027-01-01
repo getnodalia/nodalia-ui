@@ -1,9 +1,10 @@
 //! How the controls look where the style of egui does not say it.
 
+use crate::mark::Pressed as _;
 use core::cell::RefCell;
 use egui::{Color32, Id, Painter, Rect, Ui};
-use nodui_kit_core::scene::{Color, Family};
-use nodui_kit_core::view::{self, Scroll, ScrollBarStyle, View};
+use nodui_kit_core::scene::{Color, Family, Stroke};
+use nodui_kit_core::view::{self, PressState, Scroll, ScrollBarStyle, View};
 
 /// What the style of egui has no word for.
 ///
@@ -103,6 +104,39 @@ impl Look {
     }
 }
 
+/// The line around a control at rest, with the pointer on it, pressed and with the keyboard.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct Edge([Stroke; 4]);
+
+impl Edge {
+    /// The ones of `style`. With none at rest (`ground` tells if it has a ground then) there is one
+    /// only with the keyboard.
+    pub fn new(style: &egui::Visuals, ground: bool) -> Self {
+        let w = &style.widgets;
+        let of = |s: egui::Stroke| Stroke {
+            width: s.width,
+            color: color(s.color),
+        };
+        let lined = w.inactive.bg_stroke.width > 0.0;
+        let only = |on: bool, s: egui::Stroke| if on { of(s) } else { Stroke::default() };
+        Self([
+            only(lined && ground, w.inactive.bg_stroke),
+            only(lined, w.hovered.bg_stroke),
+            only(lined, w.active.bg_stroke),
+            of(w.active.bg_stroke),
+        ])
+    }
+
+    pub fn of(self, press: &PressState) -> Stroke {
+        let [rest, over, down, keys] = self.0;
+        if press.marked.get() {
+            keys
+        } else {
+            press.of([rest, over, down])
+        }
+    }
+}
+
 /// How much of a disabled component the core shows; its colours are made stronger by as much.
 pub(crate) const FADED: f32 = 0.4;
 
@@ -179,7 +213,7 @@ pub(crate) fn chevron(painter: &Painter, middle: egui::Pos2, side: f32, way: Way
 
 #[cfg(test)]
 mod tests {
-    use super::{Family, Look, Words, family};
+    use super::{Edge, Family, Look, PressState, Words, family};
     use egui::{Color32, FontFamily};
 
     #[test]
@@ -204,6 +238,30 @@ mod tests {
             (look.accent, look.words.close, look.words.hue),
             (Color32::GOLD, "Cerrar", "Hue")
         );
+    }
+
+    #[test]
+    fn a_control_has_a_line_where_the_style_gives_it_one_and_always_with_the_keyboard() {
+        let press = |pressed, marked| {
+            let of = nodui_kit_core::reactive::Signal::new;
+            PressState {
+                hovered: of(false),
+                pressed: of(pressed),
+                focused: of(marked),
+                marked: of(marked),
+            }
+        };
+        let mut style = egui::Visuals::dark();
+        style.widgets.inactive.bg_stroke = egui::Stroke::NONE;
+        style.widgets.active.bg_stroke = egui::Stroke::new(2.0, Color32::GOLD);
+        let widths = |style: &egui::Visuals, ground: bool| {
+            let edge = Edge::new(style, ground);
+            [(false, false), (true, false), (false, true)].map(|(p, m)| edge.of(&press(p, m)).width)
+        };
+        assert_eq!(widths(&style, true), [0.0, 0.0, 2.0]);
+        style.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, Color32::GRAY);
+        assert_eq!(widths(&style, true), [1.0, 2.0, 2.0]);
+        assert_eq!(widths(&style, false), [0.0, 2.0, 2.0]);
     }
 
     #[test]

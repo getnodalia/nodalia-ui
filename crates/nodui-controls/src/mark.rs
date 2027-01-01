@@ -2,12 +2,13 @@
 
 use super::button::inset;
 use super::button::{room, words};
+use super::look::Edge;
 use super::{Shelf, color, family};
 use core::cell::RefCell;
 use egui::{Color32, Response, Ui, Widget, WidgetText, vec2};
 use nodui_kit_core::geometry::{Constraints, Point, Rect, Size};
 use nodui_kit_core::reactive::Signal;
-use nodui_kit_core::scene::{Color, Family, Painter, Stroke, TextStyle as Face};
+use nodui_kit_core::scene::{Color, Command, Family, Painter, Stroke, TextStyle as Face};
 use nodui_kit_core::tree::{LayoutCx, Widget as Element};
 use nodui_kit_core::view::{self, Align, PressState, View};
 use nodui_kit_egui::Host;
@@ -70,6 +71,7 @@ struct Look {
     words: Rc<str>,
     ink: [Color; 3],
     fill: [Color; 3],
+    edge: Edge,
     radius: f32,
     /// How thick the tick is.
     tick: [f32; 3],
@@ -97,19 +99,23 @@ impl Element for Sign {
     }
 
     fn paint(&self, painter: &mut Painter, size: Size) {
-        let (ink, fill, radius) = self
-            .look
-            .with(|l| (self.press.of(l.ink), self.press.of(l.fill), l.radius));
+        let (ink, fill, edge, radius) = self.look.with(|l| {
+            let edge = l.edge.of(&self.press);
+            (self.press.of(l.ink), self.press.of(l.fill), edge, l.radius)
+        });
         let [_, inner, _] = self.setup.widths;
-        painter.fill(
-            Rect::from_size(Point::ZERO, size),
-            if self.setup.round {
-                size.width / 2.0
-            } else {
-                radius
-            },
+        let radius = if self.setup.round {
+            size.width / 2.0
+        } else {
+            radius
+        };
+        let whole = Rect::from_size(Point::ZERO, size);
+        painter.push(Command::Rect {
+            rect: whole,
+            radius,
             fill,
-        );
+            stroke: edge,
+        });
         if !(self.on)() {
             return;
         }
@@ -247,6 +253,7 @@ fn show(
             )
         }),
         fill: grounds.map(|s| color(s.weak_bg_fill)),
+        edge: Edge::new(style, true),
         tick: states.map(|s| s.fg_stroke.width),
         radius: f32::from(style.widgets.inactive.corner_radius.nw).min((0.3 * widths[0]).round()),
     };

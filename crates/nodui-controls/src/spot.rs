@@ -1,12 +1,13 @@
 //! Buttons in a place of their own choosing, such as the icons at the end of a row: they keep the
 //! press, the ground and the name for a screen reader, and what is over them is drawn by whoever has it.
 
+use super::look::Edge;
 use super::{Shelf, color};
 use core::cell::RefCell;
 use egui::{Align2, Color32, FontId, Id, Rect, Response, Sense, Ui, UiBuilder};
 use nodui_kit_core::geometry::Point;
 use nodui_kit_core::reactive::Signal;
-use nodui_kit_core::scene::{Color, Stroke};
+use nodui_kit_core::scene::Color;
 use nodui_kit_core::view::{self, FrameStyle, PressState};
 use nodui_kit_egui::Host;
 use std::rc::Rc;
@@ -32,6 +33,7 @@ pub struct Spot<'a> {
 struct Look {
     name: Rc<str>,
     fill: [Color; 3],
+    edge: Edge,
     radius: f32,
 }
 
@@ -53,7 +55,7 @@ impl Kept {
             let style = move || {
                 ground.with(|l| FrameStyle {
                     fill: state.of(l.fill),
-                    stroke: Stroke::default(),
+                    stroke: l.edge.of(&state),
                     radius: l.radius,
                 })
             };
@@ -143,6 +145,7 @@ impl<'a> Spot<'a> {
         let look = Look {
             name: Rc::from(self.name),
             fill: self.fill.map(color),
+            edge: Edge::new(ui.visuals(), false),
             radius: self.radius,
         };
         let mut place = ui.new_child(UiBuilder::new().max_rect(self.rect));
