@@ -871,6 +871,14 @@ impl Host {
         let held = self.ui.is_held();
         // `has_focus` says no in a window in the background, where the keyboard only waits.
         if !ui.memory(|m| m.has_focus(response.id)) && !held {
+            // egui takes the keyboard with that key, which here may mean something else than leaving.
+            let escape = |i: &egui::InputState| i.key_pressed(egui::Key::Escape);
+            if self.ui.focus().is_some() && ui.input(escape) {
+                self.ui.event(&Event::Key {
+                    key: Key::Escape,
+                    modifiers: Modifiers::default(),
+                });
+            }
             self.ui.set_focus(None);
             return;
         }

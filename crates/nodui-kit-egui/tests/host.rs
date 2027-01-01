@@ -648,6 +648,24 @@ fn the_arrows_go_on_from_a_control_that_does_nothing_with_them() {
     assert_ne!(app.focused(), Some(app.after));
 }
 
+/// egui takes the keyboard from a control with Escape, and only then does the control know of the key.
+#[test]
+fn escape_is_heard_before_the_keyboard_is_gone() {
+    let (value, writing) = (Signal::new(5.0), Writing::default());
+    let field = number_field(value.clone()).at_the_end();
+    let mut app = App::new(Host::new(field.writing(writing.clone()).view()));
+    app.pass(vec![]);
+    let before = app.before;
+    app.ctx.memory_mut(|m| m.request_focus(before));
+    app.key(Key::Tab, Modifiers::NONE);
+    app.pass(vec![egui::Event::Text("7".into())]);
+    app.pass(vec![]);
+    assert!(writing.on.get());
+    app.key(Key::Escape, Modifiers::NONE);
+    assert!(!writing.on.get());
+    assert_eq!(value.get(), 5.0, "Escape forgets what was written");
+}
+
 /// A number has a field inside while it is written, which is smaller, and it is still the same control.
 #[test]
 fn a_number_goes_by_the_id_of_its_host_while_it_is_written_too() {
