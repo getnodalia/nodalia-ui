@@ -613,6 +613,41 @@ fn a_control_that_takes_the_whole_host_goes_by_its_id() {
     assert_eq!(count.get(), 1);
 }
 
+#[test]
+fn the_arrows_go_on_from_a_control_that_does_nothing_with_them() {
+    let count = Signal::new(0);
+    let mut app = App::new(Host::new(counter("Add", &count)));
+    app.pass(vec![]);
+    let before = app.before;
+    app.ctx.memory_mut(|m| m.request_focus(before));
+    for _ in 0..2 {
+        app.key(Key::ArrowDown, Modifiers::NONE);
+    }
+    assert_eq!(app.focused(), Some(app.after));
+    for _ in 0..2 {
+        app.key(Key::ArrowUp, Modifiers::NONE);
+    }
+    assert_eq!(app.focused(), Some(app.before));
+
+    let value = Signal::new(0.5);
+    let bar = slider(
+        "Level",
+        value.clone(),
+        (0.0, 1.0),
+        0.0,
+        SliderStyle::default(),
+    );
+    let mut app = App::new(Host::new(bar));
+    app.pass(vec![]);
+    let before = app.before;
+    app.ctx.memory_mut(|m| m.request_focus(before));
+    for _ in 0..3 {
+        app.key(Key::ArrowDown, Modifiers::NONE);
+    }
+    assert!(value.get() < 0.5, "a slider keeps them");
+    assert_ne!(app.focused(), Some(app.after));
+}
+
 /// A number has a field inside while it is written, which is smaller, and it is still the same control.
 #[test]
 fn a_number_goes_by_the_id_of_its_host_while_it_is_written_too() {

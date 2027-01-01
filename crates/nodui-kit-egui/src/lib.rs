@@ -760,10 +760,23 @@ impl Host {
                 _ => continue,
             };
             let tab = key == Key::Tab;
+            let way = match key {
+                _ if modifiers.any() => None,
+                Key::Up => Some(FocusDirection::Up),
+                Key::Down => Some(FocusDirection::Down),
+                Key::Left => Some(FocusDirection::Left),
+                Key::Right => Some(FocusDirection::Right),
+                _ => None,
+            };
             let used = self.ui.event(&Event::Key {
                 key,
                 modifiers: to_modifiers(ui, modifiers),
             });
+            if let Some(way) = way.filter(|_| !used) {
+                // What is there does nothing with it, so it goes the way it points, as from a control of
+                // egui's.
+                ui.memory_mut(|m| m.move_focus(way));
+            }
             if tab && !used {
                 left = true;
                 let direction = if modifiers.shift {
