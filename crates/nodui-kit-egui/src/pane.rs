@@ -1,15 +1,16 @@
-//! A part of an egui window that scrolls up and down, moved by the core: its inertia, its bounce and its bar
+//! A part of an egui window that scrolls, up and down, from side to side or both, moved by the core: its inertia, its bounce and its bar
 //! are those of an interface made with the kit, and what is in it can be anything of egui's.
 
 use egui::emath::GuiRounding as _;
 use egui::{
-    Color32, Direction, Rangef, Sense, Ui, UiBuilder, UiKind, UiStackInfo, Vec2, lerp, pos2, vec2,
+    Color32, Direction, Rangef, Sense, Ui, UiBuilder, UiKind, UiStackInfo, Vec2, Vec2b, lerp, pos2,
+    vec2,
 };
 use nodui_kit_core::event::Event;
 use nodui_kit_core::geometry::{Constraints, Point, Size};
 use nodui_kit_core::reactive::Signal;
 use nodui_kit_core::tree::{EventCx, LayoutCx, Widget};
-use nodui_kit_core::view::{Scroll, ScrollBarStyle, View, scroll_bar};
+use nodui_kit_core::view::{Scroll, ScrollBarStyle, View, scroll_bar, scroll_bar_across};
 
 use crate::Host;
 
@@ -22,6 +23,9 @@ pub struct Room {
     pub least: f32,
     /// Whether it is as narrow and as low as its contents where there is room to spare.
     pub shrinks: [bool; 2],
+    /// Whether it scrolls from side to side, and whether up and down. Where it does not, its contents take the
+    /// room they want.
+    pub scrolls: [bool; 2],
 }
 
 impl Default for Room {
@@ -30,6 +34,7 @@ impl Default for Room {
             most: f32::INFINITY,
             least: 64.0,
             shrinks: [true, true],
+            scrolls: [false, true],
         }
     }
 }
@@ -43,34 +48,63 @@ pub struct PaneShown<R> {
     pub content: Vec2,
 }
 
-/// How a [`Pane`] is scrolled: how far, of how much, and how much of it is in view.
+/// How a [`Pane`] is scrolled, across and down: how far, of how much, and how much of it is in view.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct PanePlace {
-    offset: f64,
-    content: f64,
-    view: f64,
-}
+pub struct PanePlace([[f64; 3]; 2]);
 
-/// What moves a [`Pane`], with its bar inside at the right.
+/// What moves a [`Pane`], with its bars inside at the right and at the bottom.
 struct Body {
-    scroll: Scroll,
-    /// How tall what it scrolls is.
-    height: Signal<f32>,
+    /// Across and down, as all pairs here.
+    scrolls: [Scroll; 2],
+    /// The size of what it scrolls.
+    content: Signal<Vec2>,
+    along: Signal<Vec2b>,
+    bar: Signal<ScrollBarStyle>,
 }
 
 impl Widget for Body {
     fn layout(&mut self, cx: &mut LayoutCx<'_>, constraints: Constraints) -> Size {
         let size = constraints.max;
-        self.scroll.view.set(size.height.into());
-        self.scroll.content.set(self.height.get().into());
-        let bar = cx.layout_child(0, Constraints::loose(size));
+        let (content, along) = (self.content.get(), self.along.get());
+        // One it does not scroll along is all in view.
+        let whole = Vec2::new(
+            if along.x { content.x } else { 0.0 },
+            if along.y { content.y } else { 0.0 },
+        );
+        let [x, y] = &self.scrolls;
+        for (scroll, whole, seen) in [(x, whole.x, size.width), (y, whole.y, size.height)] {
+            scroll.view.set(seen.into());
+            scroll.content.set(whole.into());
+        }
+        let both = whole.x > size.width && whole.y > size.height;
+        // Each leaves the corner to the other one.
+        let style = self.bar.get();
+        let wide = style.width + style.margin;
+        let corner = if both { wide } else { 0.0 };
+        let room = Size::new(size.width, (size.height - corner).max(0.0));
+        let bar = cx.layout_child(0, Constraints::loose(room));
         cx.place_child(0, Point::new(size.width - bar.width, 0.0));
+        let room = Size::new((size.width - corner).max(0.0), size.height);
+        let bar = cx.layout_child(1, Constraints::loose(room));
+        cx.place_child(1, Point::new(0.0, size.height - bar.height));
         size
     }
 
     fn event(&mut self, cx: &mut EventCx, event: &Event) -> bool {
         // The keys are for what it scrolls.
-        !matches!(event, Event::Key { .. }) && self.scroll.event(cx, event, 0.0)
+        if matches!(event, Event::Key { .. }) {
+            return false;
+        }
+        let along = self.along.get();
+        // One that does not move still has to hear that the pointer left.
+        let [x, y] = &self.scrolls;
+        let across = x.event_across(cx, event) && along.x;
+        let down = y.event(cx, event, 0.0) && along.y;
+        across || down
+    }
+
+    fn accepts_horizontal_pan(&self) -> bool {
+        self.along.get().x
     }
 }
 
@@ -84,31 +118,41 @@ struct Glide {
     at: f64,
 }
 
-/// Something of egui's that scrolls up and down. Keep one for as long as it is shown.
+/// Something of egui's that scrolls. Keep one for as long as it is shown.
 pub struct Pane {
     host: Host,
-    scroll: Scroll,
-    height: Signal<f32>,
+    scrolls: [Scroll; 2],
+    content: Signal<Vec2>,
+    along: Signal<Vec2b>,
     bar: Signal<ScrollBarStyle>,
-    glide: Option<Glide>,
+    glides: [Option<Glide>; 2],
     /// Where it was. A finger has to be heard before what it is on.
     rect: egui::Rect,
 }
 
 impl Pane {
     pub fn new(bar: ScrollBarStyle) -> Self {
-        let (moved, height, bar) = (Scroll::default(), Signal::new(0.0), Signal::new(bar));
+        let scrolls = [Scroll::default(), Scroll::default()];
+        let (content, along) = (
+            Signal::new(Vec2::ZERO),
+            Signal::new(Vec2b::new(false, true)),
+        );
+        let bar = Signal::new(bar);
         let body = Body {
-            scroll: moved.clone(),
-            height: height.clone(),
+            scrolls: scrolls.clone(),
+            content: content.clone(),
+            along: along.clone(),
+            bar: bar.clone(),
         };
-        let bar_view = scroll_bar(moved.clone(), bar.clone());
+        let down = scroll_bar(scrolls[1].clone(), bar.clone());
+        let across = scroll_bar_across(scrolls[0].clone(), bar.clone());
         Self {
-            host: Host::new(View::new(body, vec![bar_view])),
-            scroll: moved,
-            height,
+            host: Host::new(View::new(body, vec![down, across])),
+            scrolls,
+            content,
+            along,
             bar,
-            glide: None,
+            glides: [None, None],
             rect: egui::Rect::NOTHING,
         }
     }
@@ -116,28 +160,37 @@ impl Pane {
     /// One that goes on where another [was](Self::place).
     pub fn at(bar: ScrollBarStyle, place: PanePlace) -> Self {
         let pane = Self::new(bar);
-        pane.height.set(place.content as f32);
-        pane.scroll.content.set(place.content);
-        pane.scroll.view.set(place.view);
-        pane.scroll.offset.set(place.offset);
+        for (scroll, [offset, content, view]) in pane.scrolls.iter().zip(place.0) {
+            scroll.content.set(content);
+            scroll.view.set(view);
+            scroll.offset.set(offset);
+        }
+        let [[_, x, _], [_, y, _]] = place.0;
+        pane.along.set(Vec2b::new(x > 0.0, y > 0.0));
+        pane.content.set(vec2(x as f32, y as f32));
         pane
     }
 
     /// How it is scrolled, to go on [from there](Self::at) when it is shown again.
     pub fn place(&self) -> PanePlace {
-        PanePlace {
-            offset: self.scroll.offset.get(),
-            content: self.scroll.content.get(),
-            view: self.scroll.view.get(),
-        }
+        let of = |scroll: &Scroll| [&scroll.offset, &scroll.content, &scroll.view].map(Signal::get);
+        let [x, y] = &self.scrolls;
+        PanePlace([of(x), of(y)])
     }
 
-    /// How far it is scrolled, to read it or to move it.
+    /// How far down it is scrolled, to read it or to move it.
     pub fn scroll(&self) -> &Scroll {
-        &self.scroll
+        let [_, down] = &self.scrolls;
+        down
     }
 
-    /// Another look for its bar.
+    /// The same from side to side.
+    pub fn scroll_across(&self) -> &Scroll {
+        let [across, _] = &self.scrolls;
+        across
+    }
+
+    /// Another look for its bars.
     pub fn set_bar(&self, style: ScrollBarStyle) {
         if self.bar.get() != style {
             self.bar.set(style);
@@ -153,21 +206,43 @@ impl Pane {
         contents: impl FnOnce(&mut Ui) -> R,
     ) -> PaneShown<R> {
         let id = ui.make_persistent_id(id);
+        let (along, shrinks) = (Vec2b::from(room.scrolls), Vec2b::from(room.shrinks));
+        if self.along.get() != along {
+            self.along.set(along);
+        }
         let place = ui.available_rect_before_wrap();
-        let size = vec2(place.width(), place.height().min(room.most).max(room.least));
+        let mut size = vec2(place.width(), place.height().min(room.most));
+        for axis in [0, 1] {
+            if along[axis] {
+                size[axis] = size[axis].max(room.least);
+            }
+        }
         let inner = egui::Rect::from_min_size(place.min, size);
         let finger = self.begin(ui, id);
 
-        let top = inner.min - vec2(0.0, self.scroll.shown() as f32);
+        let [across, down] = &self.scrolls;
+        let x = if along.x { across.shown() } else { 0.0 } as f32;
+        let y = if along.y { down.shown() } else { 0.0 } as f32;
         // On whole pixels, or texts would tremble as they move.
-        let at = egui::Rect::from_min_size(top, size)
+        let at = egui::Rect::from_min_size(inner.min - vec2(x, y), size)
             .round_to_pixels(ui.pixels_per_point())
             .round_ui();
         let stack = UiStackInfo::new(UiKind::ScrollArea);
         let mut content = ui.new_child(UiBuilder::new().ui_stack_info(stack).max_rect(at));
-        let clip = ui.clip_rect();
-        let rows = inner.y_range().intersection(clip.y_range());
-        content.set_clip_rect(egui::Rect::from_x_y_ranges(clip.x_range(), rows));
+        // Where it does not scroll its contents may go out of it.
+        let whole = ui.clip_rect();
+        let cut = |axis: usize, seen: Rangef, whole: Rangef| {
+            if along[axis] {
+                seen.intersection(whole)
+            } else {
+                whole
+            }
+        };
+        let clip = egui::Rect::from_x_y_ranges(
+            cut(0, inner.x_range(), whole.x_range()),
+            cut(1, inner.y_range(), whole.y_range()),
+        );
+        content.set_clip_rect(clip);
         let margin = ui.spacing().scroll.content_margin;
         let outer = [0, 1].map(|axis| ui.ctx().replace_scroll_target(axis, None));
         let inner_response = egui::Frame::NONE
@@ -175,20 +250,17 @@ impl Pane {
             .show(&mut content, contents);
         let used = content.min_size();
 
-        let shrunk = vec2(
-            if room.shrinks[0] {
-                used.x
-            } else {
-                size.x.max(used.x)
-            },
-            if room.shrinks[1] {
-                size.y.min(used.y)
-            } else {
-                size.y
-            },
-        );
+        let mut shrunk = size;
+        for axis in [0, 1] {
+            shrunk[axis] = match (along[axis], shrinks[axis]) {
+                (true, true) => size[axis].min(used[axis]),
+                (true, false) => size[axis],
+                (false, true) => used[axis],
+                (false, false) => size[axis].max(used[axis]),
+            };
+        }
         let rect = egui::Rect::from_min_size(place.min, shrunk);
-        self.height.set(used.y);
+        self.content.set(used);
         self.rect = rect;
         self.reveal(&content, rect);
         for (axis, target) in outer.into_iter().enumerate() {
@@ -215,130 +287,142 @@ impl Pane {
         core.set_outer_scroll(ui.stack().iter().any(outer));
         core.set_usable(ui.is_enabled());
         core.tick(ui.input(|i| i.time));
-        if let Some(glide) = &mut self.glide {
-            let now = ui.input(|i| i.time);
-            let (left, there) = glide.time;
-            let way = ((now - left) / (there - left)).clamp(0.0, 1.0) as f32;
-            // Or the person moved it.
-            let goes = self.scroll.offset.get() == glide.at;
-            if goes {
-                let eased = f64::from(egui::emath::ease_in_ease_out(way));
-                self.scroll.scroll_to(lerp(glide.from..=glide.to, eased));
-                glide.at = self.scroll.offset.get();
-            }
-            if !goes || way >= 1.0 {
-                self.glide = None;
+        let now = ui.input(|i| i.time);
+        for (glide, scroll) in self.glides.iter_mut().zip(&self.scrolls) {
+            if let Some(Glide { from, to, time, at }) = glide {
+                let way = ((now - time.0) / (time.1 - time.0)).clamp(0.0, 1.0) as f32;
+                // Or the person moved it.
+                let goes = scroll.offset.get() == *at;
+                if goes {
+                    let eased = f64::from(egui::emath::ease_in_ease_out(way));
+                    scroll.scroll_to(lerp(*from..=*to, eased));
+                    *at = scroll.offset.get();
+                }
+                if !goes || way >= 1.0 {
+                    *glide = None;
+                }
             }
         }
-        // Before the contents, which are over it.
-        let touched = ui.input(|i| i.any_touches()) && ui.is_enabled();
-        touched
-            && ui
-                .interact(self.rect, id.with("area"), Sense::DRAG)
-                .is_pointer_button_down_on()
+        // Before the contents, which are over it. It is there before a finger comes, or that would miss it.
+        if !(ui.input(|i| i.has_touch_screen()) && ui.is_enabled()) {
+            return false;
+        }
+        let area = ui.interact(self.rect, id.with("area"), Sense::DRAG);
+        area.is_pointer_button_down_on() && ui.input(|i| i.any_touches())
     }
 
     /// Go to what the contents asked to have in view.
     fn reveal(&mut self, content: &Ui, rect: egui::Rect) {
-        let ctx = content.ctx();
-        ctx.replace_scroll_target(0, None);
-        let (by, mut animation) = ctx.take_scroll_delta(1);
-        let mut delta = -by;
-        if let Some(target) = ctx.replace_scroll_target(1, None) {
-            let gap = content.spacing().item_spacing.y;
-            animation = target.animation;
-            delta += way_to(target.range, target.align, rect.y_range(), gap);
-        }
-        if delta == 0.0 || !delta.is_finite() {
-            return;
-        }
-        let from = self.scroll.offset.get();
-        let end = f64::from((content.min_size().y - rect.height()).max(0.0));
-        let to = (from + f64::from(delta)).clamp(0.0, end);
+        let (ctx, along) = (content.ctx(), self.along.get());
         let now = ctx.input(|i| i.time);
-        let Rangef { min, max } = animation.duration;
-        let time = (delta.abs() / animation.points_per_second).clamp(min, max);
-        let time = (now, now + f64::from(time));
-        // It may be asked for in every pass.
-        let time = self.glide.as_ref().map_or(time, |glide| glide.time);
-        if time.1 <= now {
-            self.glide = None;
-            self.scroll.scroll_to(to);
-        } else if let Some(glide) = &mut self.glide {
-            glide.to = to;
-        } else {
-            self.glide = Some(Glide {
-                from,
-                to,
-                time,
-                at: from,
-            });
+        let seen = [rect.x_range(), rect.y_range()];
+        let parts = self.scrolls.iter().zip(&mut self.glides).zip(seen);
+        for (axis, ((scroll, glide), seen)) in parts.enumerate() {
+            // Taken where it does not scroll too: they are not for what is around.
+            let (by, mut animation) = ctx.take_scroll_delta(axis);
+            let mut delta = -by;
+            if let Some(target) = ctx.replace_scroll_target(axis, None) {
+                let gap = content.spacing().item_spacing[axis];
+                animation = target.animation;
+                delta += way_to(target.range, target.align, seen, gap);
+            }
+            if !along[axis] || delta == 0.0 || !delta.is_finite() {
+                continue;
+            }
+            let from = scroll.offset.get();
+            let end = (content.min_size()[axis] - rect.size()[axis]).max(0.0);
+            let to = (from + f64::from(delta)).clamp(0.0, end.into());
+            let Rangef { min, max } = animation.duration;
+            let time = (delta.abs() / animation.points_per_second).clamp(min, max);
+            let time = (now, now + f64::from(time));
+            // It may be asked for in every pass.
+            let time = glide.as_ref().map_or(time, |glide| glide.time);
+            if time.1 <= now {
+                *glide = None;
+                scroll.scroll_to(to);
+            } else if let Some(glide) = glide {
+                glide.to = to;
+            } else {
+                let at = from;
+                *glide = Some(Glide { from, to, time, at });
+            }
+            ctx.request_repaint();
         }
-        ctx.request_repaint();
     }
 
-    /// Hear the pointer and draw the bar, over the contents.
+    /// Hear the pointer and draw the bars, over the contents.
     fn end(&mut self, ui: &Ui, id: egui::Id, finger: bool) {
         let ctx = ui.ctx().clone();
-        // The bar stays in sight where the place is narrower than what is in it.
-        let right = self.rect.right().min(ui.clip_rect().right());
-        let seen = egui::Rect::from_min_max(self.rect.min, pos2(right, self.rect.bottom()));
+        // The bars stay in sight where the place is less than what is in it.
+        let shown = ui.clip_rect().right_bottom();
+        let seen = egui::Rect::from_min_max(self.rect.min, self.rect.max.min(shown));
         let host = &mut self.host;
         host.ui
             .resize(Size::new(seen.width().max(0.0), seen.height().max(0.0)));
         let settled = host.ui.update();
-        let moves = self.scroll.content.get() > self.scroll.view.get();
         let style = self.bar.get();
-        let strip = egui::Rect::from_min_max(
-            pos2(right - style.width - style.margin, seen.top()),
-            seen.max,
-        );
-        let on_bar = moves
-            && ui
-                .interact(strip, id.with("bar"), Sense::click_and_drag())
-                .is_pointer_button_down_on();
+        let corner = seen.max - Vec2::splat(style.width + style.margin);
+        let strips = [pos2(seen.left(), corner.y), pos2(corner.x, seen.top())];
+        let mut on_bar = false;
+        for (axis, (scroll, from)) in self.scrolls.iter().zip(strips).enumerate() {
+            if scroll.content.get() > scroll.view.get() {
+                let strip = egui::Rect::from_min_max(from, seen.max);
+                let bar = ui.interact(strip, id.with(("bar", axis)), Sense::click_and_drag());
+                on_bar |= bar.is_pointer_button_down_on();
+            }
+        }
         let inside = ui.is_enabled() && ui.rect_contains_pointer(seen);
         let held = finger || on_bar;
         host.feed(ui, seen, (inside, held, held), |_| ());
-        let wheel = ui.input(|i| i.smooth_scroll_delta()).y;
-        if inside && host.wheel(ui, seen, vec2(0.0, wheel)) {
-            // Or what is around would scroll as well.
-            ui.input_mut(|i| i.smooth_scroll_delta.y = 0.0);
+        let wheel = ui.input(|i| i.smooth_scroll_delta());
+        for (axis, by) in [vec2(wheel.x, 0.0), vec2(0.0, wheel.y)]
+            .into_iter()
+            .enumerate()
+        {
+            if inside && host.wheel(ui, seen, by) {
+                // Or what is around would scroll as well.
+                ui.input_mut(|i| i.smooth_scroll_delta[axis] = 0.0);
+            }
         }
         let damage = host.ui.update();
         if !settled.is_empty() || !damage.is_empty() || host.origin != seen.min {
             host.origin = seen.min;
             host.rebuild(&ctx);
         }
-        if self.glide.is_some() {
+        if self.glides.iter().any(Option::is_some) {
             ctx.request_repaint();
         }
         host.ask_for_frames(&ctx);
-        fade(ui, self.rect, &self.scroll);
+        fade(ui, self.rect, &self.scrolls);
         host.draw(ui, seen, ui.layer_id());
         host.wake.replace(Some(ctx));
     }
 }
 
 /// What goes on past an edge fades there, as much as the style of `ui` says.
-fn fade(ui: &Ui, rect: egui::Rect, scroll: &Scroll) {
+fn fade(ui: &Ui, rect: egui::Rect, scrolls: &[Scroll; 2]) {
     let style = ui.spacing().scroll.fade;
     if style.strength <= 0.0 || style.size <= 0.0 {
         return;
     }
     let ground = ui.stack().bg_color();
-    let before = scroll.offset.get();
-    let after = scroll.content.get() - scroll.view.get() - before;
+    let [x, y] = scrolls;
+    let before = |s: &Scroll| s.offset.get();
+    let after = |s: &Scroll| s.content.get() - s.view.get() - s.offset.get();
+    let (wide, right) = (rect.x_range(), rect.right() - style.size);
+    let (high, bottom) = (rect.y_range(), rect.bottom() - style.size);
+    let band = |from: f32| Rangef::new(from, from + style.size);
     let edges = [
-        (before, Direction::TopDown, rect.top()),
-        (after, Direction::BottomUp, rect.bottom() - style.size),
+        (before(y), Direction::TopDown, wide, band(rect.top())),
+        (after(y), Direction::BottomUp, wide, band(bottom)),
+        (before(x), Direction::LeftToRight, band(rect.left()), high),
+        (after(x), Direction::RightToLeft, band(right), high),
     ];
-    for (more, direction, top) in edges {
+    for (more, direction, columns, rows) in edges {
         let much = (more as f32 / style.size).clamp(0.0, 1.0) * style.strength;
         if much > 0.0 {
-            let rows = Rangef::new(top, top + style.size);
             let colors = [ground.gamma_multiply(much), Color32::TRANSPARENT];
-            let edge = egui::Rect::from_x_y_ranges(rect.x_range(), rows);
+            let edge = egui::Rect::from_x_y_ranges(columns, rows);
             ui.painter()
                 .add(egui::Shape::gradient_rect(edge, direction, colors));
         }

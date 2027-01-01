@@ -121,14 +121,19 @@ fn it_moves_like_a_scroll_area_of_egui() {
     script.extend((0..30).map(|n| vec![wheel(step, momentum, -30.0 * 0.9_f32.powi(n))]));
     script.push(vec![wheel(end, momentum, 0.0)]);
     script.extend((0..30).map(|_| vec![]));
+    // It is known that there are fingers from the first one on.
+    script.extend([start, end].map(|phase| finger(phase, 120.0)));
+    let drag = script.len();
     script.push(finger(start, 120.0));
-    script.extend((1..=8).map(|n| finger(step, 120.0 + 12.0 * n as f32)));
-    script.push(finger(end, 216.0));
-    script.extend((0..120).map(|_| vec![]));
+    script.extend((1..=7).map(|n| finger(step, 120.0 + 12.0 * n as f32)));
+    // It is still moving when it leaves.
+    script.push([finger(step, 216.0), finger(end, 216.0)].concat());
+    script.extend((0..240).map(|_| vec![]));
 
     let (mut ours, mut theirs) = (App::new(), App::new());
     let mut pane = Pane::new(BAR);
     let (mut least, mut most) = (0.0_f32, 0.0_f32);
+    let (mut before, mut rest) = (0.0, (0.0, 0.0));
     for (n, events) in script.into_iter().enumerate() {
         let (mut a, mut b) = (0.0, 0.0);
         ours.pass(events.clone(), |ui| {
@@ -139,14 +144,30 @@ fn it_moves_like_a_scroll_area_of_egui() {
         });
         // Past an end egui goes a little further, and is as much ahead when it comes back.
         let near = if b > PLACE.top() { 5.0 } else { 3.0 };
-        assert!((a - b).abs() <= near, "pass {n}: {a}, egui {b}");
+        // How fast a finger left is measured another way. It goes on, and comes to rest.
+        if n <= drag + 8 {
+            assert!((a - b).abs() <= near, "pass {n}: {a}, egui {b}");
+        }
+        rest = (rest.1, a);
         (least, most) = (least.min(a), most.max(a));
+        match n.checked_sub(drag) {
+            Some(0) => before = a,
+            Some(8) => assert!(a > before + 80.0, "a finger took it to {a} from {before}"),
+            _ => {}
+        }
     }
+    assert!(rest.0 == rest.1 && rest.1 > before + 200.0, "{rest:?}");
     assert!(most > PLACE.top() + 5.0 && least < -400.0, "{least} {most}");
 }
 
 #[test]
 fn it_takes_the_room_a_scroll_area_of_egui_takes() {
+    for scrolls in [[false, true], [true, false], [true, true]] {
+        takes_the_same_room(scrolls);
+    }
+}
+
+fn takes_the_same_room(scrolls: [bool; 2]) {
     for content in [vec2(60.0, 30.0), vec2(150.0, 900.0), vec2(320.0, 120.0)] {
         for shrinks in [[true, true], [false, true], [true, false], [false, false]] {
             for most in [f32::INFINITY, 90.0] {
@@ -155,6 +176,7 @@ fn it_takes_the_room_a_scroll_area_of_egui_takes() {
                 let room = Room {
                     most,
                     shrinks,
+                    scrolls,
                     ..Room::default()
                 };
                 let (mut a, mut b) = (Rect::NOTHING, Rect::NOTHING);
@@ -164,14 +186,14 @@ fn it_takes_the_room_a_scroll_area_of_egui_takes() {
                         a = ui.min_rect();
                     });
                     theirs.pass(vec![], |ui| {
-                        egui::ScrollArea::vertical()
+                        egui::ScrollArea::new(scrolls)
                             .auto_shrink(shrinks)
                             .max_height(most)
                             .show(ui, |ui| ui.allocate_space(content));
                         b = ui.min_rect();
                     });
                 }
-                assert_eq!(a, b, "{content:?} {shrinks:?} {most}");
+                assert_eq!(a, b, "{scrolls:?} {content:?} {shrinks:?} {most}");
             }
         }
     }
@@ -332,4 +354,165 @@ fn another_goes_on_where_it_was() {
         top = pane.show(ui, "p", Room::default(), rows).inner;
     });
     assert_eq!(top, PLACE.top() - 700.0);
+}
+
+/// Something larger than its place both ways, and where it starts.
+fn sheet(ui: &mut Ui) -> Pos2 {
+    ui.allocate_space(vec2(700.0, 900.0)).1.min
+}
+
+fn both() -> Room {
+    Room {
+        scrolls: [true, true],
+        ..Room::default()
+    }
+}
+
+#[test]
+fn it_goes_both_ways_like_a_scroll_area_of_egui() {
+    let roll = |source, x, y| {
+        let Event::MouseWheel {
+            unit,
+            phase,
+            modifiers,
+            ..
+        } = wheel(TouchPhase::Move, source, 0.0)
+        else {
+            unreachable!("a wheel")
+        };
+        let delta = vec2(x, y);
+        vec![Event::MouseWheel {
+            unit,
+            delta,
+            phase,
+            source,
+            modifiers,
+        }]
+    };
+    let (trackpad, notched) = (MouseWheelSource::Trackpad, MouseWheelSource::Wheel);
+    let mut script = vec![vec![Event::PointerMoved(pos2(50.0, 100.0))]];
+    script.push(roll(notched, -50.0, 0.0));
+    script.extend((0..20).map(|_| vec![]));
+    script.push(roll(notched, 0.0, -50.0));
+    script.extend((0..20).map(|_| vec![]));
+    script.extend((0..8).map(|_| roll(trackpad, -20.0, -12.0)));
+    script.extend((0..3).map(|_| roll(trackpad, 11.0, 0.0)));
+    script.extend((0..30).map(|_| vec![]));
+
+    let (mut ours, mut theirs) = (App::new(), App::new());
+    let mut pane = Pane::new(BAR);
+    let mut last = Pos2::ZERO;
+    for (n, events) in script.into_iter().enumerate() {
+        let (mut a, mut b) = (Pos2::ZERO, Pos2::ZERO);
+        ours.pass(events.clone(), |ui| {
+            a = pane.show(ui, "p", both(), sheet).inner;
+        });
+        theirs.pass(events, |ui| {
+            b = egui::ScrollArea::both().show(ui, sheet).inner;
+        });
+        assert!((a - b).abs().max_elem() <= 3.0, "pass {n}: {a}, egui {b}");
+        last = a;
+    }
+    assert!(last.x < PLACE.left() - 150.0 && last.y < PLACE.top() - 120.0);
+}
+
+#[test]
+fn its_bar_at_the_bottom_is_dragged_and_the_corner_is_of_neither() {
+    let (mut app, mut pane) = (App::new(), Pane::new(BAR));
+    let mut pass = |events| {
+        let output = app.pass(events, |ui| {
+            pane.show(ui, "p", both(), sheet);
+        });
+        let rects = output.shapes.iter().filter_map(|s| match &s.shape {
+            egui::Shape::Rect(r) if r.fill.a() > 0 => Some(r.rect),
+            _ => None,
+        });
+        let bars = rects.collect::<Vec<_>>();
+        let offset = |s: &nodui_kit_core::view::Scroll| s.offset.get();
+        (bars, offset(pane.scroll_across()), offset(pane.scroll()))
+    };
+    pass(vec![]);
+    let (bars, ..) = pass(vec![]);
+    let corner = PLACE.max - vec2(8.0, 8.0);
+    assert_eq!(bars.len(), 2, "{bars:?}");
+    for bar in bars {
+        let (right, bottom) = (bar.right() == PLACE.right(), bar.bottom() == PLACE.bottom());
+        assert!(right && bar.bottom() <= corner.y || bottom && bar.right() <= corner.x);
+    }
+    let on = pos2(20.0, 236.0);
+    pass(vec![Event::PointerMoved(on)]);
+    pass(vec![press(on, true)]);
+    let (_, across, down) = pass(vec![Event::PointerMoved(on + vec2(60.0, -50.0))]);
+    assert!(across > 150.0 && down == 0.0, "{across} {down}");
+    pass(vec![press(on + vec2(60.0, -50.0), false)]);
+}
+
+#[test]
+fn one_from_side_to_side_leaves_the_wheel_to_the_one_around_it() {
+    let (mut app, mut inner, mut outer) = (App::new(), Pane::new(BAR), Pane::new(BAR));
+    let mut pass = |events, ask: bool| {
+        app.pass(events, |ui| {
+            outer.show(ui, "outer", Room::default(), |ui| {
+                let room = Room {
+                    scrolls: [true, false],
+                    ..Room::default()
+                };
+                inner.show(ui, "inner", room, |ui| {
+                    let (_, all) = ui.allocate_space(vec2(900.0, 120.0));
+                    if ask {
+                        let end = Rect::from_min_max(pos2(all.right() - 20.0, all.top()), all.max);
+                        ui.scroll_to_rect(end, None);
+                    }
+                });
+                rows(ui);
+            });
+        });
+        let (x, y) = (inner.scroll_across(), outer.scroll());
+        (x.offset.get(), inner.scroll().offset.get(), y.offset.get())
+    };
+    pass(vec![Event::PointerMoved(pos2(50.0, 80.0))], false);
+    let down = wheel(TouchPhase::Move, MouseWheelSource::Wheel, -30.0);
+    pass(vec![down], false);
+    let after = (0..30).map(|_| pass(vec![], false)).last().expect("a pass");
+    assert_eq!((after.0, after.1, after.2.round()), (0.0, 0.0, 30.0));
+    pass(vec![], true);
+    let after = (0..60).map(|_| pass(vec![], false)).last().expect("a pass");
+    assert_eq!((after.0, after.1), (700.0, 0.0));
+}
+
+#[test]
+fn a_finger_moves_it_from_side_to_side() {
+    let (mut app, mut pane) = (App::new(), Pane::new(BAR));
+    let room = Room {
+        scrolls: [true, false],
+        ..Room::default()
+    };
+    let mut pass = |events| {
+        app.pass(events, |ui| {
+            pane.show(ui, "p", room, |ui| ui.allocate_space(vec2(900.0, 60.0)));
+        });
+        pane.scroll_across().offset.get()
+    };
+    let at = |phase, x| {
+        let mut events = finger(phase, 60.0);
+        for event in &mut events {
+            if let Event::Touch { pos, .. }
+            | Event::PointerMoved(pos)
+            | Event::PointerButton { pos, .. } = event
+            {
+                pos.x = x;
+            }
+        }
+        events
+    };
+    // It is known that there are fingers from the first one on.
+    for phase in [TouchPhase::Start, TouchPhase::End] {
+        pass(at(phase, 180.0));
+    }
+    pass(at(TouchPhase::Start, 180.0));
+    for n in 1..=8 {
+        pass(at(TouchPhase::Move, 180.0 - 12.0 * n as f32));
+    }
+    let there = pass(at(TouchPhase::End, 84.0));
+    assert!(there > 70.0, "{there}");
 }

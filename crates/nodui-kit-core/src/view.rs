@@ -644,6 +644,11 @@ impl Scroll {
         self.axis_event(cx, event, line, false)
     }
 
+    /// The same for one that goes from side to side. The keys are for the one that goes up and down.
+    pub fn event_across(&self, cx: &mut EventCx, event: &Event) -> bool {
+        !matches!(event, Event::Key { .. }) && self.axis_event(cx, event, 0.0, true)
+    }
+
     fn axis_event(&self, cx: &mut EventCx, event: &Event, line: f64, horizontal: bool) -> bool {
         let (at, page) = (self.at(), self.view.get());
         let along = |point: Point| if horizontal { point.x } else { point.y };
@@ -1028,6 +1033,8 @@ pub struct ScrollBarStyle {
 
 struct ScrollBar {
     scroll: Scroll,
+    /// It goes from side to side, at the bottom.
+    across: bool,
     style: Prop<ScrollBarStyle>,
     /// While it is dragged, how far from the start of the thumb it was taken.
     grabbed: Option<f32>,
@@ -1040,32 +1047,52 @@ struct ScrollBar {
 }
 
 impl ScrollBar {
-    /// The start and the length of the thumb on a bar of `height`, when there is something to scroll.
-    fn thumb(&self, height: f32) -> Option<(f32, f32)> {
+    /// How long a bar of `size` is, and how thick, or the other way round.
+    fn along(&self, size: Size) -> Size {
+        if self.across {
+            Size::new(size.height, size.width)
+        } else {
+            size
+        }
+    }
+
+    /// The same for a part of it.
+    fn part(&self, left: f32, top: f32, right: f32, bottom: f32) -> Rect {
+        if self.across {
+            Rect::new(top, left, bottom, right)
+        } else {
+            Rect::new(left, top, right, bottom)
+        }
+    }
+
+    /// The start and the length of the thumb on a bar this long, when there is something to scroll.
+    fn thumb(&self, long: f32) -> Option<(f32, f32)> {
         let (content, end) = (self.scroll.content.get(), self.scroll.end());
-        if end <= 0.0 || height <= 0.0 {
+        if end <= 0.0 || long <= 0.0 {
             return None;
         }
         let share = (self.scroll.view.get() / content) as f32;
         let shortest = self.style.get().shortest;
-        let length = (height * share).max(shortest).min(height);
-        let start = (self.scroll.at() / end) as f32 * (height - length);
+        let length = (long * share).max(shortest).min(long);
+        let start = (self.scroll.at() / end) as f32 * (long - length);
         Some((start, length))
     }
 }
 
 impl Widget for ScrollBar {
     fn layout(&mut self, _cx: &mut LayoutCx<'_>, constraints: Constraints) -> Size {
-        let height = if constraints.max.height.is_finite() {
-            constraints.max.height
+        let (least, most) = (self.along(constraints.min), self.along(constraints.max));
+        let long = if most.height.is_finite() {
+            most.height
         } else {
-            constraints.min.height
+            least.height
         };
         let style = self.style.get();
-        Size::new(style.width + style.margin, height)
+        self.along(Size::new(style.width + style.margin, long))
     }
 
     fn paint(&self, painter: &mut Painter, size: Size) {
+        let size = self.along(size);
         if let Some((start, length)) = self.thumb(size.height) {
             let style = self.style.get();
             let (active, hovered) = (self.active.get(), self.scroll.hovered.get());
@@ -1080,9 +1107,9 @@ impl Widget for ScrollBar {
             let color = style.thumb.mix(style.near, near).mix(style.active, open);
             let right = size.width - style.margin;
             let left = right - width;
-            let track = Rect::new(left, 0.0, right, size.height);
+            let track = self.part(left, 0.0, right, size.height);
             painter.fill(track, style.radius, style.track);
-            let thumb = Rect::new(left, start, right, start + length);
+            let thumb = self.part(left, start, right, start + length);
             painter.fill(thumb, style.radius, color);
         }
     }
@@ -1098,8 +1125,8 @@ impl Widget for ScrollBar {
             cx.request_paint();
             return true;
         }
-        let height = cx.size().height;
-        let Some((start, length)) = self.thumb(height) else {
+        let long = self.along(cx.size()).height;
+        let Some((start, length)) = self.thumb(long) else {
             self.grabbed = None;
             return false;
         };
@@ -1109,14 +1136,16 @@ impl Widget for ScrollBar {
             Event::Wheel { .. } | Event::Overscroll { .. } | Event::Catch | Event::Fling(_)
         );
         if self.pulled {
-            return self.scroll.event(cx, event, LINE);
+            return self.scroll.axis_event(cx, event, LINE, self.across);
         }
+        let across = self.across;
+        let along = |point: Point| if across { point.x } else { point.y };
         match event {
             Event::PointerDown {
                 pointer,
                 button: Button::Primary,
             } => {
-                let y = pointer.position.y;
+                let y = along(pointer.position);
                 let page = self.scroll.view.get();
                 if y < start {
                     self.scroll.scroll_to(self.scroll.at() - page);
@@ -1131,9 +1160,9 @@ impl Widget for ScrollBar {
             }
             Event::PointerMove(pointer) => {
                 if let Some(grabbed) = self.grabbed {
-                    let room = f64::from(height - length);
+                    let room = f64::from(long - length);
                     if room > 0.0 {
-                        let to = f64::from(pointer.position.y - grabbed) / room;
+                        let to = f64::from(along(pointer.position) - grabbed) / room;
                         self.scroll.scroll_to(to * self.scroll.end());
                     }
                 }
@@ -1158,9 +1187,19 @@ impl Widget for ScrollBar {
 ///
 /// Screen readers do not see it: what is scrolled has the keys.
 pub fn scroll_bar<M>(scroll: Scroll, style: impl IntoProp<ScrollBarStyle, M>) -> View {
+    bar_of(scroll, style.into_prop(), false)
+}
+
+/// The same for what goes from side to side: as wide as it can be, and for the bottom.
+pub fn scroll_bar_across<M>(scroll: Scroll, style: impl IntoProp<ScrollBarStyle, M>) -> View {
+    bar_of(scroll, style.into_prop(), true)
+}
+
+fn bar_of(scroll: Scroll, style: Prop<ScrollBarStyle>, across: bool) -> View {
     let widget = ScrollBar {
         scroll,
-        style: style.into_prop(),
+        across,
+        style,
         grabbed: None,
         pulled: false,
         active: Signal::new(false),

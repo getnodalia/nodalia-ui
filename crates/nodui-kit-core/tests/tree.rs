@@ -16,8 +16,8 @@ use nodui_kit_core::tree::{MAX_DEPTH, Ui, Work};
 use nodui_kit_core::view::{
     Align, FrameStyle, Scroll, ScrollBarStyle, View, button, canvas, column, column_with,
     context_menu, dropdown, dynamic, empty, enabled, frame, hint, list, list_with, menu_item,
-    popup, radio, row, row_with, scroll, scroll_bar, sized, stack, styled_text, submenu, tab, text,
-    toggle, toggle_button, with_cursor,
+    popup, radio, row, row_with, scroll, scroll_bar, scroll_bar_across, sized, stack, styled_text,
+    submenu, tab, text, toggle, toggle_button, with_cursor,
 };
 
 const W: usize = 240;
@@ -1513,6 +1513,72 @@ fn a_scroll_moves_with_the_wheel_over_its_bar_too() {
     assert!(roll(&mut ui, -90.0, WheelSource::Momentum));
     assert!(settle(&mut ui, &mut now) > 2);
     assert_eq!((bar.offset.get(), bar.stretch.get()), (0.0, 0.0));
+}
+
+#[test]
+fn a_bar_from_side_to_side_does_what_one_up_and_down_does() {
+    // Each on a square, where the same gesture is the other one on its side.
+    let square = |across: bool| {
+        let scroll = Scroll::default();
+        scroll.content.set(1_000.0);
+        scroll.view.set(100.0);
+        let view = if across {
+            scroll_bar_across(scroll.clone(), BAR)
+        } else {
+            scroll_bar(scroll.clone(), BAR)
+        };
+        let mut ui = Ui::new(view, Size::new(100.0, 100.0), Rc::new(FixedMeasurer));
+        ui.update();
+        (ui, scroll)
+    };
+    let ((mut down, y), (mut across, x)) = (square(false), square(true));
+    let painted = |ui: &Ui| {
+        let mut rects = Vec::new();
+        ui.replay_all(|p| {
+            for command in p.commands {
+                if let Command::Rect { rect, .. } = command {
+                    rects.push((rect.min, rect.max));
+                }
+            }
+        });
+        rects
+    };
+    // A press beside the thumb, a drag, and the wheel.
+    let gestures: [(&str, f32); 7] = [
+        ("move", 60.0),
+        ("down", 60.0),
+        ("up", 60.0),
+        ("down", 12.0),
+        ("move", 42.0),
+        ("up", 42.0),
+        ("wheel", -25.0),
+    ];
+    for (what, at) in gestures {
+        let mut moved = Vec::new();
+        for (ui, scroll, side) in [(&mut down, &y, false), (&mut across, &x, true)] {
+            let turn = |a: f32, b: f32| if side { (b, a) } else { (a, b) };
+            let of = |(x, y)| Point::new(x, y);
+            let (px, py) = turn(97.0, at);
+            let pointer = Pointer::mouse(px, py);
+            let button = Button::Primary;
+            ui.event(&match what {
+                "move" => Event::PointerMove(pointer),
+                "down" => Event::PointerDown { pointer, button },
+                "up" => Event::PointerUp { pointer, button },
+                _ => Event::Wheel {
+                    position: Point::new(97.0, 97.0),
+                    delta: of(turn(0.0, at)),
+                    source: WheelSource::Wheel,
+                },
+            });
+            ui.update();
+            let rects = painted(ui).into_iter();
+            let rects = rects.map(|(a, b)| (turn(a.x, a.y), turn(b.x, b.y)));
+            moved.push((scroll.offset.get(), rects.collect::<Vec<_>>()));
+        }
+        assert!(moved[0].1.len() == 2 && moved[0].0 > 0.0 || what == "move");
+        assert_eq!(moved[0], moved[1], "{what}");
+    }
 }
 
 #[test]
