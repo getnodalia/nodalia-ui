@@ -52,6 +52,28 @@ pub use slider::{Capsule, Change, Scale, Shown, Slider};
 pub use spot::Spot;
 pub use swatch::{Change as ColorChange, Picked, Swatch, editor as color_editor};
 
+/// Tells a screen reader the number in the element `id`, and how far it goes.
+fn carries(ctx: &egui::Context, id: egui::Id, value: f64, (lo, hi): (f64, f64)) {
+    if !ctx.has_accesskit_node(id) {
+        return;
+    }
+    ctx.accesskit_node_builder(id, |node| {
+        node.set_numeric_value(value);
+        for (end, set) in [
+            (
+                lo,
+                egui::accesskit::Node::set_min_numeric_value as fn(&mut _, _),
+            ),
+            (hi, egui::accesskit::Node::set_max_numeric_value),
+        ] {
+            // as far as there is, for one that has no end
+            if end.is_finite() && end.abs() < f64::MAX {
+                set(node, end);
+            }
+        }
+    });
+}
+
 /// Gives `response` a name for a screen reader, unless it has one.
 ///
 /// A control beside the words that tell what it is has none of its own.

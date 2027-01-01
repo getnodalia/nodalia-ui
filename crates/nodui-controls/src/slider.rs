@@ -177,6 +177,8 @@ impl Capsule {
             let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(rect));
             let response = capsule.host.show_as(&mut inside, id, rect.size());
             let (value, held) = (capsule.value.get(), capsule.held.get());
+            let (lo, hi) = self.setup.range;
+            crate::carries(ui.ctx(), id, value.into(), (lo.into(), hi.into()));
             let change = (value != before).then(|| Change {
                 value: f64::from(value),
                 begins: !was_held,

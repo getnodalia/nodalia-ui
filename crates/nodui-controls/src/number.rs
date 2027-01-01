@@ -506,6 +506,7 @@ impl Number<'_> {
                 response.mark_changed();
                 ui.ctx().request_repaint();
             }
+            super::carries(ui.ctx(), id, now, self.range);
             let name = self.around.0.trim();
             if !name.is_empty() && ui.ctx().has_accesskit_node(id) {
                 ui.ctx()
@@ -554,6 +555,11 @@ mod tests {
             ui.add(Number::new(v).range(0.0..=300.0).suffix(" px"))
         });
         assert_eq!(shown(&h).as_deref(), Some("10 px"));
+        let node = h.get_by_label("Size").accesskit_node();
+        assert_eq!(
+            (node.numeric_value(), node.max_numeric_value()),
+            (Some(10.0), Some(300.0))
+        );
         h.get_by_label("Size").click();
         h.run();
         assert!(

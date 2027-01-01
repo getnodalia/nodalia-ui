@@ -379,6 +379,8 @@ impl Widget for Field<'_> {
             fixed: self.fixed,
             pad: Point::new(sides, above),
         };
+        // in a place with no room left it has next to none, and not less
+        let width = width.max(2.0 * sides + 1.0);
         FIELDS.with_borrow_mut(|all| {
             let ctx = ui.ctx().clone();
             let (rect, setup) = if self.rows.is_some() {
@@ -503,6 +505,22 @@ mod tests {
         h.step();
         assert_eq!(h.state().0, "B");
         assert!(h.output().platform_output.ime.is_some());
+    }
+
+    #[test]
+    fn with_no_room_it_has_next_to_none() {
+        let mut h = Harness::new_ui_state(
+            |ui, text: &mut String| {
+                let r = ui.add(
+                    Field::line(text)
+                        .id(Id::unique("narrow"))
+                        .desired_width(-24.0),
+                );
+                assert!(crate::named(r, "Name").rect.width() < 24.0);
+            },
+            String::new(),
+        );
+        h.run();
     }
 
     #[test]
