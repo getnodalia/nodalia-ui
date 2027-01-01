@@ -595,3 +595,43 @@ fn a_press_below_the_text_of_a_high_field_is_on_the_field() {
     ui.event(&Event::Text("a".to_owned()));
     assert_eq!(value.get(), "a");
 }
+
+#[test]
+fn the_hint_of_many_lines_is_as_many_as_it_needs() {
+    let hint = "what is left to do and who does it";
+    let mut form = Form::new("", |field| field.many_lines(1).hint(hint));
+    let shown = |ui: &Ui| {
+        let mut heights = Vec::new();
+        ui.replay_all(|placed| {
+            for command in placed.commands {
+                if let Command::Shaped { layout, .. } = command {
+                    heights.push(layout.size());
+                }
+            }
+        });
+        heights
+    };
+    let lines = shown(&form.ui);
+    assert_eq!(
+        lines.len(),
+        2,
+        "the text, which is empty, and the hint: {lines:?}"
+    );
+    let tall = lines.iter().map(|size| size.height).fold(0.0, f32::max);
+    assert!(
+        tall >= 2.0 * 12.5,
+        "the hint goes on in another line: {lines:?}"
+    );
+    assert!(
+        lines.iter().all(|size| size.width <= 100.0),
+        "and is not cut: {lines:?}"
+    );
+
+    form.ui.event(&Event::Text("a".into()));
+    form.ui.update();
+    let lines = shown(&form.ui);
+    assert!(
+        lines.iter().all(|size| size.height < 13.0),
+        "it goes with the first letter: {lines:?}"
+    );
+}

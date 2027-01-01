@@ -1176,6 +1176,8 @@ impl Widget for Window {
 struct Written {
     edit: Rc<Edit>,
     hint: Prop<Rc<str>>,
+    /// The hint of a field of many lines while it shows: as many as it needs.
+    hinted: Option<Rc<dyn TextLayout>>,
     colors: Rc<Prop<FieldColors>>,
     /// Apart, so that a caret that moves with nothing selected paints only itself.
     selected: Memo<Range<usize>>,
@@ -1188,7 +1190,10 @@ impl Widget for Written {
             cx.shape_text(text, style, width)
         });
         let size = layout.size();
-        Size::new(size.width.max(constraints.max.width), size.height)
+        self.hinted = (edit.many_lines() && edit.shown().is_empty())
+            .then(|| cx.shape_text(&self.hint.get(), edit.style, constraints.max.width));
+        let hint = self.hinted.as_ref().map_or(0.0, |hint| hint.size().height);
+        Size::new(size.width.max(constraints.max.width), size.height.max(hint))
     }
 
     fn paint(&self, painter: &mut Painter, size: Size) {
@@ -1199,8 +1204,16 @@ impl Widget for Written {
             return;
         };
         if shown.is_empty() {
-            let rect = Rect::from_size(Point::ZERO, size);
-            painter.text(rect, self.hint.get(), edit.style, colors.hint);
+            if let Some(hint) = &self.hinted {
+                painter.push(Command::Shaped {
+                    at: Point::ZERO,
+                    layout: Rc::clone(hint),
+                    color: colors.hint,
+                });
+            } else {
+                let rect = Rect::from_size(Point::ZERO, size);
+                painter.text(rect, self.hint.get(), edit.style, colors.hint);
+            }
         }
         for rect in layout.rects(self.selected.get()) {
             painter.fill(rect, 0.0, colors.selection);
@@ -1503,6 +1516,7 @@ impl TextField {
         let shown_hint = Rc::clone(&hint);
         let written = Written {
             hint: Prop::Live(Box::new(move || shown_hint.get())),
+            hinted: None,
             colors: Rc::clone(&colors),
             selected: Memo::new({
                 let edit = Rc::clone(&edit);
