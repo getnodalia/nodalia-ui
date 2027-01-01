@@ -19,6 +19,8 @@ use crate::Host;
 pub struct Room {
     /// It is no taller than this, nor than the place it is in.
     pub most: f32,
+    /// It is no wider than this.
+    pub widest: f32,
     /// It is this tall when the place it is in is less, if its contents are.
     pub least: f32,
     /// Whether it is as narrow and as low as its contents where there is room to spare.
@@ -32,6 +34,7 @@ impl Default for Room {
     fn default() -> Self {
         Self {
             most: f32::INFINITY,
+            widest: f32::INFINITY,
             least: 64.0,
             shrinks: [true, true],
             scrolls: [false, true],
@@ -228,7 +231,10 @@ impl Pane {
             self.along.set(along);
         }
         let place = ui.available_rect_before_wrap();
-        let mut size = vec2(place.width(), place.height().min(room.most));
+        let mut size = vec2(
+            place.width().min(room.widest),
+            place.height().min(room.most),
+        );
         for axis in [0, 1] {
             if along[axis] {
                 size[axis] = size[axis].max(room.least);

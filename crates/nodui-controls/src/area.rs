@@ -82,6 +82,11 @@ impl Area {
         self
     }
 
+    pub fn max_width(mut self, width: f32) -> Self {
+        self.room.widest = width;
+        self
+    }
+
     /// However little room there is.
     pub fn min_scrolled_height(mut self, height: f32) -> Self {
         self.room.least = height;
@@ -229,6 +234,18 @@ mod tests {
         });
         h.run();
         assert_eq!(h.get_all_by_role(Role::ScrollBar).count(), 1);
+    }
+
+    #[test]
+    fn it_is_no_wider_than_it_is_told() {
+        let mut h = Harness::new_ui(|ui| {
+            let shown = Area::horizontal().max_width(90.0).show(ui, |ui| {
+                ui.allocate_space(vec2(300.0, 20.0));
+            });
+            assert_eq!(shown.inner_rect.width(), 90.0);
+            assert_eq!(shown.content_size.x, 300.0);
+        });
+        h.run();
     }
 
     #[test]

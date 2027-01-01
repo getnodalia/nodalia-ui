@@ -6,6 +6,9 @@ use egui::{Align2, Area, Context, Frame, Id, LayerId, Rect, Sense, Ui, pos2, vec
 /// The width of a dialog that does not ask for one.
 const WIDTH: f32 = 340.0;
 
+/// The lines of a title before the rest of it is left out.
+const TITLE_ROWS: usize = 3;
+
 /// What a [`Dialog`] showed.
 pub struct Opened {
     /// It was asked to close: its disc was pressed, or Escape with it in front or, if it is over
@@ -26,6 +29,7 @@ pub struct Dialog {
     width: f32,
     height: f32,
     over: bool,
+    aside: Option<egui::Vec2>,
 }
 
 impl Dialog {
@@ -36,6 +40,7 @@ impl Dialog {
             width: WIDTH,
             height: 0.0,
             over: false,
+            aside: None,
         }
     }
 
@@ -57,6 +62,14 @@ impl Dialog {
         self
     }
 
+    /// [`over`](Self::over) everything else and as far as this from the top right corner, with what is under it
+    /// as clear as it was: for one that shows there what it does.
+    pub fn aside(mut self, from_corner: egui::Vec2) -> Self {
+        self.over = true;
+        self.aside = Some(from_corner);
+        self
+    }
+
     /// Shows it; whether it was asked to close.
     #[must_use = "a dialog asked to close has to go"]
     pub fn show(self, ctx: &Context, look: impl Into<Look>, body: impl FnOnce(&mut Ui)) -> bool {
@@ -67,10 +80,13 @@ impl Dialog {
         let look = look.into();
         let frame = Frame::window(&ctx.global_style()).fill(look.panel);
         if self.over {
-            let shown = egui::Modal::new(self.id)
-                .area(egui::Modal::default_area(self.id).accessible_name(self.title.clone()))
-                .frame(frame)
-                .show(ctx, |ui| self.inside(ui, look, body));
+            let mut area = egui::Modal::default_area(self.id).accessible_name(self.title.clone());
+            let mut modal = egui::Modal::new(self.id).frame(frame);
+            if let Some(from) = self.aside {
+                area = area.anchor(Align2::RIGHT_TOP, vec2(-from.x, from.y));
+                modal = modal.backdrop_color(egui::Color32::TRANSPARENT);
+            }
+            let shown = modal.area(area).show(ctx, |ui| self.inside(ui, look, body));
             // Escape with a button held gives up what is being dragged, not the dialog (#580)
             let left = shown.should_close() && !ctx.input(|i| i.pointer.any_down());
             let mut opened = shown.inner;
@@ -145,20 +161,26 @@ pub fn escape_closes(ctx: &Context) -> bool {
 
 /// The title and the disc that closes it, and if it was pressed.
 fn header(ui: &mut Ui, look: &Look, title: &str) -> (Rect, Rect, bool) {
-    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::hover());
+    let width = ui.available_width();
     let mut job = egui::text::LayoutJob::simple_singleline(
         title.to_owned(),
         look.title_font(ui.ctx(), 15.0),
         look.text,
     );
-    job.wrap = egui::text::TextWrapping::truncate_at_width((row.width() - 40.0).max(0.0));
+    // one that asks something is a sentence: whole, and in no more lines than it takes
+    job.wrap = egui::text::TextWrapping {
+        max_width: (width - 40.0).max(0.0),
+        max_rows: TITLE_ROWS,
+        ..Default::default()
+    };
     let words = ui.painter().layout_job(job);
+    let (row, _) = ui.allocate_exact_size(vec2(width, words.size().y.max(28.0)), Sense::hover());
     ui.painter().galley(
         pos2(row.left(), row.center().y - words.size().y / 2.0),
         words,
         look.text,
     );
-    let disc = Rect::from_center_size(pos2(row.right() - 12.0, row.center().y), vec2(24.0, 24.0));
+    let disc = Rect::from_center_size(pos2(row.right() - 12.0, row.top() + 14.0), vec2(24.0, 24.0));
     let id = ui.scope_id().with("dialog-close");
     let closed = match look.close {
         Some(draw) => draw(ui, disc, id),
@@ -239,6 +261,47 @@ mod tests {
         });
         out.textures_delta.clear();
         shown.expect("the dialog was shown")
+    }
+
+    fn of(dialog: impl Fn() -> Dialog) -> Opened {
+        let ctx = context();
+        let mut shown = None;
+        for _ in 0..2 {
+            let input = RawInput {
+                screen_rect: Some(SCREEN),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                let ctx = ui.ctx().clone();
+                shown = Some(dialog().open(&ctx, Look::of(&ctx), short));
+            });
+            out.textures_delta.clear();
+        }
+        shown.expect("the dialog was shown")
+    }
+
+    #[test]
+    fn a_long_title_is_shown_whole_in_as_many_lines_as_it_takes() {
+        let asks = |title: &'static str| of(|| Dialog::new(Id::unique("asks"), title).over());
+        let (one, more) = (
+            asks("Save?"),
+            asks("Save changes to “The long name of a file” before closing the window it is in?"),
+        );
+        assert!(more.title.height() > one.title.height() + 4.0);
+        assert!(
+            (more.disc.top() - more.title.top() - (one.disc.top() - one.title.top())).abs() < 0.5,
+            "its disc stays by the first line"
+        );
+    }
+
+    #[test]
+    fn one_aside_is_by_the_top_right_corner() {
+        let shown = of(|| Dialog::new(Id::unique("aside"), "Blur").aside(vec2(10.0, 96.0)));
+        assert!(
+            (shown.rect.right_top() - pos2(1190.0, 96.0)).length() < 1.5,
+            "{:?}",
+            shown.rect
+        );
     }
 
     fn short(ui: &mut Ui) {
