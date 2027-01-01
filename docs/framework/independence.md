@@ -31,10 +31,10 @@ always a line of ours: many are ports of other people's patches (`PATCHES.md`, `
 | `emath` | 5,056 | 5,056 | 0 | derived |
 | `epaint` | 23,571 | 18,731 | 4,840 | derived |
 | `epaint_default_fonts` | 114 | 114 | 0 | derived |
-| `nodui-kit-core` | 19,773 | 0 | 19,773 | **own** |
+| `nodui-kit-core` | 19,789 | 0 | 19,789 | **own** |
 | `nodui-kit-egui` | 4,977 | 0 | 4,977 | **own** |
 | `winit` | 83,108 | 59,929 | 23,179 | derived |
-| All | 277,056 | 195,146 | 81,910 | 24,750 own |
+| All | 277,072 | 195,146 | 81,926 | 24,766 own |
 
 70.4 % of the lines are as upstream wrote them; 8.9 % are in parts of our own.
 <!-- /table -->

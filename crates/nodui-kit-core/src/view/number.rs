@@ -243,6 +243,9 @@ impl Widget for Face {
     }
 
     fn paint(&self, painter: &mut Painter, _size: Size) {
+        // Another text as wide as this one leaves the layout as it was, and has to be drawn: this
+        // reads all that the text comes from.
+        self.number.shown();
         if let Some(layout) = &self.shown {
             let pointed = || self.state.hovered.get() || self.state.pressed.get();
             let color = self.lit.filter(|_| pointed()).unwrap_or(self.color);

@@ -347,3 +347,16 @@ fn it_is_written_where_it_is_aligned_in_the_color_of_the_pointer() {
     pointer(&mut ui, 10.0, None, false);
     assert_eq!(text(&mut ui), Some((3.0, true)));
 }
+
+/// Setting it from outside used to show only when the text got another width.
+#[test]
+fn another_text_as_wide_is_drawn() {
+    let sign = Signal::new('+');
+    let of = sign.clone();
+    let (mut ui, value) = with(4.0, |f| f.format(move |v| format!("{}{v}", of.get())));
+    value.set(7.0);
+    assert!(!ui.update().is_empty(), "another number");
+    sign.set('-');
+    assert!(!ui.update().is_empty(), "the same one in another way");
+    assert!(ui.update().is_empty(), "nothing changed");
+}
