@@ -399,6 +399,7 @@ impl Widget for Field<'_> {
             let kept = kept(all, &ctx, id, setup, &look, self.text.as_str());
             kept.sent.set(false);
             kept.host.keep_tab(self.tab);
+            kept.host.keep_arrows(true);
             kept.writer.take(ui.ctx(), id, &kept.text, &kept.selection);
             let before = kept.selection.get();
             let mut place = ui.new_child(
@@ -505,6 +506,25 @@ mod tests {
         h.step();
         assert_eq!(h.state().0, "B");
         assert!(h.output().platform_output.ime.is_some());
+    }
+
+    #[test]
+    fn the_arrows_that_mean_nothing_in_a_line_leave_the_keyboard_in_it() {
+        let mut h = Harness::new_ui_state(
+            |ui, text: &mut String| {
+                let _above = ui.button("Above");
+                crate::named(ui.add(Field::line(text).id(Id::unique("name"))), "Name");
+                let _below = ui.button("Below");
+            },
+            "Take".to_owned(),
+        );
+        h.get_by_label("Name").click();
+        h.run();
+        for key in [Key::ArrowUp, Key::ArrowDown] {
+            h.key_press(key);
+            h.run();
+            assert!(h.get_by_label("Name").is_focused(), "{key:?}");
+        }
     }
 
     /// The pass in which a dialog opens only measures it, and nothing in it can be used in that one.

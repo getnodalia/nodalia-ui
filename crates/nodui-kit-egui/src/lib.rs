@@ -89,6 +89,7 @@ pub struct Host {
     /// The text the input method writes in, and how many there were. The system is told when it is another.
     writing: (Option<NodeId>, u64),
     keeps_tab: bool,
+    keeps_arrows: bool,
 }
 
 /// The shapes of an element, kept until it is painted again.
@@ -358,6 +359,7 @@ impl Host {
             held_passes: 0,
             writing: (None, 0),
             keeps_tab: false,
+            keeps_arrows: false,
         }
     }
 
@@ -365,6 +367,11 @@ impl Host {
     /// with it.
     pub fn keep_tab(&mut self, on: bool) {
         self.keeps_tab = on;
+    }
+
+    /// Whether an arrow that nothing in it uses leaves the keyboard here, as where somebody writes.
+    pub fn keep_arrows(&mut self, on: bool) {
+        self.keeps_arrows = on;
     }
 
     /// What the last [`Self::show`] had to do.
@@ -815,7 +822,7 @@ impl Host {
                 key,
                 modifiers: to_modifiers(ui, modifiers),
             });
-            if let Some(way) = way.filter(|_| !used) {
+            if let Some(way) = way.filter(|_| !used && !self.keeps_arrows) {
                 // What is there does nothing with it, so it goes the way it points, as from a control of
                 // egui's.
                 ui.memory_mut(|m| m.move_focus(way));
