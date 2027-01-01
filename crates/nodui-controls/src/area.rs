@@ -24,6 +24,8 @@ pub struct Shown<R> {
     pub inner: R,
     pub inner_rect: Rect,
     pub offset: egui::Vec2,
+    /// How large what is in it is, in view or not.
+    pub content_size: egui::Vec2,
 }
 
 thread_local! {
@@ -201,6 +203,7 @@ impl Area {
             inner: shown.inner,
             inner_rect: shown.rect,
             offset,
+            content_size: shown.content,
         }
     }
 }
