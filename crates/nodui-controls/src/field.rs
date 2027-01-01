@@ -507,6 +507,40 @@ mod tests {
         assert!(h.output().platform_output.ime.is_some());
     }
 
+    /// The pass in which a dialog opens only measures it, and nothing in it can be used in that one.
+    #[test]
+    fn it_keeps_the_keyboard_it_got_as_its_dialog_opened() {
+        let ctx = egui::Context::default();
+        let mut text = String::new();
+        let compose = |text: &str| egui::ImeEvent::Preedit {
+            text: text.into(),
+            active_range_chars: None,
+        };
+        let mut pass = |ime: Option<egui::ImeEvent>| {
+            let opens = ime.is_none();
+            let events = ime.map(egui::Event::Ime);
+            let input = egui::RawInput {
+                events: events.into_iter().collect(),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                egui::Modal::new(Id::unique("dialog")).show(ui.ctx(), |ui| {
+                    let r = ui.add(Field::line(&mut text));
+                    if opens {
+                        r.request_focus();
+                    }
+                });
+            });
+            out.textures_delta.clear();
+            out.platform_output.ime.is_some()
+        };
+        pass(None);
+        assert!(pass(Some(compose("n"))));
+        assert!(pass(Some(compose("ni"))));
+        assert!(pass(Some(egui::ImeEvent::Commit("你".into()))));
+        assert_eq!(text, "你");
+    }
+
     #[test]
     fn with_no_room_it_has_next_to_none() {
         let mut h = Harness::new_ui_state(

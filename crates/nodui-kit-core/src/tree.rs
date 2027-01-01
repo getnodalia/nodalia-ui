@@ -503,11 +503,17 @@ impl Ui {
     /// Whether it can be used at all, as where the host has disabled the place it is shown in. While it
     /// cannot, everything in it is as inside [`crate::view::enabled`] but not faded: the host fades it
     /// with the rest of that place.
-    pub fn set_usable(&mut self, on: bool) {
-        if self.usable != on {
+    ///
+    /// Returns whether that changed. [`Self::prepare_input`] makes it so for what is asked of the tree
+    /// before the next [`Self::update`], as [`Self::can_have_keyboard`].
+    pub fn set_usable(&mut self, on: bool) -> bool {
+        let changed = self.usable != on;
+        if changed {
             self.usable = on;
             self.unplaced.extend(self.root);
+            self.refit_before_input = true;
         }
+        changed
     }
 
     /// What was copied or cut since the last time, for the clipboard of the system.

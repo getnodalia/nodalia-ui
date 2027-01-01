@@ -416,7 +416,7 @@ impl Host {
 
         let apple = ctx.os() == egui::os::OperatingSystem::Mac;
         self.ui.set_apple_keys(apple);
-        self.ui.set_usable(ui.is_enabled());
+        let turned = self.ui.set_usable(ui.is_enabled());
         let caret = ui.visuals().text_cursor.clone();
         // In a window without the keyboard it says that nobody can write there.
         let blinks = caret.blink && ui.input(|i| i.focused);
@@ -448,7 +448,8 @@ impl Host {
         ));
         let moved = self.origin != rect.min;
         self.origin = rect.min;
-        if ui.input(|input| !input.events.is_empty()) {
+        // Whether it can have the keyboard is asked below, and it keeps none it cannot have.
+        if turned || ui.input(|input| !input.events.is_empty()) {
             self.ui.prepare_input();
         }
 
