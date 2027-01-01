@@ -118,6 +118,23 @@ struct Glide {
     at: f64,
 }
 
+/// The part of `rect` where the bars are: they stay in sight where the place is less than what is in it.
+fn seen(ui: &Ui, rect: egui::Rect) -> egui::Rect {
+    egui::Rect::from_min_max(rect.min, rect.max.min(ui.clip_rect().right_bottom()))
+}
+
+/// How much there is to see in `place`. What egui rounds up is not more to scroll to.
+fn fitting(used: Vec2, place: Vec2) -> Vec2 {
+    let fits = |used: f32, place: f32| {
+        if used - place < egui::emath::GUI_ROUNDING {
+            used.min(place)
+        } else {
+            used
+        }
+    };
+    vec2(fits(used.x, place.x), fits(used.y, place.y))
+}
+
 /// Something of egui's that scrolls. Keep one for as long as it is shown.
 pub struct Pane {
     host: Host,
@@ -260,7 +277,7 @@ impl Pane {
             };
         }
         let rect = egui::Rect::from_min_size(place.min, shrunk);
-        self.content.set(used);
+        self.content.set(fitting(used, seen(ui, rect).size()));
         self.rect = rect;
         self.reveal(&content, rect);
         for (axis, target) in outer.into_iter().enumerate() {
@@ -353,9 +370,7 @@ impl Pane {
     /// Hear the pointer and draw the bars, over the contents.
     fn end(&mut self, ui: &Ui, id: egui::Id, finger: bool) {
         let ctx = ui.ctx().clone();
-        // The bars stay in sight where the place is less than what is in it.
-        let shown = ui.clip_rect().right_bottom();
-        let seen = egui::Rect::from_min_max(self.rect.min, self.rect.max.min(shown));
+        let seen = seen(ui, self.rect);
         let host = &mut self.host;
         host.ui
             .resize(Size::new(seen.width().max(0.0), seen.height().max(0.0)));

@@ -516,3 +516,21 @@ fn a_finger_moves_it_from_side_to_side() {
     let there = pass(at(TouchPhase::End, 84.0));
     assert!(there > 70.0, "{there}");
 }
+
+#[test]
+fn what_just_fits_in_a_place_between_pixels_has_no_bar() {
+    let place = Rect::from_min_max(pos2(12.0, 104.0), pos2(222.1, 290.8));
+    let (mut app, mut pane) = (App::new(), Pane::new(BAR));
+    app.pass(Vec::new(), |ui| {
+        let mut ui = ui.new_child(UiBuilder::new().max_rect(place));
+        ui.set_clip_rect(place);
+        let whole = ui.available_size();
+        pane.show(&mut ui, "pane", both(), |ui| {
+            ui.allocate_exact_size(whole, egui::Sense::hover())
+        });
+    });
+    for scroll in [pane.scroll_across(), pane.scroll()] {
+        let (content, view) = (scroll.content.get(), scroll.view.get());
+        assert!(content <= view, "{content} in {view}");
+    }
+}
