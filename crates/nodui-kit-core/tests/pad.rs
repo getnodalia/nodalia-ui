@@ -143,10 +143,10 @@ fn a_pad_draws_its_knob_over_the_ground_where_the_value_says() {
         let mut at = None;
         ui.replay_all(|placed| {
             for command in placed.commands {
-                if let Command::Circle { center, fill, .. } = command {
-                    if *fill == RING {
-                        at = Some((center.x, center.y));
-                    }
+                if let Command::Circle { center, fill, .. } = command
+                    && *fill == RING
+                {
+                    at = Some((center.x, center.y));
                 }
             }
         });
